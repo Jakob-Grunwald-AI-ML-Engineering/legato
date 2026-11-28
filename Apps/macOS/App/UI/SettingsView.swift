@@ -310,7 +310,7 @@ private struct VoiceSettingsSection: View {
                             .disabled(enrollment.isBusy).accessibilityIdentifier("settings.setUpVoice")
                     }
                     notice(.voice)
-                    Text(VoiceSetupCopy.about).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(VoiceSetupCopy.about(hasProfile: enrollment.hasProfile)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if enrollment.hasProfile {

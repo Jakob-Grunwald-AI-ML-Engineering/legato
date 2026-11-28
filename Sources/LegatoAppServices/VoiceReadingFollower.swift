@@ -12,10 +12,11 @@ import LegatoVoiceIdentity
 /// samples from the first one, in order (held back while it connects). It lives only while the recording runs, so
 /// an idle stream is never billed: ``finish(within:)`` or ``close()`` ends it.
 ///
-/// A missing key, a refused connection, exhausted credits or a dropped stream report ``Event/lost(_:)`` once; the
-/// audio after that is not sent, and the recording goes on with manual pacing.
+/// A missing key, a refused connection, exhausted credits or a dropped stream report ``Event/lost(_:connected:)``
+/// once; the audio after that is not sent, and the recording goes on with manual pacing for the rest of the take.
 final class VoiceReadingFollower: Sendable {
-    enum Event: Sendable { case heard(VoiceHeardUpdate), lost(SonioxError) }
+    /// `connected`: the engine had answered before it was lost (a dropped connection rather than none at all).
+    enum Event: Sendable { case heard(VoiceHeardUpdate), lost(SonioxError, connected: Bool) }
 
     private struct State {
         var client: SonioxClient?
@@ -44,11 +45,11 @@ final class VoiceReadingFollower: Sendable {
 
         let state = self.state
         let report: @Sendable (SonioxError) -> Void = { error in
-            let first = state.withLock { state -> Bool in
-                guard state.lost == nil, !state.closed else { return false }
-                state.lost = error; return true
+            let first = state.withLock { state -> Bool? in
+                guard state.lost == nil, !state.closed else { return nil }
+                state.lost = error; return !state.responses.isEmpty
             }
-            if first { onEvent(.lost(error)) }
+            if let connected = first { onEvent(.lost(error, connected: connected)) }
         }
         pump = Task {
             let client = SonioxClient(

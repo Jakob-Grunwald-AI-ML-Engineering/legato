@@ -13,7 +13,8 @@ import LegatoVoiceIdentity
         private let all = Mutex<[VoiceReadingFollower.Event]>([])
         func add(_ event: VoiceReadingFollower.Event) { all.withLock { $0.append(event) } }
         var heard: [VoiceHeardUpdate] { all.withLock { $0.compactMap { if case .heard(let update) = $0 { update } else { nil } } } }
-        var lost: [SonioxError] { all.withLock { $0.compactMap { if case .lost(let error) = $0 { error } else { nil } } } }
+        var lost: [SonioxError] { all.withLock { $0.compactMap { if case .lost(let error, _) = $0 { error } else { nil } } } }
+        var connected: [Bool] { all.withLock { $0.compactMap { if case .lost(_, let connected) = $0 { connected } else { nil } } } }
     }
     private func until(_ condition: () async -> Bool) async {
         for _ in 0..<500 where !(await condition()) { try? await Task.sleep(for: .milliseconds(5)) }
@@ -49,15 +50,29 @@ import LegatoVoiceIdentity
         for _ in 0..<3 { follower.send(tenth[...]) }
         try await Task.sleep(for: .milliseconds(50))
         let sent = await socket.audio.count, closed = await socket.closed
-        #expect(events.lost == [.provider(402)] && sent == 1 && closed)
+        #expect(events.lost == [.provider(402)] && events.connected == [false] && sent == 1 && closed)
         #expect(await follower.finish(within: .seconds(1)) == nil)
+    }
+
+    /// A stream that answered and then dropped is a lost connection, not a missing one.
+    @Test func aStreamThatAnsweredThenDroppedReportsAConnectionLost() async throws {
+        let socket = MeetingSocket(), events = Events()
+        let follower = VoiceReadingFollower(apiKey: "test-key", makeSocket: { socket }, onEvent: events.add)
+        follower.send(tenth[...])
+        await until { await socket.audio.count == 1 }
+        await socket.feed(#"{"tokens":[{"text":" Please","is_final":true,"start_ms":40,"end_ms":250}]}"#)
+        await until { !events.heard.isEmpty }
+        await socket.fail(.network)
+        await until { !events.lost.isEmpty }
+        #expect(events.lost == [.network] && events.connected == [true])
+        await follower.close()
     }
 
     @Test func aRefusedConnectionFallsBackAndClosingEndsAStreamStillConnecting() async {
         let refused = MeetingSocket(refuseConnect: true), events = Events()
         let follower = VoiceReadingFollower(apiKey: "test-key", makeSocket: { refused }, onEvent: events.add)
         await until { !events.lost.isEmpty }
-        #expect(events.lost == [.network])
+        #expect(events.lost == [.network] && events.connected == [false])
         await follower.close()
 
         let gate = ConnectGate(), slow = MeetingSocket(gate: gate)

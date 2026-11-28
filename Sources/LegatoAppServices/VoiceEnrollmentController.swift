@@ -51,6 +51,9 @@ public struct VoiceGuide: Equatable, Sendable {
     public var prompt: String?
     public var sentence = 1
     public var sentenceCount = 0
+    /// The quiet pause being held (1-based), and how many the recording has.
+    public var pause = 0
+    public var pauseCount = 0
     /// The script step on screen; Next sentence applies to this step only.
     public var step = 0
     /// Shown when a sentence takes long or the reader stopped part way: read it aloud, or press Next sentence when done.
@@ -60,6 +63,10 @@ public struct VoiceGuide: Equatable, Sendable {
     public var notFollowing: String?
     public var routeName: String?
     public var isActive: Bool { phase != .saved && phase != .failed }
+    /// Under the step: the pause during a quiet pause, the sentence while reading.
+    public var stepLabel: String {
+        phase == .quiet ? VoiceSetupCopy.pause(pause, of: pauseCount) : VoiceSetupCopy.sentence(sentence, of: sentenceCount)
+    }
     public var introduction: String { VoiceSetupCopy.introduction(firstSetup: isFirstSetup) }
 }
 
@@ -96,6 +103,7 @@ final class VoiceCaptureRecorder: Sendable {
         var state: State
         var stepIndex: Int
         var sentence: Int
+        var pause: Int
         var progress: Double
         /// The share of the sentence's words heard; nil without the engine (manual pacing).
         var wordProgress: Double?
@@ -174,7 +182,7 @@ final class VoiceCaptureRecorder: Sendable {
             let schedule = box.schedule
             let state: State = schedule.isFinished ? .finished : schedule.isOverrun ? .overrun : box.ended ? .ended
                 : now - box.lastAudio > stallSeconds ? .stalled : .running
-            return Snapshot(state: state, stepIndex: schedule.stepIndex, sentence: schedule.sentence, progress: schedule.progress,
+            return Snapshot(state: state, stepIndex: schedule.stepIndex, sentence: schedule.sentence, pause: schedule.pause, progress: schedule.progress,
                             wordProgress: schedule.wordProgress, quietRemaining: schedule.quietRemaining, hint: schedule.hint,
                             notFollowing: box.notFollowing)
         }
@@ -298,7 +306,8 @@ final class VoiceCaptureRecorder: Sendable {
         let token = generation
         meter.show(progress: 0, wordProgress: 0, quietRemaining: 0)
         guide = VoiceGuide(title: firstSetup ? VoiceSetupCopy.setupButton : situation.name, isFirstSetup: firstSetup,
-                           status: VoiceSetupCopy.preparing, prompt: script.steps.first?.prompt, sentenceCount: script.sentenceCount)
+                           status: VoiceSetupCopy.preparing, prompt: script.steps.first?.prompt, sentenceCount: script.sentenceCount,
+                           pauseCount: script.pauseCount)
         isGuidePresented = true
         guard !microphoneBusy() else {
             guide?.phase = .failed; guide?.status = VoiceSetupCopy.microphoneBusy
@@ -476,10 +485,10 @@ final class VoiceCaptureRecorder: Sendable {
         let follower = key.isEmpty ? nil : VoiceReadingFollower(apiKey: key, makeSocket: makeSocket) { event in
             switch event {
             case .heard(let update): recorder.hear(update)
-            case .lost(let error): recorder.followAlongLost(reason: error.localizedDescription)
+            case .lost(let error, let connected): recorder.followAlongLost(reason: VoiceSetupCopy.followAlongCause(error, connected: connected))
             }
         }
-        if follower == nil { recorder.followAlongLost(reason: SonioxError.missingKey.localizedDescription) }
+        if follower == nil { recorder.followAlongLost(reason: VoiceSetupCopy.followAlongCause(.missingKey, connected: false)) }
         self.follower = follower
         let consumer = Task.detached(priority: .userInitiated) {
             for await chunk in stream {
@@ -498,7 +507,7 @@ final class VoiceCaptureRecorder: Sendable {
                 let step = script.steps[snapshot.stepIndex]
                 guide?.phase = step.prompt == nil ? .quiet : .reading
                 if let prompt = step.prompt { guide?.prompt = prompt }
-                guide?.sentence = max(1, snapshot.sentence)
+                guide?.sentence = max(1, snapshot.sentence); guide?.pause = snapshot.pause
                 guide?.step = shownStep; guide?.hint = nil
                 // The step's audio starts now that it is on screen, not when the last one ended.
                 recorder.markShown(step: shownStep)
@@ -608,7 +617,8 @@ final class VoiceCaptureRecorder: Sendable {
     }
     /// One recording (audio and its JSON) as a zip.
     public func export(_ entry: VoiceRecordingStore.Entry) -> VoiceRecordingExport {
-        let store = service.recordings, folder = entry.folder, name = "Legato voice recording " + folder.lastPathComponent
+        // Named by the recording's own label, as its row is, also for folders kept under an older name.
+        let store = service.recordings, folder = entry.folder, name = "Legato voice recording " + entry.sidecar.fileLabel
         return VoiceRecordingExport(name: name, title: VoiceSetupCopy.recordingTitle(entry)) { try store.archive([folder], name: name) }
     }
     /// Writes an export to a file the user chose (the Mac's Save to folder…).

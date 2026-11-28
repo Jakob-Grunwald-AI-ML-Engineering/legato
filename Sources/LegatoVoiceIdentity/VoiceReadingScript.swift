@@ -29,6 +29,7 @@ public struct VoiceReadingScript: Sendable, Equatable {
     /// Where the next setting recording starts in the prompt rotation.
     public var nextCursor: Int
     public var sentenceCount: Int { steps.filter { $0.prompt != nil }.count }
+    public var pauseCount: Int { steps.count - sentenceCount }
     public var plannedSeconds: Double { steps.reduce(0) { $0 + $1.seconds } }
 
     /// The moment a reader takes to start a sentence, part of its estimate.

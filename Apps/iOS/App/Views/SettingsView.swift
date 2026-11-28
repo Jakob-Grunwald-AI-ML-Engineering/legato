@@ -179,7 +179,7 @@ private struct BackgroundVoicesView: View {
                         .disabled(enrollment.isBusy).accessibilityIdentifier("settings.setUpVoice")
                 }
                 notice(.voice)
-            } footer: { Text(VoiceSetupCopy.about) }
+            } footer: { Text(VoiceSetupCopy.about(hasProfile: enrollment.hasProfile)) }
             if enrollment.hasProfile {
                 Section {
                     ForEach(enrollment.situations) { row in

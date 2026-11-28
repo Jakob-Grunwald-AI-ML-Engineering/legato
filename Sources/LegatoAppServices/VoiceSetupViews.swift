@@ -1,5 +1,6 @@
 import CoreTransferable
 import Foundation
+import LegatoSoniox
 import LegatoVoiceIdentity
 import SwiftUI
 import UniformTypeIdentifiers
@@ -15,7 +16,12 @@ public enum VoiceSetupCopy {
     public static let notSetUp = "Set up your voice once: alone in a quiet room, read a few sentences aloud for about a minute."
     public static let saved = "Your voice is saved on this device."
     public static let setUpFirst = "Set up your voice first."
-    public static let about = "Quietly reduces background voices while prioritizing your speech, without holding text back. Experimental: other voices may still get through. First setup downloads a model. While you record your voice, your reading goes to Soniox so Legato can follow along, as in dictation. Only your voice is saved locally; recordings are kept only if you keep them for testing. Changes apply to the next take. Meetings keep every speaker."
+    /// Under the option; the model download is mentioned only before the first setup, which downloads it.
+    public static func about(hasProfile: Bool) -> String {
+        "Quietly reduces background voices while prioritizing your speech, without holding text back. Experimental: other voices may still get through."
+            + (hasProfile ? "" : " First setup downloads a model.")
+            + " While you record your voice, your reading goes to Soniox so Legato can follow along, as in dictation. Only your voice is saved locally; recordings are kept only if you keep them for testing. Changes apply to the next take. Meetings keep every speaker."
+    }
     public static let settingsHeader = "Settings"
     public static var settingsAbout: String {
         "Record your voice where you often dictate, whenever you are there: read the sentences as you normally would, and stay quiet when asked. Each recording is about \(settingReading) seconds of reading and two \(quiet)-second quiet pauses, about a minute in all. The microphone in use is detected and kept with the recording; record again any time."
@@ -45,7 +51,7 @@ public enum VoiceSetupCopy {
     public static let deleted = "Your voice and its recordings are deleted. Reduce background voices is off."
     public static func recordButton(_ row: VoiceSituationRow) -> String { row.isRecorded ? "Record again" : "Record" }
     public static func recordingTitle(_ entry: VoiceRecordingStore.Entry) -> String {
-        "\(entry.sidecar.kind == .setup ? "Setup" : entry.sidecar.situationName) · \(entry.sidecar.route.displayName)"
+        "\(entry.sidecar.title) · \(entry.sidecar.route.displayName)"
     }
     public static func recordingDetail(_ entry: VoiceRecordingStore.Entry) -> String {
         "\(entry.sidecar.date.formatted(date: .abbreviated, time: .shortened)) · \(Int(entry.seconds.rounded())) s"
@@ -74,10 +80,18 @@ public enum VoiceSetupCopy {
     public static let stayQuiet = "Stay quiet"
     public static let stayQuietDetail = "Let the room sound as it usually does."
     public static func sentence(_ number: Int, of count: Int) -> String { "Sentence \(number) of \(count)" }
-    /// Under the sentence when the dictation engine cannot follow the reading; `reason` is the dictation error's wording.
+    public static func pause(_ number: Int, of count: Int) -> String { "Quiet pause \(number) of \(count)" }
+    /// Under the sentence when the dictation engine cannot follow the reading; `reason` is ``followAlongCause(_:connected:)``.
     public static func notFollowing(_ reason: String) -> String {
         "Legato can't follow along right now. \(reason) Press Next sentence after each sentence."
     }
+    /// Why the engine cannot follow, in dictation's wording for the cause (``SonioxError``): no key, a rejected key,
+    /// exhausted credits, no connection. A stream that had answered and then dropped (`connected`) lost its connection.
+    public static func followAlongCause(_ error: SonioxError, connected: Bool) -> String {
+        if connected, [.network, .notConnected, .timeout, .invalidResponse].contains(error) { return connectionLost }
+        return error.localizedDescription
+    }
+    public static let connectionLost = "The connection to Soniox was lost."
     public static let preparing = "Downloading and preparing the voice model…"
     public static let requestingMicrophone = "Requesting microphone access…"
     public static let startingMicrophone = "Starting the microphone…"
@@ -278,7 +292,7 @@ public struct VoiceRecordingGuideView: View {
 
     private func footer(_ guide: VoiceGuide) -> some View {
         VStack(spacing: 8) {
-            Text(VoiceSetupCopy.sentence(guide.sentence, of: guide.sentenceCount)).font(.caption).foregroundStyle(.secondary)
+            Text(guide.stepLabel).font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("voiceGuide.sentence")
             VoiceOverallBar(meter: controller.meter)
         }

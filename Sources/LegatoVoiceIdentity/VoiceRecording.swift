@@ -40,6 +40,16 @@ public struct VoiceRecordingSidecar: Codable, Sendable, Equatable {
         self.sampleRate = sampleRate; self.audioFile = audioFile; self.intervals = intervals
     }
 
+    /// The recording's name wherever it is shown or saved (the list of kept recordings, its folder, its export):
+    /// "Setup" for the first setup, otherwise its setting's name.
+    public var title: String { kind == .setup ? "Setup" : situationName }
+    /// Date, ``title``, route and a short id, safe as a file name: the kept recording's folder and its export.
+    public var fileLabel: String {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd HHmmss"
+        return ([formatter.string(from: date), title, route.displayName].joined(separator: " ") + " " + id.prefix(6))
+            .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    }
+
     public static var currentDevice: String {
         var size = 0
         sysctlbyname("hw.machine", nil, &size, nil, 0)
@@ -144,10 +154,7 @@ public struct VoiceRecordingStore: Sendable {
     /// `tokens` (already encoded, see ``tokensName``) is written next to the recording when given.
     @discardableResult
     public func save(samples: [Float], sidecar: VoiceRecordingSidecar, tokens: Data? = nil) throws -> URL {
-        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd HHmmss"
-        let label = [formatter.string(from: sidecar.date), sidecar.situationName, sidecar.route.displayName]
-            .joined(separator: " ").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        let folder = root.appendingPathComponent(label + " " + sidecar.id.prefix(6), isDirectory: true)
+        let folder = root.appendingPathComponent(sidecar.fileLabel, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try write(VoiceWAV.encode(samples, sampleRate: sidecar.sampleRate), to: folder.appendingPathComponent(sidecar.audioFile))
         try write(VoiceJSON.encoder.encode(sidecar), to: folder.appendingPathComponent(Self.sidecarName))

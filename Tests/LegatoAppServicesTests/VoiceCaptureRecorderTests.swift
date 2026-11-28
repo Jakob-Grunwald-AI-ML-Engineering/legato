@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 import LegatoAudio
+import LegatoSoniox
 @testable import LegatoAppServices
 @testable import LegatoVoiceIdentity
 
@@ -141,6 +142,63 @@ import LegatoAudio
         #expect(recorder.result().readingSeconds == 0)
         let message = VoiceEnrollmentController.failure(VoiceEnrollmentController.EnrollmentError.tooLong(minutes: 4), firstSetup: true, name: "Alone")
         #expect(message.contains("4 minutes"))
+    }
+
+    /// The note names the actual cause, in dictation's words: no key, a rejected key, exhausted credits, no connection,
+    /// or a connection that answered and then dropped.
+    @Test func theFollowAlongNoteNamesTheCause() {
+        let noKey = VoiceSetupCopy.followAlongCause(.missingKey, connected: false)
+        let offline = VoiceSetupCopy.followAlongCause(.network, connected: false)
+        let credits = VoiceSetupCopy.followAlongCause(.provider(402), connected: true)
+        let lost = VoiceSetupCopy.followAlongCause(.network, connected: true)
+        #expect(noKey == SonioxError.missingKey.localizedDescription && noKey.contains("API key"))
+        #expect(offline == SonioxError.network.localizedDescription && !offline.contains("key"))
+        #expect(credits == SonioxError.provider(402).localizedDescription && credits.contains("credits"))
+        #expect(VoiceSetupCopy.followAlongCause(.provider(401), connected: false).contains("invalid"))
+        #expect(lost == VoiceSetupCopy.connectionLost && lost.contains("lost") && !lost.contains("key"))
+        #expect(Set([noKey, offline, credits, lost]).count == 4)
+        #expect(VoiceSetupCopy.notFollowing(offline).contains("internet connection"))
+    }
+
+    /// During a quiet pause the sheet counts pauses, while reading it counts sentences.
+    @Test func theStepLabelShowsThePauseDuringAPause() {
+        let script = VoiceReadingScript.setting(language: "en", cursor: 0)
+        var guide = VoiceGuide(title: "Car", isFirstSetup: false, phase: .reading, status: "", sentence: 2,
+                               sentenceCount: script.sentenceCount, pause: 0, pauseCount: script.pauseCount)
+        #expect(guide.stepLabel == "Sentence 2 of \(script.sentenceCount)" && script.pauseCount == 2)
+        guide.phase = .quiet; guide.pause = 1
+        #expect(guide.stepLabel == "Quiet pause 1 of 2")
+        var schedule = VoiceCaptureSchedule(script: script)
+        while schedule.currentStep?.prompt != nil {
+            schedule.consume(chunk(2)); schedule.requestAdvance(step: schedule.stepIndex); schedule.consume(quiet(0.05))
+            schedule.markShown(step: schedule.stepIndex)
+        }
+        #expect(schedule.pause == 1 && schedule.sentence >= 1)
+    }
+
+    /// The model download is mentioned only before the first setup.
+    @Test func theVoiceTextMentionsTheDownloadOnlyBeforeSetup() {
+        #expect(VoiceSetupCopy.about(hasProfile: false).contains("First setup downloads a model."))
+        #expect(!VoiceSetupCopy.about(hasProfile: true).contains("downloads"))
+        #expect(VoiceSetupCopy.about(hasProfile: true).contains("Soniox"))
+    }
+
+    /// The first setup's recording has one name everywhere: its row, its folder and its export.
+    @MainActor @Test func aSetupRecordingHasOneName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-name-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = VoiceIdentityService(root: root)
+        let sidecar = VoiceRecordingSidecar(kind: .setup, situationID: VoiceSituation.alone.id, situationName: VoiceSituation.alone.name,
+                                            route: VoiceInputRoute(kind: "builtIn", name: "iPhone Microphone"), language: "en", intervals: [])
+        let folder = try service.recordings.save(samples: quiet(1), sidecar: sidecar)
+        let entry = try #require(service.recordings.list().first)
+        let export = VoiceEnrollmentController(service: service).export(entry)
+        #expect(sidecar.title == "Setup")
+        #expect(VoiceSetupCopy.recordingTitle(entry) == "Setup · iPhone Microphone")
+        #expect(folder.lastPathComponent.contains("Setup") && !folder.lastPathComponent.contains("Alone"))
+        #expect(export.name.contains("Setup") && !export.name.contains("Alone"))
+        let setting = VoiceRecordingSidecar(kind: .setting, situationID: "car", situationName: "Car", route: .unknown, language: "en", intervals: [])
+        #expect(setting.title == "Car" && setting.fileLabel.contains(" Car "))
     }
 
     @Test func aMissingMicrophoneSaysWhatHappened() {
