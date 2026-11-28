@@ -1,5 +1,18 @@
 # On-device dictation cleanup (#228)
 
+## Revision, 2026-11-28: benchmark and fine-tuning pilot, no shipping
+
+Apple's model measured far below Haiku (21.7% vs 72.9% must-contain on lines, p50 11.7 s on the M1 Pro), so on-device cleanup does not ship. This bundle now:
+
+1. Removes on-device cleanup from the apps, Settings and the router. `LegatoOnDevice` survives only as a cleanup-eval arm. The groundwork stays: shared prompt assembly, the language and lead-in guards, the iPhone Magic-key fix, the Swift eval, and the research notes.
+2. Adds a chat-completions arm to the eval for local models (`mlx_lm.server`, pinned, run via `uv`) and for Bedrock-hosted teachers, plus a compact-prompt variant owned next to the shipping prompts.
+3. Benchmarks the eight shortlisted small models from `docs/research/local-models-landscape.md`, each with the full and the compact prompt, plus Apple's model on the compact prompt. Disk is tight (~19 GB free), so each model is downloaded, run and deleted in turn.
+4. Benchmarks large open-weight teachers on Jakob's personal AWS Bedrock (`eu-central-1`) against Haiku. Claude and OpenAI outputs are never used as training data (see the licence notes in `local-fine-tuning.md`).
+5. Runs a LoRA pilot: about 500 synthetic DE/EN/mixed inputs, cleaned by the best teacher and filtered by the guards, with no eval fixture leaking into training. MLX-LM LoRA on the best ~2B model, then the eval re-runs base against tuned, the teacher and Haiku.
+6. Records results and a recommendation in `docs/research/local-cleanup.md` and `docs/research/local-fine-tuning.md`.
+
+Everything runs headless on the Mac; there is no interactive testing on the real Mac. The sections below are the original plan, superseded where they conflict with this revision.
+
 Dictation cleanup gains an opt-in on-device engine, Apple's on-device language model (Foundation Models), next to Claude Haiku and Sonnet on the Mac and the iPhone. Cloud cleanup stays the default; on-device is never a silent replacement.
 
 ## Goal and scope
