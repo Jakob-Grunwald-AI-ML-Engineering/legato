@@ -79,6 +79,10 @@ public struct VoiceCaptureSchedule: Sendable {
     public static let settleSeconds = 0.7
     /// …and this long without speech, unless the engine ends the utterance first.
     public static let pauseSilenceSeconds = 0.4
+    /// In a room that never goes quiet (a TV, other people), neither of the above comes: once read, a sentence also
+    /// ends after this long without a new matching word. Longer than the engine's usual delay for a reader's last
+    /// words, so a fast reader's tail still lands in its sentence. An estimate.
+    public static let noisyRoomSettleSeconds = 1.5
     /// Following along: time without a new matching word, after some, that brings up the Next sentence hint.
     public static let longPauseSeconds = 8.0
     /// Manual pacing: silence after speech that brings up the Next sentence hint.
@@ -256,9 +260,12 @@ public struct VoiceCaptureSchedule: Sendable {
         return Double(matchedWords) >= Self.readShare * Double(check.wordCount)
     }
 
-    /// Read, and the reader paused: no new word for ``settleSeconds`` and no speech for ``pauseSilenceSeconds``.
+    /// Read, and the reader paused: no new word for ``settleSeconds`` and no speech for ``pauseSilenceSeconds``; or,
+    /// in a room that keeps talking, no new matching word for ``noisyRoomSettleSeconds``.
     private var pausedAfterReading: Bool {
-        guard isRead, let last = lastWordMs else { return false }
+        guard isRead else { return false }
+        if let lastMatch = lastMatchMs, nowMs - lastMatch >= Self.noisyRoomSettleSeconds * 1000 { return true }
+        guard let last = lastWordMs else { return false }
         return nowMs - last >= Self.settleSeconds * 1000 && activity.silenceSeconds >= Self.pauseSilenceSeconds
     }
 

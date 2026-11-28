@@ -126,6 +126,26 @@ import Testing
         #expect(schedule.stepIndex == 1)
     }
 
+    /// "Home with TV on": the TV keeps talking (loud audio, words that are not the sentence's), so the reader's pause is
+    /// never silent and new words keep coming. Once read, the sentence still ends 1.5 s after its last matching word.
+    @Test func aTalkingRoomDoesNotHoldAReadSentence() {
+        let all = words(Self.first)
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        say(all, &schedule)
+        let lastMatch = nowMs(schedule)
+        let tv = ["tonight", "weather", "rain", "across", "the", "north", "later", "sunny"]
+        var index = 0
+        while schedule.stepIndex == 0, nowMs(schedule) - lastMatch < 3000 {
+            let start = nowMs(schedule)
+            schedule.consume(speech(0.25, level: 0.08))
+            schedule.hear(.init(tokens: [.init(text: " " + tv[index % tv.count], startMs: start, endMs: nowMs(schedule), isFinal: true)]))
+            index += 1
+        }
+        #expect(schedule.stepIndex == 1)
+        let waited = nowMs(schedule) - lastMatch
+        #expect(waited >= VoiceCaptureSchedule.noisyRoomSettleSeconds * 1000 && waited <= VoiceCaptureSchedule.noisyRoomSettleSeconds * 1000 + 300)
+    }
+
     /// Following along, a pause to think brings no nudge: the Next sentence hint appears only after a long silence
     /// without a matching word, or past the sentence's tolerant maximum.
     @Test func followingAlongTheHintWaitsForALongSilence() {
