@@ -366,7 +366,8 @@ private struct VoiceSettingsSection: View {
                             Button(VoiceSetupCopy.deleteRecordings, role: .destructive) { enrollment.clearNotice(); confirmingDeleteRecordings = true }
                                 .disabled(enrollment.isBusy).accessibilityIdentifier("settings.deleteVoiceRecordings")
                         }
-                        notice(.recordings)
+                        // Its line is always taken, so "Saved …" appearing moves neither the list nor Delete voice.
+                        notice(.recordings, reservingLine: true)
                         ForEach(enrollment.recordings) { entry in
                             Divider()
                             HStack {
@@ -414,10 +415,17 @@ private struct VoiceSettingsSection: View {
         } message: { Text(VoiceSetupCopy.deleteVoiceAbout) }
     }
 
-    @ViewBuilder private func notice(_ place: VoiceNotice.Place) -> some View {
-        if let text = enrollment.notice(for: place) {
+    /// A notice for `place`. With `reservingLine` it keeps to one line (the whole text on hover) and an empty line
+    /// stands in for it, so its appearing moves nothing below.
+    @ViewBuilder private func notice(_ place: VoiceNotice.Place, reservingLine: Bool = false) -> some View {
+        if let text = enrollment.notice(for: place), reservingLine {
+            Text(text).font(.callout).lineLimit(1).truncationMode(.middle).help(text)
+                .accessibilityIdentifier("settings.voiceNotice")
+        } else if let text = enrollment.notice(for: place) {
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("settings.voiceNotice")
+        } else if reservingLine {
+            Text(verbatim: " ").font(.callout).hidden().accessibilityHidden(true)
         }
     }
 

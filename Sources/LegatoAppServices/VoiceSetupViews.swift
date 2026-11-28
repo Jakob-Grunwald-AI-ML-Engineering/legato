@@ -63,7 +63,7 @@ public enum VoiceSetupCopy {
     public static func hint(_ hint: VoiceCaptureSchedule.Hint) -> String {
         switch hint {
         case .readAloud: "Read the sentence aloud. Or press Next sentence to skip it."
-        case .finishWithPause: "When you finish the sentence, pause for a moment or press Next sentence."
+        case .finishWithPause: "Finished the sentence? Press Next sentence. Otherwise just keep reading."
         }
     }
     public static let readAloud = "Read aloud"

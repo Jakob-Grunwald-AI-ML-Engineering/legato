@@ -51,7 +51,7 @@ public struct VoiceGuide: Equatable, Sendable {
     public var sentenceCount = 0
     /// The script step on screen; Next sentence applies to this step only.
     public var step = 0
-    /// Shown when a sentence takes long: read it aloud, or pause or press Next sentence when done.
+    /// Shown when a sentence takes long or the reader stopped part way: read it aloud, or press Next sentence when done.
     public var hint: VoiceCaptureSchedule.Hint?
     public var routeName: String?
     public var isActive: Bool { phase != .saved && phase != .failed }

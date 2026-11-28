@@ -72,6 +72,19 @@ import LegatoAudio
         #expect(recorder.result().intervals.first?.prompt == script.steps.first?.prompt)
     }
 
+    /// A third of a sentence, then a long pause: the sheet is asked to offer Next sentence, and the sentence waits for it.
+    @Test func aLongPauseMidSentenceAsksForNextSentenceAndWaits() {
+        let script = VoiceReadingScript.firstSetup(language: "en")
+        let recorder = VoiceCaptureRecorder(script: script)
+        recorder.append(chunk(3)); recorder.append(quiet(2))
+        #expect(recorder.snapshot().stepIndex == 0 && recorder.snapshot().hint == nil)
+        recorder.append(quiet(8))
+        let snapshot = recorder.snapshot()
+        #expect(snapshot.stepIndex == 0 && snapshot.state == .running && snapshot.hint == .finishWithPause)
+        recorder.requestAdvance(step: 0); recorder.append(quiet(0.1))
+        #expect(recorder.snapshot().stepIndex == 1 && recorder.result().intervals.first?.prompt == script.steps.first?.prompt)
+    }
+
     @Test func aRecordingThatNeverFinishesOverrunsWithAClearMessage() {
         let script = VoiceReadingScript.firstSetup(language: "en")
         let recorder = VoiceCaptureRecorder(script: script)

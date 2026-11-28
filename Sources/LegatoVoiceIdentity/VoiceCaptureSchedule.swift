@@ -6,16 +6,19 @@ import Foundation
 ///
 /// A step starts when the app shows it (``markShown(step:)``), so a label never covers audio from before the reader
 /// could see its sentence; the audio between two steps belongs to neither. A quiet step ends after its length. A
-/// reading step ends on Next sentence, or when the reader has spoken most of the sentence and then stayed silent for
-/// a moment. Less speech than that needs a long silence, so a pause at a comma never moves on mid-sentence; neither
-/// ends a step before half its estimated time. It never ends on a timeout: past its tolerant maximum it only offers a
-/// hint. The whole recording stops at a generous cap (``isOverrun``), so it cannot run forever.
+/// reading step ends on Next sentence, or when the reader has spoken nearly all of the sentence (``readShare``) and then
+/// stayed silent for a moment (``pauseSeconds``), never before half its estimated time. With less speech heard it never
+/// ends by itself, however long the silence: silence cannot tell a finished sentence from a pause to think, so a pause
+/// mid-sentence or a TV filling part of a sentence never moves on. After a long silence (``longPauseSeconds``) it asks
+/// for Next sentence instead. It never ends on a timeout: past its tolerant maximum it only offers a hint. The whole
+/// recording stops at a generous cap (``isOverrun``), so it cannot run forever.
 public struct VoiceCaptureSchedule: Sendable {
-    /// What the reading sheet suggests when a sentence takes long.
+    /// What the reading sheet suggests when a sentence takes long, or the reader stopped before it counts as read.
     public enum Hint: Sendable, Equatable {
         /// No speech heard yet: read the sentence aloud, or skip it with Next sentence.
         case readAloud
-        /// Speech heard but no pause after it (a slow reader, or a loud room): pause or press Next sentence when done.
+        /// Speech heard but the sentence not ended by itself (a long pause after part of it, a slow reader, or a loud
+        /// room): press Next sentence when done.
         case finishWithPause
     }
 
@@ -41,13 +44,14 @@ public struct VoiceCaptureSchedule: Sendable {
     /// Silence that ends a reading step once ``readShare`` of the sentence was heard.
     public static let pauseSeconds = 1.2
     /// Speech that counts as the sentence read: this share of its estimated speech time
-    /// (``VoiceScriptStep/speechSeconds``). Half a sentence and a breath at a comma is well below it.
-    public static let readShare = 0.7
-    /// Silence that ends a reading step heard only in part (a fast reader, or words skipped): far longer than a
-    /// pause inside a sentence.
+    /// (``VoiceScriptStep/speechSeconds``). An estimate: high so that a pause late in a sentence does not end it; a
+    /// reader who speaks faster than the estimate presses Next sentence when the hint asks.
+    public static let readShare = 0.85
+    /// Silence after part of a sentence that brings up the Next sentence hint (the step does not end by itself).
     public static let longPauseSeconds = 3.0
-    /// Speech a reading step needs before even a long silence can end it: this share of its estimate, and never under
-    /// ``minimumSpeechSeconds``, so a cough or the tail of the last sentence does not count as reading it.
+    /// Speech a reading step needs before its hint asks to finish it rather than to read it: this share of its
+    /// estimate, and never under ``minimumSpeechSeconds``, so a cough or the tail of the last sentence does not count
+    /// as reading it.
     public static let speechShare = 0.2
     public static let minimumSpeechSeconds = 0.6
 
@@ -81,10 +85,15 @@ public struct VoiceCaptureSchedule: Sendable {
         guard let step = currentStep, step.prompt == nil else { return 0 }
         return max(0, Int((step.seconds - stepElapsed).rounded(.up)))
     }
-    /// A hint for a reading step that has run past its tolerant maximum.
+    /// A hint for a reading step: Next sentence after a long silence following part of it, and past its tolerant
+    /// maximum either that or, with nothing heard yet, to read it aloud. It goes when the reader speaks again (until the
+    /// maximum).
     public var hint: Hint? {
-        guard let step = currentStep, step.prompt != nil, stepShown, stepElapsed >= step.maximumSeconds else { return nil }
-        return activity.speechSeconds >= requiredSpeech(step) ? .finishWithPause : .readAloud
+        guard let step = currentStep, step.prompt != nil, stepShown else { return nil }
+        let heard = activity.speechSeconds >= requiredSpeech(step)
+        if heard, activity.silenceSeconds >= Self.longPauseSeconds { return .finishWithPause }
+        guard stepElapsed >= step.maximumSeconds else { return nil }
+        return heard ? .finishWithPause : .readAloud
     }
 
     /// The app shows `step`: from here its audio belongs to it. Ignored for any other step, or once shown.
@@ -132,7 +141,7 @@ public struct VoiceCaptureSchedule: Sendable {
         let start = Double(stepStart) / sampleRate * 1000, end = Double(sampleCount) / sampleRate * 1000
         if let prompt = step.prompt {
             let speech = activity.speechSeconds, silence = activity.silenceSeconds
-            let pause = speech >= readSpeech(step) ? Self.pauseSeconds : speech >= requiredSpeech(step) ? Self.longPauseSeconds : .infinity
+            let pause = speech >= readSpeech(step) ? Self.pauseSeconds : .infinity
             let finishedSpeaking = silence >= pause && elapsed >= step.seconds / 2
             guard advanceRequested || finishedSpeaking else { return }
             // A sentence skipped without reading it is not labelled as read.
