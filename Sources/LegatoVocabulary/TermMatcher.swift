@@ -171,49 +171,8 @@ public struct TermMatcher: Sendable {
             wordCount: words(in: text).count)
     }
 
-    /// The words of `text`: runs of letters and digits.
-    static func words(in text: String) -> [String] {
-        text.split { !($0.isLetter || $0.isNumber) }.map(String.init)
-    }
-
-    /// Lowercase letters and digits only, folded with umlaut expansion and with plain diacritic removal.
-    private static func variants(of text: String) -> [String] {
-        let lower = text.lowercased()
-        var expanded = ""
-        var plain = ""
-        for ch in lower {
-            switch ch {
-            case "ä": expanded += "ae"; plain += "a"
-            case "ö": expanded += "oe"; plain += "o"
-            case "ü": expanded += "ue"; plain += "u"
-            case "ß": expanded += "ss"; plain += "ss"
-            default:
-                let base = String(ch).folding(options: .diacriticInsensitive, locale: nil)
-                expanded += base
-                plain += base
-            }
-        }
-        var out: [String] = []
-        for v in [expanded, plain] {
-            let kept = String(v.filter { $0.isLetter || $0.isNumber })
-            if !kept.isEmpty, !out.contains(kept) { out.append(kept) }
-        }
-        return out
-    }
-
-    /// Levenshtein distance.
-    private static func distance(_ a: String, _ b: String) -> Int {
-        let a = Array(a), b = Array(b)
-        if a.isEmpty { return b.count }
-        if b.isEmpty { return a.count }
-        var prev = Array(0...b.count)
-        for i in 1...a.count {
-            var cur = [i] + Array(repeating: 0, count: b.count)
-            for j in 1...b.count {
-                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
-            }
-            prev = cur
-        }
-        return prev[b.count]
-    }
+    /// The words of `text`: runs of letters and digits (``WordFolding/words(in:)``).
+    static func words(in text: String) -> [String] { WordFolding.words(in: text) }
+    private static func variants(of text: String) -> [String] { WordFolding.variants(of: text) }
+    private static func distance(_ a: String, _ b: String) -> Int { WordFolding.distance(a, b) }
 }

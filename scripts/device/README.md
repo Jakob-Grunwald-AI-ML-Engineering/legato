@@ -2,6 +2,8 @@
 
 For guest-only Mac field acceptance, use the [native macOS VM workflow](mac-vm.md).
 
+An ad-hoc signed copy cannot read the Keychain (`-34018`): launch an internal or debug build with `-LegatoSonioxKeyFile <path>` (UserDefaults `LegatoSonioxKeyFile`) and it uses that file's trimmed contents as the Soniox key ahead of the Keychain (`SonioxKey.current()`; never logged; not in Release builds).
+
 [`mac-ax-probe.swift`](mac-ax-probe.swift) measures the focused Mac field's Accessibility reads, notifications, writes and key bursts as JSON lines (build with `swiftc` on the host; usage in its header).
 
 `scripts/device/ctl.sh [--target device|sim|mac] <command>` drives internal builds through one file inbox, registry and JSONL protocol. Device remains the default. Ordinary Release builds exclude the endpoint, overlays and session-probe entry points.
