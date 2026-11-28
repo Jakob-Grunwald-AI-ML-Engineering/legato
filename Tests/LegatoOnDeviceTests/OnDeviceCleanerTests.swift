@@ -102,6 +102,29 @@ private func line(_ text: String = "hello anna", previous: [String] = [], before
     #expect(model.calls.withLock { $0 }.count == 2, "One line call, one take call: nothing retried")
 }
 
+/// The keyboard spike's failure (#228): German in, English out behind "Sure, here is the cleaned text:". The cleaner
+/// fails typed, so the raw words land with a notice at once; nothing is retried.
+@Test func aTranslationOrALeadInFailsTypedAndTheRawWordsLand() async throws {
+    let german = "ähm also ich wollte nur kurz sagen dass das treffen morgen um drei uhr stattfindet bitte bringt die unterlagen mit"
+    let english = "I just wanted to say that the meeting is tomorrow at three o'clock. Please bring the documents."
+    let translated = FakeModel(reply: english)
+    await #expect(throws: OnDeviceCleanupError.drifted(.language)) { _ = try await OnDeviceSentenceCleaner(model: translated).clean(line(german)) }
+    let take = await DictationTakeCleaner(cleaner: OnDeviceSentenceCleaner(model: translated)).clean(.init(takeID: "t", text: german))
+    #expect(take == .unavailable, "The raw take goes in")
+    #expect(translated.calls.withLock { $0 }.count == 2, "One line call, one take call: nothing retried")
+
+    let prefaced = FakeModel(reply: "Sure, here is the cleaned text:\n\nAlso, ich wollte nur kurz sagen, dass das Treffen morgen um drei Uhr stattfindet.")
+    await #expect(throws: OnDeviceCleanupError.drifted(.leadIn)) { _ = try await OnDeviceSentenceCleaner(model: prefaced).clean(line(german)) }
+    #expect(OnDeviceCleanupError.drifted(.language).notice.contains("changed the language"))
+
+    // A staged send that asks for English may answer in English.
+    let asked = SentenceCleanupInput(sentenceID: "s", sequence: 0, text: german, vocabulary: [],
+                                     dictation: .init(style: .send, instructions: "auf Englisch bitte"))
+    #expect(try await OnDeviceSentenceCleaner(model: translated).clean(asked).text == english)
+    // The eval scores the model's own text.
+    #expect(try await OnDeviceSentenceCleaner(model: translated, rejectsDrift: false).clean(line(german)).text == english)
+}
+
 @Test func aSlowTakeEndsTypedJustBeforeTheAppStopsWaiting() async throws {
     #expect(OnDeviceSentenceCleaner.deadline(characters: 0) == .milliseconds(3700))
     await #expect(throws: OnDeviceCleanupError.timedOut) {

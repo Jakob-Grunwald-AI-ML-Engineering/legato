@@ -18,6 +18,33 @@ private final class Tagging: SentenceCleaning {
     }
 }
 
+/// Apple's real model through the apps' router (`DictationCleanupRouter.live`, on-device chosen): a German and an English
+/// line come back from the on-device engine with their identity, in their own language, accepted by the guard, with no
+/// notice. How well it cleans is the eval's job (`scripts/dev/cleanup-eval`). Live and slow (seconds per line
+/// on an M1 Pro), so opt-in: `LEGATO_ON_DEVICE_LIVE=1 swift test --filter onDeviceCleansGermanAndEnglishThroughTheRouter`
+/// on a Mac with Apple Intelligence on.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LEGATO_ON_DEVICE_LIVE"] == "1"))
+func onDeviceCleansGermanAndEnglishThroughTheRouter() async throws {
+    try #require(OnDeviceCleanupStatus.current.isAvailable, "Apple's on-device model is unavailable here")
+    let defaults = try #require(UserDefaults(suiteName: "router-live-\(UUID().uuidString)"))
+    defaults.set(DictationCleanupEngine.onDevice.settingValue, forKey: DictationSendSetting.cleanupModelKey)
+    let notices = Mutex<[String]>([])
+    let router = DictationCleanupRouter.live(defaults: defaults, personalization: { _ in .init() },
+                                             notice: { text in notices.withLock { $0.append(text) } })
+    #expect(router.cleansOnDevice)
+    let lines = ["ähm also wir treffen uns morgen um halb zehn im café am marktplatz und danach gehen wir ins kino",
+                 "so um i think we should move the deploy to friday because the tests are still flaky on main"]
+    for (index, raw) in lines.enumerated() {
+        let result = try await router.clean(.init(sentenceID: "live-\(index)", sequence: index, text: raw, vocabulary: [], dictation: .init()))
+        print("on-device router line \(index): \(result.metrics?.totalMs ?? -1) ms: \(result.text)")
+        #expect(result.sentenceID == "live-\(index)" && result.metrics?.model == "apple-on-device")
+        #expect(!result.text.isEmpty)
+        #expect(DictationCleanupGuard.drift(raw: raw, cleaned: result.text) == nil, "Same language, no lead-in")
+        #expect(DictationCleanupGuard.accepts(raw: raw, cleaned: result.text))
+    }
+    #expect(notices.withLock { $0 }.isEmpty)
+}
+
 @Suite struct DictationCleanupRouterTests {
     @Test func eachRequestGoesToTheEngineChosenNowAndTheComposerStaysOnClaude() async throws {
         let engine = Mutex(DictationCleanupEngine.claude(.haiku))

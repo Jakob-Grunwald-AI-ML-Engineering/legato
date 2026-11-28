@@ -4,7 +4,8 @@ import LegatoClaude
 import LegatoOnDevice
 
 /// `cleanup-eval run` sends every fixture through the app's real cleaners and reports quality and latency per engine;
-/// `cleanup-eval prompt-size` measures the on-device prompt against the model's context window. See README.md.
+/// `cleanup-eval prompt-size` measures the on-device prompt against the model's context window. Results and method:
+/// docs/research/local-cleanup.md.
 @main
 struct CleanupEval {
     static func main() async {
@@ -79,7 +80,8 @@ struct CleanupEval {
         case "on-device":
             let model = SystemOnDeviceModel()
             if case .unavailable(let reason) = model.availability { throw EvalError("on-device unavailable: \(reason.text)") }
-            return OnDeviceSentenceCleaner(model: model, onPromptSize: { await sizes.add($0) })
+            // The model's own text is scored; the guard below decides what lands, as the app's drift check would.
+            return OnDeviceSentenceCleaner(model: model, rejectsDrift: false, onPromptSize: { await sizes.add($0) })
         default: throw EvalError("unknown engine \(engine)")
         }
     }
@@ -165,8 +167,11 @@ struct CleanupEval {
             }
         }
         let landed = accepted ? output ?? fixture.input : fixture.input
+        let languageKept = output.map { DictationCleanupGuard.keepsLanguage(raw: fixture.input, cleaned: $0) }
+        let prefaced = output.map { DictationCleanupGuard.addsPreface(raw: fixture.input, cleaned: $0) }
         let timeoutMs = Int(timeout.components.seconds * 1000)
-        return .init(fixture: fixture.name, input: fixture.input, output: output, landed: landed, guardAccepted: accepted, failure: failure,
+        return .init(fixture: fixture.name, language: fixture.language, input: fixture.input, output: output, landed: landed,
+                     guardAccepted: accepted, languageKept: languageKept, prefaced: prefaced, failure: failure,
                      latencyMs: ms, cold: cold, overTimeout: ms > timeoutMs, score: CleanupScorer.score(output: landed, fixture: fixture))
     }
 
@@ -199,14 +204,29 @@ struct CleanupEval {
     static func markdown(_ records: [RunRecord], sizes: [OnDevicePromptSize]) -> String {
         func percent(_ value: Double?) -> String { value.map { String(format: "%.1f%%", $0 * 100) } ?? "–" }
         var lines = [
-            "| engine | mode | split | n | pass | must-contain | violations | guard rejected | failed | WER | cased WER | p50 ms | p95 ms | cold ms | over timeout |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+            "| engine | mode | split | n | pass | must-contain | violations | guard rejected | failed | language kept | lead-ins | WER | cased WER | p50 ms | p95 ms | cold ms | over timeout |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
         ]
         for record in records {
             let s = CleanupSummary(record.results)
             lines.append("| \(record.engine) | \(record.mode) | \(record.split) | \(s.fixtures) | \(s.passed) | \(percent(s.mustContainRecall)) "
-                + "| \(s.violations) | \(s.guardRejections) | \(s.failures) | \(percent(s.wer)) | \(percent(s.casedWer)) "
-                + "| \(s.p50Ms) | \(s.p95Ms) | \(s.coldMs.map(String.init) ?? "–") | \(s.overTimeout) |")
+                + "| \(s.violations) | \(s.guardRejections) | \(s.failures) | \(percent(s.languageKept)) | \(s.prefaced) "
+                + "| \(percent(s.wer)) | \(percent(s.casedWer)) | \(s.p50Ms) | \(s.p95Ms) | \(s.coldMs.map(String.init) ?? "–") | \(s.overTimeout) |")
+        }
+        // Per engine and speaker language over every mode and split: the German result the keyboard spike flagged.
+        lines += ["", "| engine | language | calls | pass | must-contain | language kept | lead-ins | guard rejected | failed |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        var engines: [String] = []
+        for record in records where !engines.contains(record.engine) { engines.append(record.engine) }
+        for engine in engines {
+            let all = records.filter { $0.engine == engine }.flatMap(\.results)
+            for language in ["de", "en", "mixed", "-"] {
+                let rows = all.filter { $0.language == language }
+                guard !rows.isEmpty else { continue }
+                let s = CleanupSummary(rows)
+                lines.append("| \(engine) | \(language) | \(s.fixtures) | \(s.passed) | \(percent(s.mustContainRecall)) | \(percent(s.languageKept)) "
+                    + "| \(s.prefaced) | \(s.guardRejections) | \(s.failures) |")
+            }
         }
         if !sizes.isEmpty {
             lines.append("")
@@ -234,22 +254,44 @@ struct CleanupEval {
         let field = String(String(repeating: "Wir haben das gestern besprochen und die Punkte notiert. ", count: 12).suffix(600))
         let take = "also ich wollte noch sagen dass wir das release auf donnerstag verschieben und die tests vorher laufen lassen"
         let recent = (1...5).map { _ in RecentTake(raw: take, cleaned: "Also, ich wollte noch sagen, dass wir das Release auf Donnerstag verschieben.", wasCleaned: true, date: .now) }
-        var rows: [String] = ["context window: \(model.contextSize) tokens"]
+        var rows: [String] = ["context window: \(model.contextSize) tokens",
+                              "Prompt tokens as the on-device model reads them (instructions with its final rules, prompt, schema; the reply is reserved on top):"]
         for (name, style) in [("line", DictationCleanupStyle.line), ("send", .send)] {
-            let empty = try DictationCleanupPrompt.line(.init(sentenceID: "s", sequence: 0, text: take, vocabulary: [], dictation: .init(style: style)), context: .init())
-            let full = try DictationCleanupPrompt.line(.init(sentenceID: "s", sequence: 0, text: take, vocabulary: vocabulary,
-                dictation: .init(previousLines: [take, take], textBeforeCursor: field, style: style)), context: context)
+            let empty = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.line(
+                .init(sentenceID: "s", sequence: 0, text: take, vocabulary: [], dictation: .init(style: style)), context: .init()))
+            let full = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.line(.init(sentenceID: "s", sequence: 0, text: take, vocabulary: vocabulary,
+                dictation: .init(previousLines: [take, take], textBeforeCursor: field, style: style)), context: context))
             let a = await model.lineTokens(instructions: empty.system, prompt: empty.user)
             let b = await model.lineTokens(instructions: full.system, prompt: full.user)
-            rows.append("\(name): bare \(a.tokens), full context + personalization \(b.tokens) (\(b.measured ? "counted" : "estimated"))")
+            rows.append("\(name): bare \(a.tokens), two previous lines + field + personalization \(b.tokens) (\(b.measured ? "counted" : "estimated"))")
         }
-        let bare = try DictationCleanupPrompt.take(.init(takeID: "t", text: take), context: .init())
-        let full = try DictationCleanupPrompt.take(.init(takeID: "t", text: take, vocabulary: vocabulary, recentTakes: recent, textBeforeCursor: field), context: context)
+        let bare = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.take(.init(takeID: "t", text: take), context: .init()))
+        let full = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.take(
+            .init(takeID: "t", text: take, vocabulary: vocabulary, recentTakes: recent, textBeforeCursor: field), context: context))
         let a = await model.takeTokens(instructions: bare.system, prompt: bare.user)
         let b = await model.takeTokens(instructions: full.system, prompt: full.user)
         rows.append("take: bare \(a.tokens), five recent takes + field + personalization \(b.tokens) (\(b.measured ? "counted" : "estimated"))")
-        let instructions = await model.takeTokens(instructions: DictationCleanupPrompt.takeSystem, prompt: "")
-        rows.append("take instructions alone: \(instructions.tokens)")
+
+        // How long a take may be: the app's own fitting (`OnDeviceSentenceCleaner`) over growing German takes with the
+        // full rolling context and personalization; the model only counts, it generates nothing.
+        rows.append("Take length sweep (full context + personalization; the app's fitting decides):")
+        let counter = CountingOnlyModel(model)
+        let sentence = "also wir haben heute im team besprochen dass das release auf donnerstag verschoben wird und die tests vorher laufen. "
+        for characters in stride(from: 500, through: 8000, by: 500) {
+            let text = String(String(repeating: sentence, count: characters / sentence.count + 1).prefix(characters))
+            let sizes = SizeLog()
+            let cleaner = OnDeviceSentenceCleaner(model: counter, personalization: { _ in context }, onPromptSize: { await sizes.add($0) })
+            var outcome: String
+            do {
+                _ = try await cleaner.cleanTake(.init(takeID: "t", text: text, vocabulary: vocabulary, recentTakes: recent, textBeforeCursor: field))
+                let last = await sizes.all.last
+                outcome = last?.droppedContext == true ? "fits without rolling context" : "fits"
+                if let last { outcome += " (prompt \(last.promptTokens) + reply \(last.replyTokens) of \(last.contextSize), \(last.measured ? "counted" : "estimated"))" }
+            } catch OnDeviceCleanupError.contextTooLarge {
+                outcome = "too large: raw transcript"
+            }
+            rows.append("- \(characters) characters: \(outcome)")
+        }
         let report = rows.joined(separator: "\n") + "\n"
         print(report)
         let out = URL(fileURLWithPath: options.out, isDirectory: true)
@@ -261,6 +303,22 @@ struct CleanupEval {
 func loadAverage() -> String {
     var loads = [Double](repeating: 0, count: 3)
     return getloadavg(&loads, 3) > 0 ? String(format: "%.1f", loads[0]) : "?"
+}
+
+/// Apple's model for counting only: availability, window and token counts are the system's; a request returns its
+/// input unchanged without generating (the prompt-size sweep exercises the cleaner's fitting, not the model).
+struct CountingOnlyModel: OnDeviceLanguageModel {
+    let base: SystemOnDeviceModel
+    init(_ base: SystemOnDeviceModel) { self.base = base }
+    var availability: OnDeviceCleanupAvailability { base.availability }
+    var contextSize: Int { base.contextSize }
+    func lineTokens(instructions: String, prompt: String) async -> OnDeviceTokenCount { await base.lineTokens(instructions: instructions, prompt: prompt) }
+    func takeTokens(instructions: String, prompt: String) async -> OnDeviceTokenCount { await base.takeTokens(instructions: instructions, prompt: prompt) }
+    func cleanLine(instructions: String, prompt: String, maximumResponseTokens: Int) async throws -> String { "counted" }
+    func streamTake(instructions: String, prompt: String, maximumResponseTokens: Int) -> AsyncThrowingStream<String, any Error> {
+        AsyncThrowingStream { $0.yield("counted"); $0.finish() }
+    }
+    func prewarm(instructions: String) {}
 }
 
 actor SizeLog {

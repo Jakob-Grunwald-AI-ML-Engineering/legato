@@ -14,11 +14,16 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
     private let personalization: (@Sendable (String) async -> CleanupPersonalization)?
     /// Reported once per finished request: how many prompt tokens it used and whether they were counted or estimated.
     private let onPromptSize: @Sendable (OnDevicePromptSize) async -> Void
+    /// A text in another language or with a lead-in (`DictationCleanupGuard.drift`) fails as `.drifted`, so the raw
+    /// transcript lands with a notice at once instead of a silent rejection or a retry of the same greedy reply. The
+    /// eval turns this off to score the model's own text.
+    private let rejectsDrift: Bool
 
     public init(model: any OnDeviceLanguageModel = SystemOnDeviceModel.shared,
                 personalization: (@Sendable (String) async -> CleanupPersonalization)? = nil,
+                rejectsDrift: Bool = true,
                 onPromptSize: @escaping @Sendable (OnDevicePromptSize) async -> Void = { _ in }) {
-        self.model = model; self.personalization = personalization; self.onPromptSize = onPromptSize
+        self.model = model; self.personalization = personalization; self.rejectsDrift = rejectsDrift; self.onPromptSize = onPromptSize
     }
 
     public func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
@@ -46,6 +51,10 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
         let output = try await model.cleanLine(instructions: fitted.prompt.system, prompt: fitted.prompt.user, maximumResponseTokens: reply)
         try Task.checkCancellation()
         let text = try DictationCleanupValidation.lineText(output, for: input, wholeDraft: wholeDraft)
+        if rejectsDrift, let dictation = input.dictation,
+           let drift = DictationCleanupGuard.drift(raw: input.text, cleaned: text, style: dictation.style, instructions: dictation.instructions) {
+            throw OnDeviceCleanupError.drifted(drift)
+        }
         return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: text,
                      metrics: .init(model: Self.modelName, totalMs: Self.milliseconds(since: started), inputTokens: fitted.tokens))
     }
@@ -92,7 +101,9 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
             if !delta.isEmpty { onDelta?(delta) }
         }
         try Task.checkCancellation()
-        return try DictationCleanupValidation.takeText(whole)
+        let text = try DictationCleanupValidation.takeText(whole)
+        if rejectsDrift, let drift = DictationCleanupGuard.drift(raw: input.text, cleaned: text) { throw OnDeviceCleanupError.drifted(drift) }
+        return text
     }
 
     /// Loads the model and the style's instructions before the first spoken line needs them (the Claude path writes its
@@ -117,7 +128,8 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
         English, mixed stays mixed. Never translate. The text field holds only the cleaned text: no greeting, lead-in, \
         label, quotation marks, note or explanation.
         """
-    static func adapted(_ prompt: DictationCleanupPrompt) -> DictationCleanupPrompt {
+    /// The shared prompt as the on-device model reads it (the eval counts this one).
+    public static func adapted(_ prompt: DictationCleanupPrompt) -> DictationCleanupPrompt {
         .init(system: prompt.system + "\n\n" + outputRules, user: prompt.user)
     }
 

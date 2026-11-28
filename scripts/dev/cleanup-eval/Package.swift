@@ -24,7 +24,7 @@ let package = Package(
             .product(name: "LegatoClaude", package: "LegatoKit"),
             .product(name: "LegatoOnDevice", package: "LegatoKit"),
         ], path: "Sources"),
-        .testTarget(name: "CleanupEvalTests", dependencies: ["cleanup-eval"], path: "Tests"),
+        .testTarget(name: "CleanupEvalTests", dependencies: ["cleanup-eval", .product(name: "LegatoAgent", package: "LegatoKit")], path: "Tests"),
     ],
     swiftLanguageModes: [.v6]
 )

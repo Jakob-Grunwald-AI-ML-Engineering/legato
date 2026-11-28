@@ -70,9 +70,8 @@ public enum DictationCleanupGuard {
     /// `instructions`: the speaker's explicit direction for a staged send (it may ask for another language).
     public static func accepts(raw: String, cleaned: String, style: DictationCleanupStyle = .line, instructions: String? = nil) -> Bool {
         if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !cleaned.contains(where: \.isNewline) { return acceptsDrop(raw: raw) }
-        // Whatever the style: no preface a model wrote around the text, and the speaker's language unless asked otherwise.
-        guard !addsPreface(raw: raw, cleaned: cleaned) else { return false }
-        guard keepsLanguage(raw: raw, cleaned: cleaned) || (style == .send && requestsLanguage(raw + " " + (instructions ?? ""))) else { return false }
+        // Whatever the style: no lead-in a model wrote around the text, and the speaker's language unless asked otherwise.
+        guard drift(raw: raw, cleaned: cleaned, style: style, instructions: instructions) == nil else { return false }
         if style == .send { return true }
         let source = tokens(raw), result = tokens(cleaned)
         guard keepsPrepositions(raw: raw, cleaned: cleaned) else { return false }
@@ -92,19 +91,35 @@ public enum DictationCleanupGuard {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
-    /// Words a model's lead-in uses ("Sure, here is the cleaned text:", "Hier ist der bereinigte Text:").
+    /// How a model's text left the speaker's words in a way no cleanup does, in any style: what `accepts` and
+    /// `DictationTakeGuard.accepts` reject first, and what an on-device result is checked for before it is used.
+    public enum Drift: String, Sendable, Equatable {
+        /// A lead-in the speaker did not say ("Sure, here is the cleaned text:").
+        case leadIn
+        /// Another language than the speaker's (a translation), unless a staged send asked for one.
+        case language
+    }
+    /// The drift in `cleaned`, or nil. `instructions`: a staged send's explicit direction, which may ask for a language.
+    public static func drift(raw: String, cleaned: String, style: DictationCleanupStyle = .line, instructions: String? = nil) -> Drift? {
+        if addsPreface(raw: raw, cleaned: cleaned) { return .leadIn }
+        if !keepsLanguage(raw: raw, cleaned: cleaned), !(style == .send && requestsLanguage(raw + " " + (instructions ?? ""))) { return .language }
+        return nil
+    }
+
+    /// Words a model's lead-in uses ("Sure, here is the cleaned text:", "Hier ist der bereinigte Text:"), matched as whole words.
     private static let prefaceMarkers = ["here is", "here's", "here are", "hier ist", "hier sind", "cleaned", "corrected",
-                                         "bereinigt", "korrigiert", "sure", "certainly", "of course", "gerne", "natürlich"]
-    /// Whether the result opens with a lead-in the speaker did not say: a first clause ending in a colon (within the first
-    /// 100 characters, before any line break) that holds a lead-in word absent from the raw text.
+                                         "bereinigt", "bereinigte", "korrigiert", "korrigierte", "sure", "certainly", "of course",
+                                         "gerne", "natürlich"].map(phrase)
+    /// Whether the result opens with a lead-in the speaker did not say: a first clause (within the first 100 characters,
+    /// up to a colon or a line break) that holds a lead-in word absent from the raw text.
     public static func addsPreface(raw: String, cleaned: String) -> Bool {
         let head = cleaned.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)
-        guard let colon = head.firstIndex(of: ":") else { return false }
-        let lead = head[..<colon]
-        guard !lead.contains(where: \.isNewline) else { return false }
-        let clause = lead.lowercased(), said = raw.lowercased()
+        guard let end = head.firstIndex(where: { $0 == ":" || $0.isNewline }) else { return false }
+        let clause = phrase(String(head[..<end])), said = phrase(raw)
         return prefaceMarkers.contains { clause.contains($0) && !said.contains($0) }
     }
+    /// Words joined by single spaces with a space at each end, so a marker matches whole words only ("sure" not in "ensure").
+    private static func phrase(_ text: String) -> String { " " + tokens(text).joined(separator: " ") + " " }
 
     /// Whether the result is still in the speaker's language. Judged only when both texts have at least five words and
     /// the recognizer is sure of both (mixed German and English rarely is): a confident change of language is a translation.

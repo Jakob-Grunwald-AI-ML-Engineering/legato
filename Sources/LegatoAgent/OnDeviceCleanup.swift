@@ -50,6 +50,8 @@ public enum OnDeviceCleanupError: Error, Sendable, Equatable {
     case assetsUnavailable
     /// The take (or whole draft) was not cleaned within the time the app waits for it.
     case timedOut
+    /// The model's text changed the speaker's language or added a lead-in (`DictationCleanupGuard.drift`).
+    case drifted(DictationCleanupGuard.Drift)
     /// Any other generation failure (decoding, concurrent requests, an unknown error).
     case failed
 
@@ -63,6 +65,8 @@ public enum OnDeviceCleanupError: Error, Sendable, Equatable {
         case .rateLimited: "rate_limited"
         case .assetsUnavailable: "assets_unavailable"
         case .timedOut: "timed_out"
+        case .drifted(.language): "changed_language"
+        case .drifted(.leadIn): "lead_in"
         case .failed: "failed"
         }
     }
@@ -77,6 +81,8 @@ public enum OnDeviceCleanupError: Error, Sendable, Equatable {
         case .rateLimited: "On-device cleanup is busy; this text was typed as heard."
         case .assetsUnavailable: "Apple's on-device model isn't ready; this text was typed as heard."
         case .timedOut: "On-device cleanup took too long; this text was typed as heard."
+        case .drifted(.language): "Apple's on-device model changed the language; this text was typed as heard."
+        case .drifted(.leadIn): "Apple's on-device model added its own words; this text was typed as heard."
         case .failed: "On-device cleanup failed; this text was typed as heard."
         }
     }

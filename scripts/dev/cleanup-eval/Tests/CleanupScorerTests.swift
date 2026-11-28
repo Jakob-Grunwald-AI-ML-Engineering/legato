@@ -1,5 +1,17 @@
 import Testing
+import LegatoAgent
 @testable import cleanup_eval
+
+/// The guards' language and lead-in checks never reject a good cleanup: every fixture's hand-written reference passes
+/// them against its raw transcript (German, English and mixed).
+@Test func everyReferencePassesTheDriftCheck() throws {
+    for split in ["dev", "heldout"] {
+        for fixture in try CleanupFixtures.load(split) {
+            guard let reference = fixture.reference else { continue }
+            #expect(DictationCleanupGuard.drift(raw: fixture.input, cleaned: reference) == nil, "\(fixture.name)")
+        }
+    }
+}
 
 @Test func tokensDropPunctuationAndCaseWhenAsked() {
     #expect(CleanupScorer.tokens("Hello, Wörld! It's 25€.", caseSensitive: true) == ["Hello", "Wörld", "It", "s", "25"])

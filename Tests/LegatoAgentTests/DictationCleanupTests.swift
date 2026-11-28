@@ -369,7 +369,8 @@ private final class CapturingMessages: MessagesStreaming {
 }
 
 /// The eval's outputs against the guard (`scripts/dev/cleanup-eval`): run with LEGATO_CLEANUP_EVAL_RESULTS set to its
-/// `guard-check.json`. Configs named `send:<engine>` are judged with the send guard, the rest with the line guard.
+/// `guard-check.json`. Configs named `send:<engine>` are judged with the send guard, `take:<engine>` with the take guard,
+/// the rest with the line guard.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["LEGATO_CLEANUP_EVAL_RESULTS"] != nil))
 func cleanupEvalOutputsPassTheGuard() throws {
     let url = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LEGATO_CLEANUP_EVAL_RESULTS"]!)
@@ -380,8 +381,8 @@ func cleanupEvalOutputsPassTheGuard() throws {
         guard case .object(let outputs) = entry["outputs"] else { continue }
         for (config, output) in outputs.sorted(by: { $0.key < $1.key }) {
             guard case .string(let text) = output["text"] else { continue }
-            let style: DictationCleanupStyle = config.hasPrefix("send") ? .send : .line
-            let accepted = DictationCleanupGuard.accepts(raw: raw, cleaned: text, style: style)
+            let accepted = config.hasPrefix("take") ? DictationTakeGuard.accepts(raw: raw, cleaned: text)
+                : DictationCleanupGuard.accepts(raw: raw, cleaned: text, style: config.hasPrefix("send") ? .send : .line)
             print("cleanup-eval guard \(accepted ? "accepts" : "REJECTS") \(config) \(id)")
         }
     }
@@ -399,6 +400,10 @@ func cleanupEvalOutputsPassTheGuard() throws {
     #expect(DictationCleanupGuard.accepts(raw: german, cleaned: cleaned))
     #expect(!DictationCleanupGuard.accepts(raw: german, cleaned: "Sure, here is the cleaned text: " + cleaned, style: .send))
     #expect(!DictationTakeGuard.accepts(raw: german, cleaned: "Hier ist der bereinigte Text:\n\n" + cleaned))
+    #expect(DictationCleanupGuard.drift(raw: german, cleaned: "Sure! Here's the corrected version\n\n" + cleaned) == .leadIn, "A lead-in up to a line break")
+    #expect(DictationCleanupGuard.drift(raw: german, cleaned: english) == .language)
+    #expect(DictationCleanupGuard.drift(raw: "check that the tests pass before we merge it", cleaned: "Ensure the tests pass: before we merge it.") == nil,
+            "Lead-in words match whole words only")
     #expect(DictationCleanupGuard.accepts(raw: "here is the plan: we ship on friday and test on monday",
                                           cleaned: "Here is the plan: we ship on Friday and test on Monday."), "A lead-in the speaker said stays")
     #expect(DictationCleanupGuard.accepts(raw: "the call is um halb drei right so we can review the pull request",

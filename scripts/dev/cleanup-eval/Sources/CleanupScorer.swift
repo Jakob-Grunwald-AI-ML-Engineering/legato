@@ -26,17 +26,25 @@ enum CleanupFixtures {
 
     static func load(_ split: String) throws -> [CleanupFixture] {
         if split == "send" {
-            struct Sample: Decodable { var id: String; var text: String }
+            struct Sample: Decodable { var id: String; var kind: String; var text: String }
             let samples = try JSONDecoder().decode([Sample].self, from: Data(contentsOf: root.appending(path: "samples.json")))
             return samples.map {
-                CleanupFixture(name: $0.id, language: "-", length: "-", input: $0.text, vocabulary: ["Jakob Grunwald", "Legato"],
-                               mustContain: [], mustNotContain: [], reference: nil)
+                CleanupFixture(name: $0.id, language: language(ofKind: $0.kind), length: "-", input: $0.text,
+                               vocabulary: ["Jakob Grunwald", "Legato"], mustContain: [], mustNotContain: [], reference: nil)
             }
         }
         let dir = root.appending(path: "Fixtures/\(split)")
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         return try files.map { try JSONDecoder().decode(CleanupFixture.self, from: Data(contentsOf: $0)) }
+    }
+
+    /// A send sample's language from its kind ("email (de)", "mixed de/en"); "-" when the kind names none.
+    static func language(ofKind kind: String) -> String {
+        if kind.hasPrefix("mixed") { return "mixed" }
+        if kind.hasSuffix("(de)") { return "de" }
+        if kind.hasSuffix("(en)") { return "en" }
+        return "-"
     }
 }
 
@@ -107,12 +115,19 @@ enum CleanupScorer {
 /// One fixture through one engine and mode.
 struct CleanupCaseResult: Codable, Sendable {
     var fixture: String
+    /// The fixture's language (`de`, `en`, `mixed`, `-`).
+    var language: String
     var input: String
     /// The model's text (nil when the call failed).
     var output: String?
     /// What lands: the output when it passed the app's guard, else the raw input (as the app does).
     var landed: String
     var guardAccepted: Bool
+    /// The model's own text (before the guard) is still in the speaker's language, as the app's guard judges it
+    /// (`DictationCleanupGuard.keepsLanguage`); nil when the call failed.
+    var languageKept: Bool?
+    /// The model's own text opens with a lead-in the speaker did not say (`DictationCleanupGuard.addsPreface`).
+    var prefaced: Bool?
     /// Why the call failed (an error case, never text); nil when it returned.
     var failure: String?
     var latencyMs: Int
@@ -127,6 +142,9 @@ struct CleanupCaseResult: Codable, Sendable {
 struct CleanupSummary: Sendable {
     var fixtures = 0, passed = 0, violations = 0, guardRejections = 0, failures = 0, overTimeout = 0
     var mustContainRecall = 0.0
+    /// Of the calls that returned text: the share still in the speaker's language, and how many opened with a lead-in.
+    var languageKept: Double?
+    var prefaced = 0
     /// Word edit distance over reference tokens (a word error rate against the reference), ignoring case; cased keeps it.
     var wer: Double?, casedWer: Double?
     var p50Ms = 0, p95Ms = 0
@@ -139,6 +157,9 @@ struct CleanupSummary: Sendable {
         violations = scores.map(\.violations.count).reduce(0, +)
         guardRejections = results.filter { $0.output != nil && !$0.guardAccepted }.count
         failures = results.filter { $0.failure != nil }.count
+        let judged = results.compactMap(\.languageKept)
+        languageKept = judged.isEmpty ? nil : Double(judged.filter { $0 }.count) / Double(judged.count)
+        prefaced = results.filter { $0.prefaced == true }.count
         overTimeout = results.filter(\.overTimeout).count
         let total = scores.map(\.mustContainTotal).reduce(0, +)
         mustContainRecall = total == 0 ? 1 : Double(scores.map(\.mustContainHits).reduce(0, +)) / Double(total)

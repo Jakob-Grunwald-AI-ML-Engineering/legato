@@ -45,7 +45,7 @@ Out of scope: local speech recognition, on-device Magic and spoken instructions 
 
 - Small unit tests: setting parse and defaults, Claude request bytes unchanged after extraction, on-device error mapping. Full `scripts/ci/test.sh` once on the final candidate.
 - Live Haiku/Sonnet eval calls run on Jakob's keys (standing approval); keys are in the main checkout's `.env`.
-- Mac live dictation needs a signed Debug build (`DEVELOPMENT_TEAM=XWSGN23W75`). iPhone work follows the repo's device handback rules.
+- No interactive or live testing on Jakob's real Mac. The on-device path is proven headless (eval, gated tests); Mac UI checks run in a Tart macOS VM, where Apple Intelligence is likely unavailable (the unavailable path). iPhone work follows the repo's device handback rules.
 - Evidence stays labelled: simulator, signed build, Mac live, physical phone.
 
 ## What to tell the UAT agent

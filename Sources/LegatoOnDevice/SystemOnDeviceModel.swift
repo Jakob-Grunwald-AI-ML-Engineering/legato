@@ -33,6 +33,7 @@ public final class SystemOnDeviceModel: OnDeviceLanguageModel {
 
     public func cleanLine(instructions: String, prompt: String, maximumResponseTokens: Int) async throws -> String {
         let session = session(for: instructions)
+        defer { prewarm(instructions: instructions) }
         do {
             let response = try await session.respond(to: prompt, generating: CleanedText.self, includeSchemaInPrompt: true,
                                                      options: Self.options(maximumResponseTokens))
@@ -44,6 +45,7 @@ public final class SystemOnDeviceModel: OnDeviceLanguageModel {
         let session = session(for: instructions)
         return AsyncThrowingStream { continuation in
             let task = Task {
+                defer { self.prewarm(instructions: instructions) }
                 do {
                     // Guided like a line (no lead-in can precede the text); the partial text grows with each snapshot.
                     for try await snapshot in session.streamResponse(to: prompt, generating: CleanedText.self, includeSchemaInPrompt: true,
@@ -63,14 +65,11 @@ public final class SystemOnDeviceModel: OnDeviceLanguageModel {
         spare.withLock { $0[instructions] = session }
     }
 
-    /// A prewarmed session for these instructions when one waits (then the next is prepared for the request after this
-    /// one), else a fresh one.
+    /// A prewarmed session for these instructions when one waits, else a fresh one. The next is prepared only after this
+    /// request ends: prewarming it alongside doubled the request's time (M1 Pro, 1420-token instructions: 7.4 s
+    /// prewarmed vs 15.0 s with a concurrent prewarm; the model runs one prefill at a time).
     private func session(for instructions: String) -> LanguageModelSession {
-        guard let warm = spare.withLock({ $0.removeValue(forKey: instructions) }) else {
-            return LanguageModelSession(model: .default, instructions: instructions)
-        }
-        prewarm(instructions: instructions)
-        return warm
+        spare.withLock { $0.removeValue(forKey: instructions) } ?? LanguageModelSession(model: .default, instructions: instructions)
     }
 
     // MARK: Mapping
