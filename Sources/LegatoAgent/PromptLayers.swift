@@ -7,6 +7,8 @@ public enum PromptLayers {
     public static func dictationSend() -> String { read("dictation-send") }
     /// The cleanup-only prompt for a whole dictation take sent in one call (on stop or after a pause).
     public static func dictationTakeCleanup() -> String { read("dictation-take-cleanup") }
+    /// A short line and take cleanup prompt for small local models (cleanup eval only; `DictationCleanupPrompt.Variant`).
+    public static func dictationCleanupCompact() -> String { read("dictation-cleanup-compact") }
     /// The keyboard's instruction mode: one spoken instruction rewrites one scope of the field (`InstructionRunner`).
     public static func instructionMode() -> String { read("instruction") }
     static func applyingPreferences(_ personal: String, to prompt: String) -> String {

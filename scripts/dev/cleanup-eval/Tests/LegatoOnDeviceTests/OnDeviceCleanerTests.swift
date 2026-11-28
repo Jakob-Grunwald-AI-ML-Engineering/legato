@@ -51,8 +51,12 @@ private func line(_ text: String = "hello anna", previous: [String] = [], before
     #expect(result.metrics?.model == OnDeviceSentenceCleaner.modelName)
     let call = try #require(model.calls.withLock { $0.first })
     let shared = try DictationCleanupPrompt.line(line(previous: ["Hi."]), context: .init(vocabulary: ["Anna"]))
-    #expect(call.instructions.hasPrefix(shared.system) && call.instructions.hasSuffix(OnDeviceSentenceCleaner.outputRules), "Claude's prompt, then the language rules")
+    #expect(call.instructions.hasPrefix(shared.system) && call.instructions.hasSuffix(DictationCleanupPrompt.textReplyRules), "Claude's prompt, then the language rules")
     #expect(call.prompt == shared.user)
+
+    let compact = FakeModel()
+    _ = try await OnDeviceSentenceCleaner(model: compact, variant: .compact).clean(line())
+    #expect(compact.calls.withLock { $0.first }?.instructions == PromptLayers.dictationCleanupCompact(), "The compact prompt as it is")
 }
 
 @Test func theRollingContextGoesFirstWhenThePromptDoesNotFit() async throws {
@@ -80,7 +84,6 @@ private func line(_ text: String = "hello anna", previous: [String] = [], before
     await #expect(throws: OnDeviceCleanupError.unavailable(.appleIntelligenceOff)) { _ = try await cleaner.cleanTake(.init(takeID: "t", text: "hi there")) }
     await cleaner.warmDictation(.line)
     #expect(model.calls.withLock { $0 }.isEmpty && model.warmed.withLock { $0 }.isEmpty)
-    #expect(OnDeviceCleanupError.unavailable(.appleIntelligenceOff).notice.contains("Apple Intelligence is turned off"))
 }
 
 @Test func aTakeStreamsDeltasThatJoinToTheValidatedText() async throws {
@@ -93,36 +96,18 @@ private func line(_ text: String = "hello anna", previous: [String] = [], before
     #expect(deltas.count > 1)
 }
 
-@Test func aGuardrailFailureLeavesTypedForTheRawTranscript() async throws {
+@Test func aGuardrailFailureLeavesTyped() async throws {
     let model = FakeModel(failure: .guardrail)
     await #expect(throws: OnDeviceCleanupError.guardrail) { _ = try await OnDeviceSentenceCleaner(model: model).clean(line()) }
-    // The take cleaner lands the raw text at once (no retry) for any on-device failure.
-    let result = await DictationTakeCleaner(cleaner: OnDeviceSentenceCleaner(model: model)).clean(.init(takeID: "t", text: "hello there"))
-    #expect(result == .unavailable)
-    #expect(model.calls.withLock { $0 }.count == 2, "One line call, one take call: nothing retried")
 }
 
-/// The keyboard spike's failure (#228): German in, English out behind "Sure, here is the cleaned text:". The cleaner
-/// fails typed, so the raw words land with a notice at once; nothing is retried.
-@Test func aTranslationOrALeadInFailsTypedAndTheRawWordsLand() async throws {
+/// The eval scores the model's own text: a translation comes back as written, and the app's guard (run by the eval)
+/// rejects it.
+@Test func theModelsOwnTextComesBackForTheGuardToJudge() async throws {
     let german = "ähm also ich wollte nur kurz sagen dass das treffen morgen um drei uhr stattfindet bitte bringt die unterlagen mit"
     let english = "I just wanted to say that the meeting is tomorrow at three o'clock. Please bring the documents."
-    let translated = FakeModel(reply: english)
-    await #expect(throws: OnDeviceCleanupError.drifted(.language)) { _ = try await OnDeviceSentenceCleaner(model: translated).clean(line(german)) }
-    let take = await DictationTakeCleaner(cleaner: OnDeviceSentenceCleaner(model: translated)).clean(.init(takeID: "t", text: german))
-    #expect(take == .unavailable, "The raw take goes in")
-    #expect(translated.calls.withLock { $0 }.count == 2, "One line call, one take call: nothing retried")
-
-    let prefaced = FakeModel(reply: "Sure, here is the cleaned text:\n\nAlso, ich wollte nur kurz sagen, dass das Treffen morgen um drei Uhr stattfindet.")
-    await #expect(throws: OnDeviceCleanupError.drifted(.leadIn)) { _ = try await OnDeviceSentenceCleaner(model: prefaced).clean(line(german)) }
-    #expect(OnDeviceCleanupError.drifted(.language).notice.contains("changed the language"))
-
-    // A staged send that asks for English may answer in English.
-    let asked = SentenceCleanupInput(sentenceID: "s", sequence: 0, text: german, vocabulary: [],
-                                     dictation: .init(style: .send, instructions: "auf Englisch bitte"))
-    #expect(try await OnDeviceSentenceCleaner(model: translated).clean(asked).text == english)
-    // The eval scores the model's own text.
-    #expect(try await OnDeviceSentenceCleaner(model: translated, rejectsDrift: false).clean(line(german)).text == english)
+    let text = try await OnDeviceSentenceCleaner(model: FakeModel(reply: english)).clean(line(german)).text
+    #expect(text == english && DictationCleanupGuard.drift(raw: german, cleaned: text) == .language)
 }
 
 @Test func aSlowTakeEndsTypedJustBeforeTheAppStopsWaiting() async throws {

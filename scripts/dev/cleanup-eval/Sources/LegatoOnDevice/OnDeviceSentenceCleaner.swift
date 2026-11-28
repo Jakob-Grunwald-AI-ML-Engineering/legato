@@ -1,12 +1,12 @@
 import Foundation
 import LegatoAgent
 
-/// Dictation cleanup with Apple's on-device model (#228): the same prompts (`DictationCleanupPrompt`) and output checks
-/// (`DictationCleanupValidation`, then the callers' guards) as the Claude path. A line is written by guided generation
-/// (the model fills only the text; sentence ID and sequence are copied by code); a take streams as plain text.
+/// Dictation cleanup with Apple's on-device model (#228), an eval arm only (it does not ship: too slow and too weak on
+/// the M1 Pro, docs/research/local-cleanup.md). The same prompts (`DictationCleanupPrompt`, full or compact) and output
+/// checks (`DictationCleanupValidation`; the eval runs the app's guards) as the Claude path. A line is written by guided
+/// generation (the model fills only the text; sentence ID and sequence are copied by code); a take streams as plain text.
 ///
-/// Every failure is an `OnDeviceCleanupError`: the callers land the raw transcript with its notice and never retry or
-/// fall back to a cloud call.
+/// Every failure is an `OnDeviceCleanupError`; the eval scores the raw transcript for it.
 public struct OnDeviceSentenceCleaner: SentenceCleaning {
     /// The name diagnostics and the eval report for this engine.
     public static let modelName = "apple-on-device"
@@ -14,23 +14,20 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
     private let personalization: (@Sendable (String) async -> CleanupPersonalization)?
     /// Reported once per finished request: how many prompt tokens it used and whether they were counted or estimated.
     private let onPromptSize: @Sendable (OnDevicePromptSize) async -> Void
-    /// A text in another language or with a lead-in (`DictationCleanupGuard.drift`) fails as `.drifted`, so the raw
-    /// transcript lands with a notice at once instead of a silent rejection or a retry of the same greedy reply. The
-    /// eval turns this off to score the model's own text.
-    private let rejectsDrift: Bool
+    private let variant: DictationCleanupPrompt.Variant
 
     public init(model: any OnDeviceLanguageModel = SystemOnDeviceModel.shared,
                 personalization: (@Sendable (String) async -> CleanupPersonalization)? = nil,
-                rejectsDrift: Bool = true,
+                variant: DictationCleanupPrompt.Variant = .full,
                 onPromptSize: @escaping @Sendable (OnDevicePromptSize) async -> Void = { _ in }) {
-        self.model = model; self.personalization = personalization; self.rejectsDrift = rejectsDrift; self.onPromptSize = onPromptSize
+        self.model = model; self.personalization = personalization; self.variant = variant; self.onPromptSize = onPromptSize
     }
 
     public func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
         try await cleanLine(input, wholeDraft: false)
     }
     /// A staged send's (or the Mac's Magic) whole draft may be as long as a take (as on the Claude path), and is held to
-    /// the take's time: past it the draft stays as dictated, with a notice. No provisional preview: guided generation
+    /// the take's time. No provisional preview: guided generation
     /// hands over the text once.
     public func clean(_ input: SentenceCleanupInput, preview: @escaping @Sendable (String) async -> Void) async throws -> ValidatedSentence {
         guard input.dictation?.style == .send else { return try await cleanLine(input, wholeDraft: false) }
@@ -46,15 +43,11 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
                                                                    warming: input.sentenceID == "warm", using: personalization)
         let reply = Self.lineReply(OnDeviceTokenCount.estimate(input.text + (input.dictation?.instructions ?? "")).tokens)
         let fitted = try await fit(reply: reply, kind: "line", schema: true) { dropContext in
-            Self.adapted(try DictationCleanupPrompt.line(dropContext ? Self.withoutRollingContext(input) : input, context: context))
+            adapted(try DictationCleanupPrompt.line(dropContext ? Self.withoutRollingContext(input) : input, context: context, variant: variant))
         } count: { await model.lineTokens(instructions: $0.system, prompt: $0.user) }
         let output = try await model.cleanLine(instructions: fitted.prompt.system, prompt: fitted.prompt.user, maximumResponseTokens: reply)
         try Task.checkCancellation()
         let text = try DictationCleanupValidation.lineText(output, for: input, wholeDraft: wholeDraft)
-        if rejectsDrift, let dictation = input.dictation,
-           let drift = DictationCleanupGuard.drift(raw: input.text, cleaned: text, style: dictation.style, instructions: dictation.instructions) {
-            throw OnDeviceCleanupError.drifted(drift)
-        }
         return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: text,
                      metrics: .init(model: Self.modelName, totalMs: Self.milliseconds(since: started), inputTokens: fitted.tokens))
     }
@@ -87,7 +80,7 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
                                                                    warming: input.takeID == "warm", using: personalization)
         let reply = Self.takeReply(OnDeviceTokenCount.estimate(input.text).tokens)
         let fitted = try await fit(reply: reply, kind: "take", schema: true) { dropContext in
-            Self.adapted(try DictationCleanupPrompt.take(dropContext ? Self.withoutRollingContext(input) : input, context: context))
+            adapted(try DictationCleanupPrompt.take(dropContext ? Self.withoutRollingContext(input) : input, context: context, variant: variant))
         } count: { await model.takeTokens(instructions: $0.system, prompt: $0.user) }
         var trimmer = StreamTrimmer()
         var whole = ""
@@ -102,7 +95,6 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
         }
         try Task.checkCancellation()
         let text = try DictationCleanupValidation.takeText(whole)
-        if rejectsDrift, let drift = DictationCleanupGuard.drift(raw: input.text, cleaned: text) { throw OnDeviceCleanupError.drifted(drift) }
         return text
     }
 
@@ -111,27 +103,19 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
     public func warmDictation(_ style: DictationCleanupStyle) async {
         guard model.availability.isAvailable,
               let prompt = try? DictationCleanupPrompt.line(.init(sentenceID: "warm", sequence: 0, text: "Okay.", vocabulary: [],
-                                                                  dictation: .init(style: style)), context: .init()) else { return }
-        model.prewarm(instructions: Self.adapted(prompt).system)
+                                                                  dictation: .init(style: style)), context: .init(), variant: variant) else { return }
+        model.prewarm(instructions: adapted(prompt).system)
     }
     public func warmDictationTake() async {
         guard model.availability.isAvailable,
-              let prompt = try? DictationCleanupPrompt.take(.init(takeID: "warm", text: "Okay."), context: .init()) else { return }
-        model.prewarm(instructions: Self.adapted(prompt).system)
+              let prompt = try? DictationCleanupPrompt.take(.init(takeID: "warm", text: "Okay."), context: .init(), variant: variant) else { return }
+        model.prewarm(instructions: adapted(prompt).system)
     }
 
-    /// Apple's small model translated German into English and opened with "Sure, here is the cleaned text:" on the
-    /// shared prompt alone (#228 spike, iPhone 17). It gets the language and bare-text rules once more at the end of its
-    /// instructions, where it heeds them; Claude's prompt stays byte-identical (its prompt cache reads that prefix).
-    static let outputRules = """
-        Final rules: write in the language of "text" exactly as the speaker used it. German stays German, English stays \
-        English, mixed stays mixed. Never translate. The text field holds only the cleaned text: no greeting, lead-in, \
-        label, quotation marks, note or explanation.
-        """
-    /// The shared prompt as the on-device model reads it (the eval counts this one).
-    public static func adapted(_ prompt: DictationCleanupPrompt) -> DictationCleanupPrompt {
-        .init(system: prompt.system + "\n\n" + outputRules, user: prompt.user)
-    }
+    /// The shared prompt as the on-device model reads it (the eval counts this one): a plain-text reply, no tool
+    /// (`DictationCleanupPrompt.textReply`). Apple's small model translated German into English and opened with "Sure,
+    /// here is the cleaned text:" on the shared prompt alone (#228 spike); the final rules there stop that.
+    public func adapted(_ prompt: DictationCleanupPrompt) -> DictationCleanupPrompt { prompt.textReply(variant) }
 
     // MARK: Fitting the context window
 
@@ -173,8 +157,8 @@ public struct OnDeviceSentenceCleaner: SentenceCleaning {
         return input
     }
 
-    /// A take waits `DictationTakeLimits.timeout` before the app gives up on it; on-device stops just before, so the take
-    /// lands raw with a notice (never retried: a slow local model stays slow) instead of failing as a dropped call would.
+    /// A take waits `DictationTakeLimits.timeout` before the app gives up on it; on-device stops just before (as the
+    /// shipped engine did), so the eval scores such a take as raw.
     static func deadline(characters: Int) -> Duration { DictationTakeLimits.timeout(characters: characters) - .milliseconds(300) }
     static func within<T: Sendable>(_ limit: Duration, _ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in

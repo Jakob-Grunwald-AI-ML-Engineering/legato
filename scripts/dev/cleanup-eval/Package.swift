@@ -1,12 +1,15 @@
 // swift-tools-version: 6.2
-// The dictation cleanup eval (#228): the app's real cleaners (Claude Haiku and Sonnet through `SentenceCleanupClient`,
-// Apple's on-device model through `OnDeviceSentenceCleaner`) over fixed fixtures. A package of its own so neither CI nor
-// the root build compiles it. Run it from this directory:
+// The dictation cleanup eval (#228): fixed fixtures through Claude Haiku and Sonnet (the app's real
+// `SentenceCleanupClient`), Apple's on-device model (`LegatoOnDevice`, kept here as an eval arm only: it does not ship)
+// and any OpenAI-compatible chat-completions endpoint (local MLX models via `serve-local.sh`, Bedrock-hosted open-weight
+// teachers via `bedrock-bridge.py`). A package of its own so neither CI nor the root build compiles it. From this
+// directory:
 //
 //   swift build -c release
-//   .build/release/cleanup-eval run [--engines haiku,sonnet,on-device] [--splits dev,heldout,send] [--modes line,take]
-//                                   [--env-file PATH-TO/.env] [--out DIR] [--limit N]
-//   .build/release/cleanup-eval prompt-size [--out DIR]
+//   .build/release/cleanup-eval run [--engines haiku,sonnet,on-device,chat] [--splits dev,heldout,send] [--modes line,take]
+//                                   [--prompt full|compact] [--env-file PATH-TO/.env] [--out DIR] [--limit N]
+//                                   [--chat-url URL --chat-model ID --name LABEL --chat-extra JSON --temperature T|none]
+//   .build/release/cleanup-eval prompt-size [--prompt full|compact] [--out DIR]
 //
 // Claude engines read ANTHROPIC_API_KEY (environment or --env-file; live calls on that key, a few cents per run).
 // `dev` and `heldout` are the 48 fixtures with must/must-not terms and a reference; `send` is #316's 30 synthetic
@@ -19,12 +22,15 @@ let package = Package(
     platforms: [.macOS(.v26)],
     dependencies: [.package(name: "LegatoKit", path: "../../..")],
     targets: [
+        .target(name: "LegatoOnDevice", dependencies: [.product(name: "LegatoAgent", package: "LegatoKit")]),
         .executableTarget(name: "cleanup-eval", dependencies: [
+            "LegatoOnDevice",
             .product(name: "LegatoAgent", package: "LegatoKit"),
             .product(name: "LegatoClaude", package: "LegatoKit"),
-            .product(name: "LegatoOnDevice", package: "LegatoKit"),
-        ], path: "Sources"),
-        .testTarget(name: "CleanupEvalTests", dependencies: ["cleanup-eval", .product(name: "LegatoAgent", package: "LegatoKit")], path: "Tests"),
+            .product(name: "LegatoRoom", package: "LegatoKit"),
+        ]),
+        .testTarget(name: "CleanupEvalTests", dependencies: ["cleanup-eval", .product(name: "LegatoAgent", package: "LegatoKit")]),
+        .testTarget(name: "LegatoOnDeviceTests", dependencies: ["LegatoOnDevice", .product(name: "LegatoAgent", package: "LegatoKit")]),
     ],
     swiftLanguageModes: [.v6]
 )

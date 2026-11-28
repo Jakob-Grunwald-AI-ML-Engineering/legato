@@ -92,7 +92,7 @@ public enum DictationCleanupGuard {
     }
 
     /// How a model's text left the speaker's words in a way no cleanup does, in any style: what `accepts` and
-    /// `DictationTakeGuard.accepts` reject first, and what an on-device result is checked for before it is used.
+    /// `DictationTakeGuard.accepts` reject first (the cleanup eval reports both for every engine).
     public enum Drift: String, Sendable, Equatable {
         /// A lead-in the speaker did not say ("Sure, here is the cleaned text:").
         case leadIn
@@ -297,7 +297,6 @@ public actor DictationCleanupPipeline {
     private enum Outcome { case cleaned(String, CleanupMetrics?), failed(String), timedOut }
     private static func describe(_ error: any Error) -> String {
         if let known = error as? SentenceCleanupError { return "\(known)" }
-        if let onDevice = error as? OnDeviceCleanupError { return "onDevice.\(onDevice.code)" }
         return String(describing: type(of: error)) + ((error as NSError).code != 0 ? "#\((error as NSError).code)" : "")
     }
     private static func race(cleaner: any SentenceCleaning, timeout: Duration, input: SentenceCleanupInput,

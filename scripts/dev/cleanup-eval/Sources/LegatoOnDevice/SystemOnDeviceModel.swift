@@ -87,7 +87,7 @@ public final class SystemOnDeviceModel: OnDeviceLanguageModel {
         }
     }
 
-    /// The framework's errors as the typed cleanup errors the pipeline turns into the raw transcript and a notice.
+    /// The framework's errors as the typed cleanup errors the eval records.
     static func map(_ error: any Error) -> any Error {
         if error is CancellationError || error is OnDeviceCleanupError { return error }
         if let error = error as? LanguageModelSession.GenerationError {

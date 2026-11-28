@@ -1,7 +1,6 @@
 import Foundation
 
-/// Whether Apple's on-device language model can clean dictation now, and why not in plain words. The on-device
-/// engine reads it from the system (`SystemLanguageModel.availability`); Settings and the dictation notice show it.
+/// Whether Apple's on-device language model can run now, and why not (`SystemLanguageModel.availability`).
 public enum OnDeviceCleanupAvailability: Sendable, Equatable {
     case available
     case unavailable(Reason)
@@ -16,7 +15,7 @@ public enum OnDeviceCleanupAvailability: Sendable, Equatable {
         /// The system reported a reason this build does not know.
         case unknown
 
-        /// One short sentence for Settings and notices.
+        /// One short sentence for the eval's error.
         public var text: String {
             switch self {
             case .deviceNotEligible: "This device doesn't support Apple Intelligence."
@@ -35,8 +34,7 @@ public enum OnDeviceCleanupAvailability: Sendable, Equatable {
     }
 }
 
-/// Why on-device cleanup did not produce a text. Every case lands the raw transcript with `notice`; none is retried
-/// and none falls back to a cloud call (the user chose on-device).
+/// Why on-device cleanup did not produce a text (the eval records `code`; the raw transcript is scored).
 public enum OnDeviceCleanupError: Error, Sendable, Equatable {
     case unavailable(OnDeviceCleanupAvailability.Reason)
     /// The model's safety guardrail (or a refusal) stopped the text.
@@ -50,8 +48,6 @@ public enum OnDeviceCleanupError: Error, Sendable, Equatable {
     case assetsUnavailable
     /// The take (or whole draft) was not cleaned within the time the app waits for it.
     case timedOut
-    /// The model's text changed the speaker's language or added a lead-in (`DictationCleanupGuard.drift`).
-    case drifted(DictationCleanupGuard.Drift)
     /// Any other generation failure (decoding, concurrent requests, an unknown error).
     case failed
 
@@ -65,25 +61,7 @@ public enum OnDeviceCleanupError: Error, Sendable, Equatable {
         case .rateLimited: "rate_limited"
         case .assetsUnavailable: "assets_unavailable"
         case .timedOut: "timed_out"
-        case .drifted(.language): "changed_language"
-        case .drifted(.leadIn): "lead_in"
         case .failed: "failed"
-        }
-    }
-
-    /// What the user sees: the words went in as heard, and why.
-    public var notice: String {
-        switch self {
-        case .unavailable(let reason): "\(reason.text) Dictation is typed as heard. Choose a Claude model in Legato Settings to clean it."
-        case .guardrail: "Apple's on-device model declined this text; it was typed as heard."
-        case .contextTooLarge: "Too long for on-device cleanup; it was typed as heard."
-        case .unsupportedLanguage: "On-device cleanup doesn't support this language; it was typed as heard."
-        case .rateLimited: "On-device cleanup is busy; this text was typed as heard."
-        case .assetsUnavailable: "Apple's on-device model isn't ready; this text was typed as heard."
-        case .timedOut: "On-device cleanup took too long; this text was typed as heard."
-        case .drifted(.language): "Apple's on-device model changed the language; this text was typed as heard."
-        case .drifted(.leadIn): "Apple's on-device model added its own words; this text was typed as heard."
-        case .failed: "On-device cleanup failed; this text was typed as heard."
         }
     }
 }

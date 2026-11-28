@@ -40,9 +40,6 @@ struct SentenceCleanupFailure: Sendable, Equatable {
             case .incomplete: return .init(code: "incomplete_stream", stage: "transport", summary: "response stream ended early")
             }
         }
-        if let error = error as? OnDeviceCleanupError {
-            return .init(code: "on_device_" + error.code, stage: "on_device", summary: "on-device cleanup did not run")
-        }
         if let error = error as? SentenceCleanupError {
             switch error {
             case .invalidInput: return .init(code: "invalid_input", stage: "validation", summary: "sentence exceeded input limits")

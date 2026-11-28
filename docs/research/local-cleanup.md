@@ -1,8 +1,125 @@
-# On-device dictation cleanup (#228): measured results
+# Dictation cleanup off Claude (#228): measured results
 
-**Verdict for this Mac:** Apple's on-device model is wired end to end and guarded. On the M1 Pro it is too slow and too weak to replace Claude: most lines take longer than the app waits, every take timed out, and its term recall was a quarter of Haiku's. It keeps the language: in 77 returned texts the model translated once, English into German, and the guard caught it. It never wrote a lead-in. It stays an opt-in engine whose failures land the raw transcript with a notice. Claude Haiku stays the default.
+**Verdict, round 2 (open-weight models):** on this Mac, 4B models reach Haiku's level on lines, 8–9B models beat Haiku, and an open-weight teacher comes close to Sonnet on lines. **Student: Gemma 4 E2B with the compact prompt**: 71 % term recall on lines and takes (Haiku 76 % / 88 %), all 96 outputs accepted by the guards, p50 0.4 s with the cached prompt prefix, 3.1 GiB; the gap to Haiku on takes is what fine-tuning has to close. **Teacher: GLM-5** on Bedrock (MIT; 84.7 % / 88.3 % term recall on lines / takes against Haiku's 76.2 % / 87.5 % and Sonnet's 86.7 % / 90.7 %). The 8–9 B models (Ministral 3 8B, Qwen3.5-9B) already beat Haiku locally, at 1.2–1.3 s p50 and about 6–7 GiB.
 
-## Environment
+**Verdict, round 1 (Apple's model):** Apple's on-device model was wired end to end and guarded. On the M1 Pro it is too slow and too weak to replace Claude: most lines take longer than the app waits, every take timed out, and its term recall was a quarter of Haiku's. It kept the language: in 77 returned texts the model translated once, English into German, and the guard caught it. It never wrote a lead-in. It does not ship: the apps offer Haiku and Sonnet only, and `LegatoOnDevice` survives as an eval arm (`scripts/dev/cleanup-eval`).
+
+## Round 2: small open-weight models and open-weight teachers
+
+### Environment and method
+
+| | |
+|---|---|
+| Machine | MacBook Pro M1 Pro, 32 GB, macOS 26.6.2 (25G83), in normal use by Jakob during the runs (1-min load 1.9–6.8 at the start and end of the timed runs; recorded per run) |
+| Toolchain | Xcode 27.2 (27B52), Swift 6.4.2 (`.xcode-version` pins 26.6, not installed); uv 0.9.7 |
+| Local runtime | `mlx_lm.server` from **mlx-lm 0.32.2** (MLX 0.32.5, Python 3.12) via `scripts/dev/cleanup-eval/serve-local.sh` (`uv run --with mlx-lm==0.32.2`), MLX memory limit 13 GiB, prompt cache 2 GB, one server at a time, a fresh server per prompt variant |
+| Teachers | Amazon Bedrock Converse through `scripts/dev/cleanup-eval/bedrock-bridge.py` (boto3 1.44.13, PEP 723, default AWS credentials), background priority |
+| Eval | `cleanup-eval run --engines chat --splits dev,heldout --modes line,take`: 48 fixtures × line and take = 96 calls per arm, sequential |
+| Prompts | `full`: the shipped line and take prompts (`DictationCleanupPrompt`), with `DictationCleanupPrompt.textReplyRules` appended because a chat model replies in plain text instead of calling `submit_sentence`. `compact`: `Sources/LegatoAgent/Prompts/dictation-cleanup-compact.md`, the same rules in 2.0k characters (the line prompt has 5.5k), two examples, explicit "keep the input language, return only the text" |
+| Settings | Temperature 0; thinking off (`chat_template_kwargs.enable_thinking=false` for every local model; Kimi K3.1 `reasoning_effort: none`, no temperature, which it rejects). No reply in any arm held thinking text |
+| Date | 2026-11-28 |
+
+Scoring is round 1's: the same scorer and guards (`DictationCleanupGuard`, `DictationTakeGuard`); every quality column scores the text that would land (the raw input when the guard rejects). The Claude numbers are round 1's, not re-run: Claude answers lines through its forced `submit_sentence` tool, the chat arms in plain text. The table below combines dev and heldout; Haiku and Sonnet are combined from round 1's per-split rows, weighted by term and reference-word counts.
+
+**Prompt cache.** `mlx_lm.server` stores the KV state at the end of the system prompt (it snapshots that boundary, so it also works for Qwen3.5's hybrid recurrent layers) and reports the reuse as `cached_tokens`. It worked for every model: after the first call of each prompt, 76–92 % of all prompt tokens came from the cache. "Cold first call" is the first request after the server loaded the model. "First take, uncached prompt" is the first take, when the model is warm but the take prompt is not yet cached; every later call reads the cached prefix, so p50 and p95 are warm and cached.
+
+Raw results (outputs, scores, token counts; no credentials) are in `scripts/dev/cleanup-eval/results/`, Bedrock's per-call token log in `results/bedrock-usage-*.jsonl`.
+
+**Not run:** LFM3-1.7B. mlx-lm 0.32.2 (the latest release) cannot load it ("Model type lfm3 not supported"); support is in review in ml-explore/mlx-lm#2016, and Liquid's card points to mlx-vlm instead. GLM-5.3: Bedrock refuses it for this account ("not available for this account") in both regions, so GLM-5 (us-east-1) stood in.
+
+### Small models, full against compact prompt (dev + heldout, 48 lines and 48 takes each)
+
+| model | prompt | pass | must-contain line / take | must-not viol. | WER | cased WER | language kept | lead-ins | guard accepted | p50 ms line / take | p95 ms line / take | cold first call ms | first take, uncached prompt ms | prompt tokens from cache | MLX peak GiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3.5-4B | full | 33/96 | 76.6% / 76.6% | 46 / 47 | 5.5% / 5.4% | 5.9% / 5.7% | 100.0% | 0 | 96/96 | 754 / 715 | 3097 / 3205 | 8093 | 7174 | 92.1% | 4.5 |
+| Qwen3.5-4B | compact | 34/96 | 77.0% / 77.0% | 46 / 46 | 5.8% / 5.7% | 6.0% / 6.0% | 100.0% | 0 | 96/96 | 704 / 699 | 2974 / 2944 | 4935 | 3597 | 83.0% | 3.5 |
+| Gemma 4 E4B | full | 26/96 | 72.2% / 71.8% | 60 / 60 | 6.3% / 6.1% | 6.5% / 6.3% | 100.0% | 0 | 96/96 | 800 / 801 | 3416 / 3750 | 8992 | 6373 | 92.4% | 5.2 |
+| Gemma 4 E4B | compact | 24/96 | 70.6% / 70.6% | 60 / 60 | 6.6% / 6.1% | 7.0% / 6.6% | 100.0% | 0 | 96/96 | 818 / 818 | 3445 / 3984 | 7566 | 3984 | 76.4% | 4.9 |
+| Qwen3.5-2B | full | 3/96 | 37.1% / 25.0% | 96 / 115 | 7.0% / 7.0% | 19.7% / 22.6% | 100.0% | 0 | 95/96 | 444 / 395 | 1973 / 1686 | 4294 | 3564 | 92.1% | 2.5 |
+| Qwen3.5-2B | compact | 10/96 | 60.9% / 56.5% | 65 / 74 | 6.9% / 6.7% | 10.5% / 11.9% | 100.0% | 0 | 95/96 | 338 / 346 | 1363 / 1368 | 2316 | 1631 | 83.0% | 1.7 |
+| Gemma 4 E2B | full | 13/96 | 30.6% / 68.5% | 108 / 60 | 7.3% / 6.7% | 24.4% / 7.7% | 100.0% | 0 | 79/96 | 497 / 418 | 2375 / 1968 | 3650 | 2851 | 92.4% | 3.4 |
+| Gemma 4 E2B | compact | 24/96 | 71.4% / 70.2% | 60 / 60 | 6.8% / 6.9% | 7.4% / 7.5% | 100.0% | 0 | 96/96 | 433 / 441 | 1978 / 2167 | 2713 | 2333 | 76.4% | 3.1 |
+| Ministral 3 8B | full | 52/96 | 83.5% / 85.9% | 29 / 25 | 4.0% / 3.5% | 5.6% / 4.8% | 100.0% | 1 | 95/96 | 1317 / 1278 | 5481 / 8369 | 15542 | 14607 | 91.2% | 7.1 |
+| Ministral 3 8B | compact | 51/96 | 84.7% / 80.2% | 27 / 36 | 4.1% / 4.0% | 5.1% / 5.8% | 99.0% | 1 | 94/96 | 1358 / 1245 | 5772 / 5335 | 11448 | 6938 | 85.7% | 5.7 |
+| Qwen3.5-9B | full | 44/96 | 79.8% / 85.9% | 39 / 24 | 5.1% / 2.7% | 5.6% / 3.3% | 100.0% | 0 | 96/96 | 1194 / 1171 | 4810 / 5403 | 14616 | 12235 | 92.1% | 6.9 |
+| Qwen3.5-9B | compact | 52/96 | 84.3% / 84.3% | 30 / 28 | 3.4% / 3.3% | 3.6% / 3.6% | 100.0% | 0 | 96/96 | 1314 / 1302 | 5057 / 5322 | 9729 | 6147 | 83.0% | 5.9 |
+| Ministral 3 3B | full | 15/96 | 67.3% / 42.7% | 50 / 83 | 8.3% / 8.0% | 11.2% / 20.3% | 97.9% | 0 | 94/96 | 610 / 589 | 2874 / 3586 | 6729 | 5846 | 91.2% | 4.2 |
+| Ministral 3 3B | compact | 12/96 | 40.3% / 37.9% | 102 / 105 | 11.5% / 11.4% | 20.4% / 20.5% | 58.3% | 4 | 55/96 | 621 / 579 | 2587 / 2519 | 3759 | 2519 | 85.7% | 2.9 |
+| Apple on-device | compact | 5/96 | 33.9% / 1.2% | 110 / 161 | 7.8% / 8.4% | 18.9% / 32.8% | 91.5% | 0 | 43/96 | 10503 / 3945 | 20567 / 6078 | 14948 | take deadline | – | – |
+
+Claude, round 1 (combined from the per-split rows): Haiku 17 + 28 pass, term recall 76.2 % / 87.5 %, 50 / 25 violations, WER 5.6 % / 3.0 %, p50 about 1.6 s / 0.9 s; Sonnet 31 + 36 pass, 86.7 % / 90.7 %, 28 / 17 violations, WER 2.6 % / 1.8 %, p50 about 2.1 s / 1.1–1.3 s. All 96 Claude outputs per engine passed the guards.
+
+What the numbers say:
+- **The compact prompt is what makes the ~2B models usable.** On the full prompt, Gemma 4 E2B wrote `submit_sentence({...})` or `sentenceID:… sequence:…` into 14 of 48 lines (the guard rejected 17) and Qwen3.5-2B left most numbers and capitals unfixed (25–37 % recall). With the compact prompt both clean every line as text: Gemma 4 E2B 71 %, Qwen3.5-2B 57–61 %. The compact prompt also cuts the uncached first take by 18–57 % (fewer tokens to prefill). For 4B and larger the two prompts score within a few points.
+- **Ministral 3 3B with the compact prompt translated**: 40 English or mixed texts came back in German (language kept 58 %), probably pulled by the German first example; the guard rejected them. On the full prompt it kept the language but scored 43–67 %.
+- **The 8–9B models beat Haiku**: Ministral 3 8B (full) 83.5 % / 85.9 % and Qwen3.5-9B (compact) 84.3 % / 84.3 %, both near Sonnet on lines. Qwen3.5-4B and Gemma 4 E4B land at Haiku's line level (72–77 %) but below it on takes.
+- **The misses are mostly numbers.** Across arms the leading must-not violations are spoken numbers left as words ("vierzehn", "two hundred"); the shared prompts never ask for digits, so the fixtures' digit terms stay hard for every model, Claude included.
+- **Latency with a cached prefix fits the app's 6 s line deadline** for every model at p50; the 8–9B models' p95 reaches 4.8–8.4 s, near or over it. Uncached, a 4B model needs 3.6–7.2 s and an 8–9B model 6–15 s for the first take: the prompt prefix must be cached (or trained into the weights) on any device.
+- **Peak memory** (MLX's own peak, weights plus KV caches, read every 5 s): 1.7–3.5 GiB at 2–4B, 5.7–7.1 GiB at 8–9B.
+- **Apple's model on the compact prompt** (last row; guided generation, the app's take deadline): the prompt shrinks from 1571 to 613 counted tokens for a bare line (1351 to 610 for a take), and term recall on lines rises from 21.7 % / 40.2 % (round 1, dev / heldout) to 26.5 % / 48.8 %. Lines still take 10.5 s at p50 (round 1: 11.7–18.1 s), all 47 returned lines ran past the 6 s line deadline, and every take stopped at its deadline (`timed_out`, scored as raw). Four returned lines changed language, and the guard rejected them; one line failed with `unsupportedLanguageOrLocale`, as in round 1. The compact prompt does not rescue it.
+
+### Teachers on Bedrock, full prompt, against Claude (round 1)
+
+| engine | mode | split | n | pass | must-contain | violations | guard rejected | WER | cased WER | p50 ms | p95 ms |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| glm-5 | line | dev | 32 | 19 | 84.3% | 19 | 0 | 3.2% | 3.6% | 925 | 2219 |
+| glm-5 | take | dev | 32 | 22 | 86.7% | 18 | 0 | 2.6% | 2.8% | 907 | 4469 |
+| glm-5 | line | heldout | 16 | 9 | 85.4% | 8 | 0 | 2.4% | 3.1% | 772 | 24042 |
+| glm-5 | take | heldout | 16 | 9 | 91.5% | 8 | 0 | 2.4% | 2.5% | 842 | 4488 |
+| qwen3-235b-2507 | line | dev | 32 | 12 | 74.7% | 33 | 0 | 6.0% | 6.2% | 458 | 1675 |
+| qwen3-235b-2507 | take | dev | 32 | 10 | 69.9% | 38 | 0 | 7.1% | 8.0% | 470 | 1877 |
+| qwen3-235b-2507 | line | heldout | 16 | 5 | 78.0% | 19 | 0 | 3.9% | 4.1% | 451 | 2565 |
+| qwen3-235b-2507 | take | heldout | 16 | 5 | 74.4% | 18 | 0 | 3.8% | 6.8% | 419 | 2877 |
+| deepseek-v3.2 | line | dev | 32 | 10 | 71.1% | 36 | 0 | 6.9% | 7.3% | 1073 | 3640 |
+| deepseek-v3.2 | take | dev | 32 | 9 | 69.9% | 35 | 0 | 6.7% | 7.1% | 1137 | 2920 |
+| deepseek-v3.2 | line | heldout | 16 | 6 | 81.7% | 16 | 0 | 3.3% | 3.5% | 973 | 3045 |
+| deepseek-v3.2 | take | heldout | 16 | 8 | 84.1% | 14 | 0 | 2.8% | 2.8% | 1040 | 5365 |
+| kimi-k3.1 | line | dev | 32 | 10 | 66.3% | 42 | 1 | 7.1% | 8.6% | 851 | 2608 |
+| kimi-k3.1 | take | dev | 32 | 11 | 71.1% | 38 | 0 | 7.1% | 7.4% | 1334 | 5684 |
+| kimi-k3.1 | line | heldout | 16 | 6 | 78.0% | 18 | 1 | 3.3% | 4.1% | 1668 | 16402 |
+| kimi-k3.1 | take | heldout | 16 | 5 | 80.5% | 17 | 0 | 3.6% | 3.6% | 1501 | 14998 |
+| haiku (round 1) | line | dev | 32 | 10 | 72.9% | 35 | 0 | 6.8% | 7.3% | 1669 | 2696 |
+| haiku (round 1) | take | dev | 32 | 18 | 85.5% | 17 | 0 | 3.6% | 4.0% | 875 | 1883 |
+| haiku (round 1) | line | heldout | 16 | 7 | 82.9% | 15 | 0 | 3.3% | 3.5% | 1611 | 3333 |
+| haiku (round 1) | take | heldout | 16 | 10 | 91.5% | 8 | 0 | 1.9% | 2.2% | 935 | 2191 |
+| sonnet (round 1) | line | dev | 32 | 20 | 83.1% | 21 | 0 | 3.2% | 3.4% | 2106 | 3304 |
+| sonnet (round 1) | take | dev | 32 | 24 | 88.6% | 14 | 0 | 2.2% | 2.3% | 1274 | 2261 |
+| sonnet (round 1) | line | heldout | 16 | 11 | 93.9% | 7 | 0 | 1.4% | 1.6% | 2179 | 3572 |
+| sonnet (round 1) | take | heldout | 16 | 12 | 95.1% | 3 | 0 | 0.9% | 0.9% | 1060 | 2608 |
+
+All teachers kept the speaker's language in every returned text and wrote no lead-in. Kimi K3.1's guard rejections are one dev line and one heldout line; Kimi also failed one call with an HTTP error in a discarded first run (re-run to count Bedrock's cache tokens). Teacher latency includes the network to eu-central-1 or us-east-1, ran at background priority and is not product latency; the p95 outliers (up to 24 s) are single slow responses.
+
+**Weights licences** (Hugging Face cards, 2026-11-28):
+
+| teacher | Bedrock ID (region) | licence | for synthetic training targets |
+|---|---|---|---|
+| GLM-5 | `zai.glm-5` (us-east-1) | MIT | yes, no conditions beyond the notice |
+| Qwen3-235B-A22B-Instruct-2507 | `qwen.qwen3-235b-a22b-2507-v1:0` (eu-central-1) | Apache-2.0 | yes |
+| DeepSeek V3.2 | `deepseek.v3.2` (us-east-1) | MIT | yes |
+| Kimi K3.1 | `global.moonshotai.kimi-k3.1` (eu-central-1, global profile) | Kimi K3 licence family (modified MIT: Model-as-a-Service operators above US$20M revenue need an agreement; products above 100M MAU or US$20M monthly revenue must display "Kimi K3"; no restriction on outputs). Hugging Face lists K3 and K3.1-Pro; the base K3.1 card was not found | yes, with the attribution clause in mind |
+| GLM-5.3 (not run) | `zai.glm-5.3` | GLM-5.3 licence (modified MIT with a Model-as-a-Service clause) | not reachable on this account |
+
+**Best teacher: GLM-5.** It has the highest term recall of the open teachers on both modes (84.7 % lines, 88.3 % takes), the fewest violations (27 / 26) and the lowest WER (2.9 % / 2.5 %), with no guard rejection. That is above Haiku and close to Sonnet (86.7 % / 90.7 %), under the MIT licence, at about US$1.00 / 3.20 per million input / output tokens. Qwen3-235B, DeepSeek V3.2 and Kimi K3.1 land at or below Haiku (70–76 %). GLM-5 runs in us-east-1, so its requests leave the EU; the fixtures and the planned synthetic inputs hold no personal data.
+
+**Best ~2B student: Gemma 4 E2B with the compact prompt.** 71.4 % / 70.2 % term recall (Haiku 76.2 % on lines), 96 of 96 outputs accepted, language always kept, no lead-in, WER 6.8 % / 6.9 %, p50 433 / 441 ms with the cached prefix, 2.7 s cold, 3.1 GiB peak on the Mac (2.3B effective, 5.1B total with per-layer embeddings). Qwen3.5-2B is the lighter alternative (1.7 GiB, p50 0.34 s) but 10–15 points weaker (60.9 % / 56.5 %) and unreliable on casing (cased WER 10–12 %). Google's Gemma 4 E2B card says Apache-2.0, while the mlx-community 4-bit conversion's card is tagged "gemma"; check that before redistributing converted or fine-tuned weights. Whether MLX-LM LoRA trains Gemma 4 E2B's per-layer-embedding architecture cleanly is unverified.
+
+### Bedrock tokens and cost (estimate)
+
+Prices are the standard on-demand rates from AWS's public price list (`offers/v1.0/aws/AmazonBedrock`, 2026-11-28). Kimi K3.1 is not listed; Kimi K3's global rate stands in. Bedrock reads Kimi's repeated prompt prefix from its own cache; the discounted cache-read rate is not in the price list, so cache reads are priced as full input here, an upper bound.
+
+| arm | region | calls | prompt tokens | of which cache reads | output tokens | est. cost USD |
+|---|---|---|---|---|---|---|
+| qwen3-235b-2507 | eu-central-1 | 96 | 138,098 | 0 | 5,367 | 0.05 |
+| kimi-k3.1 | eu-central-1 (global profile); K3.1 not listed, Kimi K3 global price used | 96 | 140,690 | 139,729 | 7,231 | 0.53 |
+| glm-5 | us-east-1 | 96 | 136,378 | 0 | 5,033 | 0.15 |
+| deepseek-v3.2 | us-east-1 | 96 | 138,861 | 0 | 5,356 | 0.10 |
+| kimi-k3.1 (first run, discarded) | eu-central-1 | 95 | 140,690 | – | 6,300 | 0.52 |
+| smoke + probes (qwen3-235b smoke; ~20 tiny probe calls est. $0.01) |  | 4 | 6,167 | – | 621 | 0.01 |
+| **total** | | | | | | **1.35** |
+
+## Round 1: Claude against Apple's model
+
+### Environment
 
 | | |
 |---|---|
@@ -15,7 +132,7 @@
 
 Every call ran back to back without the app's line deadline. The take deadline lives inside the cleaner (`DictationTakeLimits.timeout` − 0.3 s), so on-device takes stop there, as they do in the app. "Over timeout" counts calls that took longer than the app waits: 6 s for a line or send, the take limit for a take. "Language kept" and "lead-ins" judge the model's own text with the app's guard predicates (`DictationCleanupGuard.drift`: at least five words and at least 90 % recognizer confidence on both sides). Every other quality column scores the text that would land, which is the raw input when the guard rejects. WER is word edit distance to the reference over reference words; "cased" counts case.
 
-## Results
+### Results
 
 | engine | mode | split | n | pass | must-contain | must-not violations | guard rejected | failed | language kept | lead-ins | WER | cased WER | p50 ms | p95 ms | cold ms | over timeout |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -41,7 +158,7 @@ Send samples carry no must-contain terms or reference, so for them "pass" only m
 
 **Re-judged with the final guards.** All 378 saved outputs were re-judged with the final `drift` guard (`cleanupEvalOutputsPassTheGuard`). Haiku had 126 of 126 accepted, Sonnet 126 of 126 and on-device 77 of 78 returned texts. The language and lead-in checks therefore reject nothing Claude writes. Every fixture's reference also passes them (`everyReferencePassesTheDriftCheck`).
 
-### By speaker language (all modes and splits)
+#### By speaker language (all modes and splits)
 
 | engine | language | calls | pass | must-contain | language kept | lead-ins | guard rejected | failed |
 |---|---|---|---|---|---|---|---|---|
@@ -57,17 +174,17 @@ Send samples carry no must-contain terms or reference, so for them "pass" only m
 
 (One send sample has no language; it passed on every engine.)
 
-## The German result
+### The German result
 
-The keyboard spike saw German come back as English behind "Sure, here is the cleaned text:" when it used a short free-text instruction. The app's on-device path now does three things:
+The keyboard spike saw German come back as English behind "Sure, here is the cleaned text:" when it used a short free-text instruction. The on-device path did three things in round 1 (the eval arm keeps the first two):
 
-1. It reads the shared cleanup prompt with explicit final rules appended (`OnDeviceSentenceCleaner.outputRules`): keep the language of `text`, never translate, return the text alone.
+1. It reads the shared cleanup prompt with explicit final rules appended (then `OnDeviceSentenceCleaner.outputRules`, now `DictationCleanupPrompt.textReplyRules`, shared with the chat-completions arm): keep the language of `text`, never translate, return the text alone.
 2. It uses guided generation into a single `text` field (`CleanedText`), which leaves no room for a lead-in.
-3. It checks the reply for drift (`DictationCleanupGuard.drift`, the guard's own predicates). A changed language or a lead-in fails as `OnDeviceCleanupError.drifted`, so the raw transcript lands at once with a notice and is not retried. The callers' guards then run as for every engine.
+3. It checks the reply for drift (`DictationCleanupGuard.drift`, the guard's own predicates). A changed language or a lead-in failed as `OnDeviceCleanupError.drifted`, so the raw transcript landed at once with a notice. With the engine unshipped, that rejection is gone; the eval's guards judge the model's own text.
 
 Measured over 29 returned German texts, the model kept German every time and wrote no lead-in. It translated once in the other direction: the English fixture `en-long-03-london-trip` came back in German ("Wir kommen in London um sieben viertel fünf am Samstagmorgen …"), and the guard rejected it. Keeping the language is not the same as cleaning, though. German short lines mostly came back nearly verbatim: lowercase, numbers left spoken, and in one live call "ähm also" became the wrong word "auch". That is why on-device term recall stays at 22 % (de), 11 % (en) and 9 % (mixed).
 
-## Prompt size against the context window
+### Prompt size against the context window
 
 `cleanup-eval prompt-size` counted with the model's own tokenizer (OS 26.4+). These figures cover the instructions with the on-device final rules, the prompt and the guided-generation schema; the reply is reserved on top. The context window is **4096** tokens.
 
@@ -88,14 +205,14 @@ A sweep over German takes of growing length, with the fullest context and the ap
 
 The three-bytes-per-token estimate overstates by about 35 % (2848 estimated against about 2100 counted at 500 characters), which is why only prompts near the limit are counted. In the eval no request needed the rolling context dropped. Line prompts reached 2756 tokens at most (estimated); take prompts reached 2157.
 
-## Latency notes
+### Latency notes
 
 - **Cold first call:** 21.7 s on-device, against 2.2 s for Haiku and 4.0 s for Sonnet.
 - **Back-to-back calls:** the eval's warm p50 is 11.7–18.1 s per line, and every take stops at its deadline. A diagnostic probe measured the share of prewarming: with 1420-token instructions, a short German line took 14.7 s in a fresh session, 7.4 s in a prewarmed one, and 15.0 s when the next session was prewarmed alongside the request. The model runs one prefill at a time. `SystemOnDeviceModel` now prepares the next session only after a request ends. The cost of the instructions alone shows in the same probe: a 25-token instruction took 3.9 s.
-- **Spaced calls:** the opt-in live router test (`onDeviceCleansGermanAndEnglishThroughTheRouter`, headless) measured 9.8 s for a cold German line, then 2.5 s for a prewarmed English line that followed. Dictation with pauses between lines should therefore see some lines near 2.5 s. That is an estimate from one sample, not a measured p50.
+- **Spaced calls:** the opt-in live router test (`onDeviceCleansGermanAndEnglishThroughTheRouter`, headless; removed with the router in round 2) measured 9.8 s for a cold German line, then 2.5 s for a prewarmed English line that followed. Dictation with pauses between lines should therefore see some lines near 2.5 s. That is an estimate from one sample, not a measured p50.
 - **App timeouts:** a line waits 6 s and a short take 4 s, so on this Mac nearly every on-device line and take lands raw with the "took too long" notice.
 
-## Evidence by surface
+### Evidence by surface
 
 | Surface | What ran | Result |
 |---|---|---|
@@ -105,11 +222,13 @@ The three-bytes-per-token estimate overstates by about 35 % (2848 estimated agai
 | VM | not run | The Mac Settings picker and the unavailable reason are **untested** in the UI. |
 | iPhone | not run (the phone was disconnected) | Untested; see the keyboard section for the spike's device numbers. |
 
-## Keyboard extension
+### Keyboard extension
 
 The spike on the iPhone 17 (iOS 26.6.1) is in [keyboard-local-model.md](keyboard-local-model.md). **Verdict: go.** The keyboard extension can call Foundation Models itself because the model runs out of process. Measured `phys_footprint` was about 9 MiB at rest and about 14 MiB at peak, against a measured 177 MiB extension limit. Latency was 9.5 s for the first request in a cold process and 1.3–4.2 s warm: 4.2 s for the first prewarmed request, then 1.3–2.4 s. The spike used a short instruction and saw the German-to-English and lead-in failure described above. The app's path now guards against it. The shipping keyboard still does not link `LegatoOnDevice`: the iPhone app process cleans, and the keyboard reaches it over the App Group.
 
-## MLX follow-up: recommendation
+### MLX follow-up: recommendation
+
+Superseded by round 2 above, which ran eight MLX models (seven loaded) and the compact prompt.
 
 An MLX arm was **not run**. It would not fit the roughly 30-minute budget next to a full on-device eval pass of about 35 minutes. Here is what the numbers suggest:
 

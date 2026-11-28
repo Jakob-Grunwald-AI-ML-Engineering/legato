@@ -2,8 +2,10 @@ import Foundation
 import LegatoAgent
 import LegatoClaude
 import LegatoOnDevice
+import LegatoRoom
 
-/// `cleanup-eval run` sends every fixture through the app's real cleaners and reports quality and latency per engine;
+/// `cleanup-eval run` sends every fixture through a cleaner (Claude through the app's real client, Apple's on-device
+/// model, or any OpenAI-compatible chat-completions endpoint) and reports quality and latency per engine;
 /// `cleanup-eval prompt-size` measures the on-device prompt against the model's context window. Results and method:
 /// docs/research/local-cleanup.md.
 @main
@@ -26,9 +28,14 @@ struct CleanupEval {
     }
 
     static let usage = """
-    cleanup-eval run [--engines haiku,sonnet,on-device] [--splits dev,heldout,send] [--modes line,take]
-                     [--env-file PATH] [--out DIR] [--limit N]
-    cleanup-eval prompt-size [--out DIR]
+    cleanup-eval run [--engines haiku,sonnet,on-device,chat] [--splits dev,heldout,send] [--modes line,take]
+                     [--prompt full|compact] [--env-file PATH] [--out DIR] [--limit N]
+                     [--chat-url URL --chat-model ID [--name LABEL] [--chat-extra JSON] [--temperature T|none]]
+    cleanup-eval prompt-size [--prompt full|compact] [--out DIR]
+
+    --prompt: the system text of lines and takes (`DictationCleanupPrompt.Variant`; Claude always reads the shipped
+    full prompt). `chat` posts to an OpenAI-compatible chat-completions URL (serve-local.sh, bedrock-bridge.py);
+    --chat-extra is merged into each request body, e.g. '{"chat_template_kwargs":{"enable_thinking":false}}'.
     """
 
     struct Options {
@@ -38,6 +45,12 @@ struct CleanupEval {
         var envFile: String?
         var out = "results"
         var limit: Int?
+        var prompt = DictationCleanupPrompt.Variant.full
+        var chatURL: URL?
+        var chatModel: String?
+        var name: String?
+        var chatExtra: [String: JSONValue] = [:]
+        var temperature: Double? = 0
         init(_ arguments: [String]) throws {
             var rest = arguments[...]
             func list(_ value: String) -> [String] { value.split(separator: ",").map(String.init) }
@@ -50,6 +63,18 @@ struct CleanupEval {
                 case "--env-file": envFile = value
                 case "--out": out = value
                 case "--limit": limit = Int(value)
+                case "--prompt":
+                    guard let variant = DictationCleanupPrompt.Variant(rawValue: value) else { throw EvalError("--prompt is full or compact") }
+                    prompt = variant
+                case "--chat-url": chatURL = URL(string: value)
+                case "--chat-model": chatModel = value
+                case "--name": name = value
+                case "--chat-extra":
+                    guard case .object(let fields) = try JSONDecoder().decode(JSONValue.self, from: Data(value.utf8)) else {
+                        throw EvalError("--chat-extra must be a JSON object")
+                    }
+                    chatExtra = fields
+                case "--temperature": temperature = value == "none" ? nil : Double(value)
                 default: throw EvalError("unknown option \(flag)")
                 }
             }
@@ -71,7 +96,13 @@ struct CleanupEval {
         throw EvalError("no ANTHROPIC_API_KEY in \(path)")
     }
 
-    static func cleaner(_ engine: String, options: Options, sizes: SizeLog) throws -> any SentenceCleaning {
+    /// The engine's name in results and reports: the arm, with the prompt variant when it is not the shipped one.
+    static func label(_ engine: String, options: Options) -> String {
+        let base = engine == "chat" ? options.name ?? options.chatModel ?? "chat" : engine
+        return options.prompt == .full || engine == "haiku" || engine == "sonnet" ? base : "\(base)+\(options.prompt.rawValue)"
+    }
+
+    static func cleaner(_ engine: String, options: Options, sizes: SizeLog, usage: UsageLog) throws -> any SentenceCleaning {
         switch engine {
         case "haiku", "sonnet":
             let key = try anthropicKey(options)
@@ -80,8 +111,12 @@ struct CleanupEval {
         case "on-device":
             let model = SystemOnDeviceModel()
             if case .unavailable(let reason) = model.availability { throw EvalError("on-device unavailable: \(reason.text)") }
-            // The model's own text is scored; the guard below decides what lands, as the app's drift check would.
-            return OnDeviceSentenceCleaner(model: model, rejectsDrift: false, onPromptSize: { await sizes.add($0) })
+            // The model's own text is scored; the guard decides what lands.
+            return OnDeviceSentenceCleaner(model: model, variant: options.prompt, onPromptSize: { await sizes.add($0) })
+        case "chat":
+            guard let url = options.chatURL, let model = options.chatModel else { throw EvalError("chat needs --chat-url and --chat-model") }
+            return ChatCompletionsCleaner(endpoint: .init(url: url, model: model, temperature: options.temperature, extra: options.chatExtra),
+                                          variant: options.prompt, usage: usage)
         default: throw EvalError("unknown engine \(engine)")
         }
     }
@@ -90,6 +125,8 @@ struct CleanupEval {
 
     struct RunRecord: Codable {
         var engine: String, mode: String, split: String
+        /// The system text the arm read (`full` or `compact`).
+        var prompt: String?
         var results: [CleanupCaseResult]
     }
 
@@ -102,11 +139,12 @@ struct CleanupEval {
             fixtures[split] = options.limit.map { Array(all.prefix($0)) } ?? all
         }
         var records: [RunRecord] = []
-        let sizes = SizeLog()
+        let sizes = SizeLog(), usage = UsageLog()
         // On-device latency depends on what else runs (the model shares the GPU and Neural Engine): record the load.
         let loadBefore = loadAverage()
         for engine in options.engines {
-            let cleaner = try cleaner(engine, options: options, sizes: sizes)
+            let cleaner = try cleaner(engine, options: options, sizes: sizes, usage: usage)
+            let name = label(engine, options: options)
             var cold = true
             for split in options.splits {
                 // The `send` split is the iPhone's staged send (#316); the others run the Mac's line and take cleanup.
@@ -114,7 +152,8 @@ struct CleanupEval {
                 for mode in modes {
                     var results: [CleanupCaseResult] = []
                     for (index, fixture) in (fixtures[split] ?? []).enumerated() {
-                        let result = await clean(fixture, index: index, mode: mode, with: cleaner, cold: cold)
+                        var result = await clean(fixture, index: index, mode: mode, with: cleaner, cold: cold)
+                        result.usage = await usage.take("eval-\(fixture.name)")
                         if cold {
                             cold = false
                             // The app warms at the start of a take; the rest of the run is warm.
@@ -122,9 +161,10 @@ struct CleanupEval {
                         }
                         results.append(result)
                         let mark = result.failure.map { "FAILED(\($0))" } ?? (result.guardAccepted ? "ok" : "REJECTED")
-                        print("\(engine) \(mode) \(split) \(fixture.name): \(result.latencyMs) ms \(mark)")
+                        print("\(name) \(mode) \(split) \(fixture.name): \(result.latencyMs) ms \(mark)")
                     }
-                    records.append(.init(engine: engine, mode: mode, split: split, results: results))
+                    let prompt = engine == "haiku" || engine == "sonnet" ? "full" : options.prompt.rawValue
+                    records.append(.init(engine: name, mode: mode, split: split, prompt: prompt, results: results))
                 }
             }
         }
@@ -178,6 +218,8 @@ struct CleanupEval {
     static func describe(_ error: any Error) -> String {
         if let error = error as? OnDeviceCleanupError { return "onDevice.\(error.code)" }
         if let error = error as? SentenceCleanupError { return "\(error)" }
+        if let error = error as? ChatCompletionsError { return "\(error)" }
+        if let error = error as? URLError { return "url\(error.code.rawValue)" }
         if let error = error as? MessagesStreamError {
             if case .http(let status, _) = error { return "http\(status)" }
             return "\(error)".prefix(40).description
@@ -228,6 +270,19 @@ struct CleanupEval {
                     + "| \(s.prefaced) | \(s.guardRejections) | \(s.failures) |")
             }
         }
+        // Chat-completions arms: the server's token counts (Bedrock bills these; prices are in the research doc).
+        let counted = records.filter { $0.results.contains { $0.usage != nil } }
+        if !counted.isEmpty {
+            lines += ["", "| engine | mode | split | calls with usage | prompt tokens | cached prompt tokens | completion tokens | thinking dropped | cut at max_tokens |",
+                      "|---|---|---|---|---|---|---|---|---|"]
+            for record in counted {
+                let used = record.results.compactMap(\.usage)
+                func sum(_ key: KeyPath<CallUsage, Int?>) -> Int { used.compactMap { $0[keyPath: key] }.reduce(0, +) }
+                let cached = used.contains { $0.cachedTokens != nil } ? String(sum(\.cachedTokens)) : "–"
+                lines.append("| \(record.engine) | \(record.mode) | \(record.split) | \(used.count) | \(sum(\.promptTokens)) | \(cached) "
+                    + "| \(sum(\.completionTokens)) | \(used.filter(\.thought).count) | \(used.filter { $0.finishReason == "length" }.count) |")
+            }
+        }
         if !sizes.isEmpty {
             lines.append("")
             lines.append("On-device prompt sizes (instructions + prompt + schema; reply reserved separately), tokens:")
@@ -248,6 +303,7 @@ struct CleanupEval {
     /// 40 vocabulary terms and three reviewed examples; lines with two previous lines. Counted by the model.
     static func promptSize(_ options: Options) async throws {
         let model = SystemOnDeviceModel()
+        let onDevice = OnDeviceSentenceCleaner(model: model, variant: options.prompt)
         let vocabulary = (1...40).map { "Term\($0)" }
         let examples = (1...3).map { CleanupPersonalization.Example(before: "legato app number \($0) is ready", after: "Legato app #\($0) is ready.") }
         let context = CleanupPersonalization(vocabulary: vocabulary, examples: examples)
@@ -257,17 +313,17 @@ struct CleanupEval {
         var rows: [String] = ["context window: \(model.contextSize) tokens",
                               "Prompt tokens as the on-device model reads them (instructions with its final rules, prompt, schema; the reply is reserved on top):"]
         for (name, style) in [("line", DictationCleanupStyle.line), ("send", .send)] {
-            let empty = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.line(
-                .init(sentenceID: "s", sequence: 0, text: take, vocabulary: [], dictation: .init(style: style)), context: .init()))
-            let full = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.line(.init(sentenceID: "s", sequence: 0, text: take, vocabulary: vocabulary,
-                dictation: .init(previousLines: [take, take], textBeforeCursor: field, style: style)), context: context))
+            let empty = onDevice.adapted(try DictationCleanupPrompt.line(
+                .init(sentenceID: "s", sequence: 0, text: take, vocabulary: [], dictation: .init(style: style)), context: .init(), variant: options.prompt))
+            let full = onDevice.adapted(try DictationCleanupPrompt.line(.init(sentenceID: "s", sequence: 0, text: take, vocabulary: vocabulary,
+                dictation: .init(previousLines: [take, take], textBeforeCursor: field, style: style)), context: context, variant: options.prompt))
             let a = await model.lineTokens(instructions: empty.system, prompt: empty.user)
             let b = await model.lineTokens(instructions: full.system, prompt: full.user)
             rows.append("\(name): bare \(a.tokens), two previous lines + field + personalization \(b.tokens) (\(b.measured ? "counted" : "estimated"))")
         }
-        let bare = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.take(.init(takeID: "t", text: take), context: .init()))
-        let full = OnDeviceSentenceCleaner.adapted(try DictationCleanupPrompt.take(
-            .init(takeID: "t", text: take, vocabulary: vocabulary, recentTakes: recent, textBeforeCursor: field), context: context))
+        let bare = onDevice.adapted(try DictationCleanupPrompt.take(.init(takeID: "t", text: take), context: .init(), variant: options.prompt))
+        let full = onDevice.adapted(try DictationCleanupPrompt.take(
+            .init(takeID: "t", text: take, vocabulary: vocabulary, recentTakes: recent, textBeforeCursor: field), context: context, variant: options.prompt))
         let a = await model.takeTokens(instructions: bare.system, prompt: bare.user)
         let b = await model.takeTokens(instructions: full.system, prompt: full.user)
         rows.append("take: bare \(a.tokens), five recent takes + field + personalization \(b.tokens) (\(b.measured ? "counted" : "estimated"))")
@@ -280,7 +336,8 @@ struct CleanupEval {
         for characters in stride(from: 500, through: 8000, by: 500) {
             let text = String(String(repeating: sentence, count: characters / sentence.count + 1).prefix(characters))
             let sizes = SizeLog()
-            let cleaner = OnDeviceSentenceCleaner(model: counter, personalization: { _ in context }, onPromptSize: { await sizes.add($0) })
+            let cleaner = OnDeviceSentenceCleaner(model: counter, personalization: { _ in context }, variant: options.prompt,
+                                                  onPromptSize: { await sizes.add($0) })
             var outcome: String
             do {
                 _ = try await cleaner.cleanTake(.init(takeID: "t", text: text, vocabulary: vocabulary, recentTakes: recent, textBeforeCursor: field))

@@ -15,8 +15,7 @@ struct SettingsView: View {
     @AppStorage(DictationSendSetting.modeKey, store: AppGroup.defaults) private var dictationSend = DictationSendSetting.defaultMode.rawValue
     @AppStorage(DictationSendSetting.liveSendKey, store: AppGroup.defaults) private var liveSend = DictationSendSetting.defaultLiveSend.rawValue
     @AppStorage(DictationSendSetting.pauseKey, store: AppGroup.defaults) private var dictationPause = DictationSendSetting.defaultPause
-    @AppStorage(DictationSendSetting.cleanupModelKey, store: AppGroup.defaults) private var cleanupEngine = DictationSendSetting.defaultCleanupEngine.settingValue
-    @State private var onDevice = OnDeviceCleanupStatus.current
+    @AppStorage(DictationSendSetting.cleanupModelKey, store: AppGroup.defaults) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
     @AppStorage("voiceIsolation.enabled") private var onlyMyVoice = false
     @State private var enrollment = VoiceEnrollmentController.shared
     @State private var keepMicrophoneActive = ComposerMicrophonePreference.keepActive()
@@ -64,7 +63,7 @@ struct SettingsView: View {
             } header: { Text("Background voices") }
             Section {
                 Picker("Instruction model", selection: $liveModel) {
-                    ForEach(ModelChoice.allCases, id: \.rawValue) { Text($0.displayName).tag($0.rawValue) }
+                    ForEach(ModelChoice.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                 }
                 NavigationLink {
                     PersonalInstructionsView(text: $personalPrompt)
@@ -92,17 +91,12 @@ struct SettingsView: View {
                         Text("When I tap the preview").tag(DictationSendSetting.LiveSend.manual.rawValue)
                         Text("At each sentence end").tag(DictationSendSetting.LiveSend.sentence.rawValue)
                     }.accessibilityIdentifier("settings.liveSend")
-                }
-                Picker("Dictation cleanup model", selection: $cleanupEngine) {
-                    ForEach(DictationCleanupEngine.choices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
-                }.accessibilityIdentifier("settings.dictationCleanupModel")
-                if cleanupEngine == DictationCleanupEngine.onDevice.settingValue, let reason = onDevice.reason {
-                    Label("\(reason) Dictation is typed as heard until it's available.", systemImage: "exclamationmark.triangle")
-                        .font(.callout).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("settings.onDeviceUnavailable")
+                    Picker("Dictation cleanup model", selection: $cleanupModel) {
+                        ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.label).tag($0.settingValue) }
+                    }.accessibilityIdentifier("settings.dictationCleanupModel")
                 }
             } header: { Text("Dictation") } footer: {
-                Text("As you speak keeps your words in the preview above the keys; tapping it (or Stop) sends them to the field, cleaned, or each finished sentence is sent automatically. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause. Haiku is quicker, Sonnet more careful. On-device cleans with Apple Intelligence on this iPhone, without a Claude key; if it can't, your words are typed as heard.")
+                Text("As you speak keeps your words in the preview above the keys; tapping it (or Stop) sends them to the field, cleaned, or each finished sentence is sent automatically. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause. Haiku is quicker, Sonnet more careful.")
             }
             Section {
                 ProviderKeyRow(name: "Claude", service: "de.gruenwald.legato.claude")
@@ -173,7 +167,6 @@ struct SettingsView: View {
         .onChange(of: clicks) { _, value in Settings.keyboardClicks = value }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             microphoneAllowed = AVAudioApplication.shared.recordPermission == .granted
-            onDevice = OnDeviceCleanupStatus.current
         }
     }
     private func openSettings() {
@@ -247,4 +240,8 @@ private struct ProviderKeyEditor: View {
         .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focused = false } } }
         .onDisappear { replacement = "" }
     }
+}
+
+private extension ModelChoice {
+    var label: String { switch self { case .haiku: "Haiku 5.5"; case .sonnet: "Sonnet 5.5"; case .opus: "Opus 5.5" } }
 }

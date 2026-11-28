@@ -36,21 +36,6 @@ import LegatoAgent
         #expect(ModelChoice.cleanupChoices.map(\.settingValue) == ["haiku", "sonnet"])
     }
 
-    @Test func theCleanupEngineKeepsStoredClaudeValuesAndAddsOnDevice() {
-        let store = defaults()
-        #expect(DictationSendSetting.cleanupEngine(in: store) == .claude(.haiku), "No value: Haiku, as before")
-        for (stored, engine) in [("haiku", DictationCleanupEngine.claude(.haiku)), ("sonnet", .claude(.sonnet)), ("on-device", .onDevice)] {
-            store.set(stored, forKey: DictationSendSetting.cleanupModelKey)
-            #expect(DictationSendSetting.cleanupEngine(in: store) == engine)
-            #expect(engine.settingValue == stored)
-        }
-        #expect(DictationSendSetting.cleanupModel(in: store) == .haiku, "On-device chosen: Claude requests keep the default model")
-        store.set("opus", forKey: DictationSendSetting.cleanupModelKey)
-        #expect(DictationSendSetting.cleanupEngine(in: store) == .claude(.haiku))
-        #expect(DictationCleanupEngine.choices.map(\.settingValue) == ["haiku", "sonnet", "on-device"])
-        #expect(ModelChoice(settingValue: "on-device") == nil, "Not a Claude model")
-    }
-
     @Test func theIPhonesOldMagicKeysMoveToTheKeysTheReaderUses() {
         let store = defaults()
         store.set(ModelChoice.sonnet.rawValue, forKey: "microphone.liveModel")

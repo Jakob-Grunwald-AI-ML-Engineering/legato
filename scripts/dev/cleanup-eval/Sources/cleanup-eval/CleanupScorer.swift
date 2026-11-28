@@ -22,7 +22,7 @@ struct CleanupFixture: Codable, Sendable, Equatable {
 
 enum CleanupFixtures {
     /// The package's `Fixtures` folder (`dev`, `heldout`) and `samples.json` (the `send` split, #316's synthetic samples).
-    static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     static func load(_ split: String) throws -> [CleanupFixture] {
         if split == "send" {
@@ -136,6 +136,8 @@ struct CleanupCaseResult: Codable, Sendable {
     /// Longer than the app waits for this kind of cleanup before the raw text stands.
     var overTimeout: Bool
     var score: CleanupScore
+    /// Tokens the server reported (chat-completions arms only).
+    var usage: CallUsage?
 }
 
 /// The numbers one engine × mode × split earned.

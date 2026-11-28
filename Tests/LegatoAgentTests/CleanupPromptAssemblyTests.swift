@@ -74,3 +74,25 @@ private let expectedPersonalized = [
     "81810ba962138b0d388970eee12de97449858c5db0d3201b0095cad481b2e7c1", "c5a8f36cd266015d085dfa05a14796181d6702d644b0f8412f909a5e86d098b0",
     "1a4cfe386d64ac9a9ac6701d8abd4aef6760f6d8b203cd1fa3e25b28a95c5e53",
 ]
+
+/// The compact variant (cleanup eval) swaps only the system text of a line or a take; the data the model reads, a staged
+/// send and the shipped full prompt stay as they are. A plain-text reply gets the final rules only on the full prompt.
+@Test func theCompactPromptSwapsOnlyTheSystemTextOfLinesAndTakes() throws {
+    let line = SentenceCleanupInput(sentenceID: "s", sequence: 1, text: "um hello anna", vocabulary: ["Anna"], dictation: .init())
+    let send = SentenceCleanupInput(sentenceID: "s", sequence: 1, text: "um hello anna", vocabulary: [], dictation: .init(style: .send))
+    let take = DictationTakeInput(takeID: "t", text: "so um the release is on friday")
+    let context = CleanupPersonalization(vocabulary: ["Anna"])
+    let compact = PromptLayers.dictationCleanupCompact()
+    #expect(!compact.isEmpty && compact.count < PromptLayers.dictationCleanup().count / 2)
+    let fullLine = try DictationCleanupPrompt.line(line, context: context)
+    let compactLine = try DictationCleanupPrompt.line(line, context: context, variant: .compact)
+    #expect(compactLine.system == compact && compactLine.user == fullLine.user && fullLine.system == PromptLayers.dictationCleanup())
+    let compactTake = try DictationCleanupPrompt.take(take, context: context, variant: .compact)
+    let fullTake = try DictationCleanupPrompt.take(take, context: context)
+    #expect(compactTake.system == compact && compactTake.user == fullTake.user)
+    let compactSend = try DictationCleanupPrompt.line(send, context: context, variant: .compact)
+    let fullSend = try DictationCleanupPrompt.line(send, context: context)
+    #expect(compactSend == fullSend)
+    #expect(fullLine.textReply(.full).system == fullLine.system + "\n\n" + DictationCleanupPrompt.textReplyRules)
+    #expect(compactLine.textReply(.compact) == compactLine)
+}

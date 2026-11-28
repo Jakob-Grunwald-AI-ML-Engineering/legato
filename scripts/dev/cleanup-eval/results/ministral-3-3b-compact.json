@@ -1,0 +1,3150 @@
+[
+  {
+    "engine" : "ministral-3-3b+compact",
+    "mode" : "line",
+    "prompt" : "compact",
+    "results" : [
+      {
+        "cold" : true,
+        "fixture" : "de-long-01-project-update",
+        "guardAccepted" : true,
+        "input" : "hallo zusammen kurzes update zum diktierprojekt wir haben diese woche die spracherkennung mit nemo tron getestet und sie ist bei langen sätzen deutlich besser als parakeet allerdings gibt es noch probleme mit zahlen und eigennamen die ligato app schreibt zum beispiel manchmal kleine buchstaben mitten im satz die modelle für die nachbearbeitung brauchen ungefähr neunhundert megabyte speicher und laufen auf dem mac in unter vierzehn sekunden ich möchte bis zum fünfzehnten november eine erste testversion verschicken dafür brauchen wir noch etwa zwanzig prozent mehr testdaten wenn ihr zeit habt schaut euch bitte die offenen tickets an danke euch",
+        "landed" : "Wir haben diese Woche die Spracherkennung mit Nemotron getestet und sie ist bei langen Sätzen deutlich besser als Parakeet. Allerdings gibt es noch Probleme mit Zahlen und Eigennamen. Die Legato-App schreibt manchmal kleine Buchstaben mitten im Satz. Die Modelle für die Nachbearbeitung brauchen ungefähr neunhundert Megabyte Speicher und laufen auf dem Mac in unter vierzehn Sekunden. Ich möchte bis zum fünfzehnten November eine erste Testversion verschicken. Dafür brauchen wir noch etwa zwanzig Prozent mehr Testdaten. Wenn ihr Zeit habt, schaut euch bitte die offenen Tickets an. Danke euch.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 3759,
+        "output" : "Wir haben diese Woche die Spracherkennung mit Nemotron getestet und sie ist bei langen Sätzen deutlich besser als Parakeet. Allerdings gibt es noch Probleme mit Zahlen und Eigennamen. Die Legato-App schreibt manchmal kleine Buchstaben mitten im Satz. Die Modelle für die Nachbearbeitung brauchen ungefähr neunhundert Megabyte Speicher und laufen auf dem Mac in unter vierzehn Sekunden. Ich möchte bis zum fünfzehnten November eine erste Testversion verschicken. Dafür brauchen wir noch etwa zwanzig Prozent mehr Testdaten. Wenn ihr Zeit habt, schaut euch bitte die offenen Tickets an. Danke euch.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 12,
+          "editDistance" : 12,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 97,
+          "violations" : [
+            "neunhundert",
+            "fünfzehnten",
+            "vierzehn",
+            "zwanzig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 0,
+          "completionTokens" : 136,
+          "finishReason" : "stop",
+          "promptTokens" : 635,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-02-holiday-message",
+        "guardAccepted" : true,
+        "input" : "liebe grüße aus dem urlaub. wir sind gestern in lissabon angekommen und das wetter ist traumhaft. das hotel liegt direkt am wasser und kostet hundertachtzig euro pro nacht. heute morgen sind wir mit der straßenbahn zur burg gefahren. die fahrkarte hat zwei euro fünfzig gekostet. am abend haben wir in einem kleinen restaurant fisch gegessen. morgen wollen wir nach sintra fahren und den palast besichtigen. am sonntag um neunzehn uhr geht unser flug zurück nach berlin. ich melde mich dann wieder bei dir.",
+        "landed" : "Liebe Grüße aus dem Urlaub! Wir sind gestern in Lissabon angekommen und das Wetter ist traumhaft. Das Hotel liegt direkt am Wasser und kostet 180 Euro pro Nacht. Heute Morgen sind wir mit der Straßenbahn zur Burg gefahren. Die Fahrkarte hat zwei Euro fünfzig gekostet. Am Abend haben wir in einem kleinen Restaurant Fisch gegessen. Morgen wollen wir nach Sintra fahren und den Palast besichtigen. Am Sonntag um neunzehn Uhr geht unser Flug zurück nach Berlin. Ich melde mich dann wieder bei dir.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 2225,
+        "output" : "Liebe Grüße aus dem Urlaub! Wir sind gestern in Lissabon angekommen und das Wetter ist traumhaft. Das Hotel liegt direkt am Wasser und kostet 180 Euro pro Nacht. Heute Morgen sind wir mit der Straßenbahn zur Burg gefahren. Die Fahrkarte hat zwei Euro fünfzig gekostet. Am Abend haben wir in einem kleinen Restaurant Fisch gegessen. Morgen wollen wir nach Sintra fahren und den Palast besichtigen. Am Sonntag um neunzehn Uhr geht unser Flug zurück nach Berlin. Ich melde mich dann wieder bei dir.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 4,
+          "mustContainHits" : 6,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 83,
+          "violations" : [
+            "neunzehn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 119,
+          "finishReason" : "stop",
+          "promptTokens" : 612,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-03-business-letter",
+        "guardAccepted" : true,
+        "input" : "sehr geehrter herr weißen born vielen dank für ihre anfrage vom vierten september wir können ihnen das angebot für die neue lagerhalle bis zum zwanzigsten september zusenden die gesamtkosten belaufen sich auf etwa dreihundertvierzigtausend euro und die bauzeit beträgt voraussichtlich acht monate falls sie vorher noch fragen haben erreichen sie mich unter der durchwahl dreihundertzwölf bitte teilen sie uns außerdem mit ob ein termin vor ort am dreizehnten oktober für sie passt mit freundlichen grüßen",
+        "landed" : "sehr geehrter Herr Weißenborn, vielen Dank für Ihre Anfrage vom 4. September. Wir können Ihnen das Angebot für die neue Lagerhalle bis zum 20. September zusenden. Die Gesamtkosten belaufen sich auf etwa 480.000 Euro und die Bauzeit beträgt voraussichtlich acht Monate. Falls Sie vorher noch Fragen haben, erreichen Sie mich unter der Durchwahl 312. Bitte teilen Sie uns mit, ob ein Termin vor Ort am 13. Oktober für Sie passt. Mit freundlichen Grüßen",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 2242,
+        "output" : "sehr geehrter Herr Weißenborn, vielen Dank für Ihre Anfrage vom 4. September. Wir können Ihnen das Angebot für die neue Lagerhalle bis zum 20. September zusenden. Die Gesamtkosten belaufen sich auf etwa 480.000 Euro und die Bauzeit beträgt voraussichtlich acht Monate. Falls Sie vorher noch Fragen haben, erreichen Sie mich unter der Durchwahl 312. Bitte teilen Sie uns mit, ob ein Termin vor Ort am 13. Oktober für Sie passt. Mit freundlichen Grüßen",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 2,
+          "mustContainHits" : 8,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 75,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 121,
+          "finishReason" : "stop",
+          "promptTokens" : 597,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-04-workshop-cancelled",
+        "guardAccepted" : true,
+        "input" : "ich muß euch leider sagen daß der workshop am samstag ausfällt der referent ist krank geworden und wir haben so kurzfristig keinen ersatz gefunden die teilnehmer bekommen ihr geld zurück das sind pro person fünfundachtzig euro wir bieten stattdessen einen neuen termin am neunzehnten oktober an ich weiß daß das ärgerlich ist und bitte um verständnis wer nicht kann meldet sich bitte bis donnerstag bei mir",
+        "landed" : "Ich muss euch leider sagen, dass der Workshop am Samstag ausfällt. Der Referent ist krank geworden, und wir haben zu kurzfristig keinen Ersatz gefunden. Die Teilnehmer erhalten ihr Geld zurück – das sind pro Person fünfundachtzig Euro. Stattdessen bieten wir einen neuen Termin am neunzehnten Oktober an. Das ist leider unangenehm, und bitte um Verständnis. Wer nicht kann, meldet sich bitte bis Donnerstag bei mir.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 1751,
+        "output" : "Ich muss euch leider sagen, dass der Workshop am Samstag ausfällt. Der Referent ist krank geworden, und wir haben zu kurzfristig keinen Ersatz gefunden. Die Teilnehmer erhalten ihr Geld zurück – das sind pro Person fünfundachtzig Euro. Stattdessen bieten wir einen neuen Termin am neunzehnten Oktober an. Das ist leider unangenehm, und bitte um Verständnis. Wer nicht kann, meldet sich bitte bis Donnerstag bei mir.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 12,
+          "editDistance" : 12,
+          "mustContainHits" : 6,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 66,
+          "violations" : [
+            "fünfundachtzig",
+            "neunzehnten"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 95,
+          "finishReason" : "stop",
+          "promptTokens" : 569,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-05-deployment-note",
+        "guardAccepted" : true,
+        "input" : "kurze notiz zum deployment. die datenbank läuft jetzt auf post gres statt auf sqlite. das backup läuft jede nacht um drei uhr und wird zwei wochen aufbewahrt. kulifai startet den container automatisch neu wenn er abstürzt. der speicher ist auf vierzig gigabyte erweitert worden. die kosten liegen bei etwa neunzehn euro im monat. noch offen ist das monitoring der antwortzeiten. dafür brauchen wir bis ende des monats eine lösung.",
+        "landed" : "kurze Notiz zum Deployment: Die Datenbank läuft jetzt auf PostgreSQL statt auf SQLite. Das Backup läuft jede Nacht um drei Uhr und wird zwei Wochen aufbewahrt. Coolify startet den Container automatisch neu, falls er abstürzt. Der Speicher ist auf 40 Gigabyte erweitert worden. Die Kosten liegen bei etwa 19 Euro im Monat. Noch offen ist das Monitoring der Antwortzeiten. Dafür brauchen wir bis Ende des Monats eine Lösung.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 1893,
+        "output" : "kurze Notiz zum Deployment: Die Datenbank läuft jetzt auf PostgreSQL statt auf SQLite. Das Backup läuft jede Nacht um drei Uhr und wird zwei Wochen aufbewahrt. Coolify startet den Container automatisch neu, falls er abstürzt. Der Speicher ist auf 40 Gigabyte erweitert worden. Die Kosten liegen bei etwa 19 Euro im Monat. Noch offen ist das Monitoring der Antwortzeiten. Dafür brauchen wir bis Ende des Monats eine Lösung.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 3,
+          "mustContainHits" : 5,
+          "mustContainTotal" : 7,
+          "passed" : false,
+          "referenceTokens" : 68,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 98,
+          "finishReason" : "stop",
+          "promptTokens" : 589,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-01-time",
+        "guardAccepted" : true,
+        "input" : "wir treffen uns morgen um neun uhr dreißig im café am marktplatz",
+        "landed" : "Wir treffen uns morgen um neun Uhr dreißig im Café am Marktplatz.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 514,
+        "output" : "Wir treffen uns morgen um neun Uhr dreißig im Café am Marktplatz.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 3,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "neun",
+            "dreißig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 455,
+          "completionTokens" : 17,
+          "finishReason" : "stop",
+          "promptTokens" : 497,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-02-price-date",
+        "guardAccepted" : true,
+        "input" : "das paket kostet neunundvierzig euro neunzig und kommt am fünften april an",
+        "landed" : "Das Paket kostet neunundvierzig Euro und kommt am fünften April an.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 468,
+        "output" : "Das Paket kostet neunundvierzig Euro und kommt am fünften April an.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 3,
+          "mustContainHits" : 1,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "neunundvierzig",
+            "fünften"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 19,
+          "finishReason" : "stop",
+          "promptTokens" : 500,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-03-old-spelling",
+        "guardAccepted" : true,
+        "input" : "ich weiß daß er heute nicht kommt weil er krank ist",
+        "landed" : "Ich weiß, dass er heute nicht kommt, weil er krank ist.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 495,
+        "output" : "Ich weiß, dass er heute nicht kommt, weil er krank ist.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 0,
+          "editDistance" : 0,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 3,
+          "passed" : true,
+          "referenceTokens" : 11,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 16,
+          "finishReason" : "stop",
+          "promptTokens" : 494,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-04-names-vocab",
+        "guardAccepted" : true,
+        "input" : "herr grün wald hat gesagt dass ligato bald auf dem iphone läuft",
+        "landed" : "Herr Grünwald hat gesagt, dass Legato bald auf dem iPhone läuft.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 505,
+        "output" : "Herr Grünwald hat gesagt, dass Legato bald auf dem iPhone läuft.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 11,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 17,
+          "finishReason" : "stop",
+          "promptTokens" : 506,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-05-date-names",
+        "guardAccepted" : true,
+        "input" : "bitte schick die datei an anna schmidt und sag ihr dass die frist am zwanzigsten abläuft",
+        "landed" : "Die Datei bitte an Anna Schmidt schicken und ihr sagen, dass die Frist am Zwanzigsten abläuft.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 601,
+        "output" : "Die Datei bitte an Anna Schmidt schicken und ihr sagen, dass die Frist am Zwanzigsten abläuft.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 8,
+          "editDistance" : 7,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 16,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 506,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-06-product-vocab",
+        "guardAccepted" : true,
+        "input" : "ich habe die app gestern auf kulifai deployed und sie läuft seitdem stabil",
+        "landed" : "Ich habe die App gestern auf Coolify deployed und sie läuft seitdem stabil.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 485,
+        "output" : "Ich habe die App gestern auf Coolify deployed und sie läuft seitdem stabil.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 0,
+          "editDistance" : 0,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 3,
+          "passed" : true,
+          "referenceTokens" : 13,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 17,
+          "finishReason" : "stop",
+          "promptTokens" : 503,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-07-weekday-date",
+        "guardAccepted" : true,
+        "input" : "am dienstag den dreizehnten mai um sechzehn uhr ist die abnahme im großen konferenzraum",
+        "landed" : "Am Dienstag, den 13. Mai um 18 Uhr ist die Abnahme im großen Konferenzraum.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 662,
+        "output" : "Am Dienstag, den 13. Mai um 18 Uhr ist die Abnahme im großen Konferenzraum.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 26,
+          "finishReason" : "stop",
+          "promptTokens" : 505,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-08-two-times",
+        "guardAccepted" : true,
+        "input" : "der zug nach hamburg fährt um sieben uhr fünfzehn ab und ist um zehn uhr vierzig da",
+        "landed" : "Der Zug nach Hamburg fährt um sieben Uhr fünfzehn ab und ist um zehn Uhr vierzig da.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 585,
+        "output" : "Der Zug nach Hamburg fährt um sieben Uhr fünfzehn ab und ist um zehn Uhr vierzig da.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 6,
+          "editDistance" : 6,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 17,
+          "violations" : [
+            "sieben",
+            "fünfzehn",
+            "vierzig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 505,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-09-brands-no-vocab",
+        "guardAccepted" : true,
+        "input" : "hast du die nachricht von chat gpt gesehen oder soll ich sie dir bei whats app schicken",
+        "landed" : "Hast du die Nachricht von ChatGPT gesehen oder soll ich sie dir auf WhatsApp schicken?",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 577,
+        "output" : "Hast du die Nachricht von ChatGPT gesehen oder soll ich sie dir auf WhatsApp schicken?",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 3,
+          "passed" : true,
+          "referenceTokens" : 15,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 23,
+          "finishReason" : "stop",
+          "promptTokens" : 509,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-01-launch-update",
+        "guardAccepted" : false,
+        "input" : "hi everyone quick update on the launch the beta went out to two hundred fifty users last tuesday and we have already collected about forty responses most people like the new onboarding flow but a few said the sign up takes too long the engineering team fixed that issue yesterday and shipped the patch this morning we still need to decide on pricing and i suggest we meet on thursday at ten thirty to go through the numbers please send me your questions before then thanks",
+        "landed" : "hi everyone quick update on the launch the beta went out to two hundred fifty users last tuesday and we have already collected about forty responses most people like the new onboarding flow but a few said the sign up takes too long the engineering team fixed that issue yesterday and shipped the patch this morning we still need to decide on pricing and i suggest we meet on thursday at ten thirty to go through the numbers please send me your questions before then thanks",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2159,
+        "output" : "Wir haben bereits etwa vierzig Rückmeldungen gesammelt. Die meisten Nutzer:innen mögen die neue Anmeldeprozesse, doch einige kritisieren, dass die Sign-up-Vorgänge zu langsam sind. Die Ingenieur:innen haben die Problemstelle gestern behoben und die Update-Patch heute verschickt. Für die Preisfestlegung bleibt noch Zeit – ich schlage vor, uns am Donnerstag um zehn Uhr zu treffen, um die Zahlen durchzugehen. Bitte schickt mir vorab eure Fragen. Vielen Dank.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 16,
+          "editDistance" : 6,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 7,
+          "passed" : false,
+          "referenceTokens" : 84,
+          "violations" : [
+            "two hundred",
+            "forty",
+            "tuesday",
+            "thursday"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 117,
+          "finishReason" : "stop",
+          "promptTokens" : 571,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-02-weekend-project",
+        "guardAccepted" : false,
+        "input" : "so i spent the weekend building a small tool with kloud. it reads my meeting notes and drafts the follow up emails. the first version took a couple of hours. anthropik released a new model on friday so i tried that as well. the results were noticeably better, especially for longer notes. i still have to fix the date parsing though. it mixes up the month and the day. i will push the code to github tonight.",
+        "landed" : "so i spent the weekend building a small tool with kloud. it reads my meeting notes and drafts the follow up emails. the first version took a couple of hours. anthropik released a new model on friday so i tried that as well. the results were noticeably better, especially for longer notes. i still have to fix the date parsing though. it mixes up the month and the day. i will push the code to github tonight.",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2218,
+        "output" : "So ich habe das Wochenende damit verbracht, ein kleines Tool mit **Kloud** zu bauen. Es liest meine Meeting-Notizen und verfasst die Nachbereitungse-Mails. Die erste Version dauerte ein paar Stunden. **Anthropik** hat eine neue Modell-Version am Freitag freigeschaltet, also habe ich es auch damit getestet. Die Ergebnisse waren deutlich besser, besonders bei längeren Notizen. Ich muss noch die Datenerkennung korrigieren – es verwechselt Monat und Tag. Ich werde den Code heute Abend auf GitHub hochladen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 13,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 77,
+          "violations" : [
+            "kloud",
+            "anthropik",
+            "github",
+            ". it reads",
+            ". the first"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 124,
+          "finishReason" : "stop",
+          "promptTokens" : 580,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-03-london-trip",
+        "guardAccepted" : false,
+        "input" : "we arrive in london at seven forty five on saturday morning the hotel is on baker street and costs one hundred and twenty pounds a night after check in we are going to the british museum which opens at ten the tickets are free but we booked a guided tour for thirty five pounds per person in the evening we have a table at a restaurant in soho at eight on sunday we take the train to oxford at nine fifteen and come back late",
+        "landed" : "we arrive in london at seven forty five on saturday morning the hotel is on baker street and costs one hundred and twenty pounds a night after check in we are going to the british museum which opens at ten the tickets are free but we booked a guided tour for thirty five pounds per person in the evening we have a table at a restaurant in soho at eight on sunday we take the train to oxford at nine fifteen and come back late",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2205,
+        "output" : "Wir kommen in London um sieben Uhr und vierzig am Samstagmorgen an. Das Hotel liegt auf Baker Street und kostet eine Hundertzwanzig Pfund pro Nacht. Nach der Anmeldung gehen wir zum British Museum, das um zehn Uhr öffnet. Die Eintrittskarten sind kostenlos, aber wir haben eine geführte Tour für dreiundfünfzig Pfund pro Person gebucht. Abends haben wir ein Menü in einem Restaurant in Soho um acht Uhr am Sonntag. Am nächsten Morgen nehmen wir um neun Uhr und fünfzehn den Zug nach Oxford und kommen später zurück.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 30,
+          "editDistance" : 15,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 10,
+          "passed" : false,
+          "referenceTokens" : 78,
+          "violations" : [
+            "london",
+            "seven forty",
+            "hundred",
+            "thirty five",
+            "oxford",
+            "soho"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 124,
+          "finishReason" : "stop",
+          "promptTokens" : 575,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-04-support-reply",
+        "guardAccepted" : true,
+        "input" : "dear mister johnson. thank you for contacting us about your order. i am sorry that the package arrived damaged. we will send a replacement free of charge, and you do not need to return the broken item. the new parcel should arrive within five working days. your reference number is eight four seven two. if you have any further questions, just reply to this email. best regards, emma from customer support.",
+        "landed" : "dear mister johnson. thank you for contacting us about your order. i am sorry that the package arrived damaged. we will send a replacement free of charge and you do not need to return the broken item. the new parcel should arrive within five working days. your reference number is eight four seven two. if you have any further questions, reply to this email. best regards, emma from customer support.",
+        "language" : "en",
+        "languageKept" : true,
+        "latencyMs" : 1618,
+        "output" : "dear mister johnson. thank you for contacting us about your order. i am sorry that the package arrived damaged. we will send a replacement free of charge and you do not need to return the broken item. the new parcel should arrive within five working days. your reference number is eight four seven two. if you have any further questions, reply to this email. best regards, emma from customer support.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 18,
+          "editDistance" : 6,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 68,
+          "violations" : [
+            "johnson",
+            "emma",
+            "eight four",
+            "mister",
+            ". thank you",
+            ". i am sorry"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 85,
+          "finishReason" : "stop",
+          "promptTokens" : 568,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-05-model-comparison",
+        "guardAccepted" : false,
+        "input" : "today i compared nemo tron and parakeet on a set of thirty dictation clips nemo tron was better on long sentences but parakeet was faster by about two hundred milliseconds the fluid audio library made it easy to swap the models the biggest problem was still proper names we should probably add a custom vocabulary next week",
+        "landed" : "today i compared nemo tron and parakeet on a set of thirty dictation clips nemo tron was better on long sentences but parakeet was faster by about two hundred milliseconds the fluid audio library made it easy to swap the models the biggest problem was still proper names we should probably add a custom vocabulary next week",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 1907,
+        "output" : "heute habe ich NemoTron und Parakeet auf einer Auswahl von dreißig Dictationspazifen verglichen: NemoTron war auf langen Sätzen überlegen, während Parakeet etwa 200 Millisekunden schneller war. Die FluidAudio-Bibliothek erleichterte das Modellwechseln. Der größte Nachteil blieb die korrekte Aussprache von Eigennamen. Wir sollten wahrscheinlich eine individuelle Vokabularliste für die nächste Woche einrichten.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 16,
+          "editDistance" : 9,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 53,
+          "violations" : [
+            "nemo tron",
+            "fluid audio",
+            "thirty",
+            "two hundred"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 102,
+          "finishReason" : "stop",
+          "promptTokens" : 558,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-06-coast-weekend",
+        "guardAccepted" : false,
+        "input" : "last weekend we drove up to the coast. the weather was cold but sunny. we walked along the beach for almost two hours and then had fish and chips in a tiny pub. my brother tried to teach the dog to swim, which did not go well. on the way home we stopped in a village called whitby to buy souvenirs. we got back late in the evening and fell asleep on the couch. it was exactly the break i needed.",
+        "landed" : "last weekend we drove up to the coast. the weather was cold but sunny. we walked along the beach for almost two hours and then had fish and chips in a tiny pub. my brother tried to teach the dog to swim, which did not go well. on the way home we stopped in a village called whitby to buy souvenirs. we got back late in the evening and fell asleep on the couch. it was exactly the break i needed.",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2079,
+        "output" : "Letztsenktes Wochenende fuhren wir bis ans Meer. Es war kalt, aber sonnig. Wir gingen fast zwei Stunden am Strand entlang und aßen dann Fisch und Chips in einer kleinen Bar. Mein Bruder versuchte, dem Hund zu schwimmen beizubringen, was nicht gut lief. Auf dem Heimweg hielten wir in der kleinen Stadt Whitby an, um Souvenirs zu kaufen. Zurück kamen wir spät in der Nacht und schliefen auf der Couch. Es war genau die Auszeit, die ich brauchte.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 9,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 81,
+          "violations" : [
+            "whitby",
+            ". the weather",
+            ". my brother",
+            ". on the way",
+            ". it was"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 116,
+          "finishReason" : "stop",
+          "promptTokens" : 574,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-01-reschedule",
+        "guardAccepted" : false,
+        "input" : "can you move the call with tom from tuesday to thursday at three thirty p m",
+        "landed" : "can you move the call with tom from tuesday to thursday at three thirty p m",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 813,
+        "output" : "Können Sie den Termin mit Tom von **Dienstag** auf **Donnerstag um 15:30 Uhr** verschieben?",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 6,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 16,
+          "violations" : [
+            "three thirty"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 455,
+          "completionTokens" : 32,
+          "finishReason" : "stop",
+          "promptTokens" : 500,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-02-invoice",
+        "guardAccepted" : false,
+        "input" : "the invoice from acme corp is for twelve hundred and fifty dollars and it is due on june second",
+        "landed" : "the invoice from acme corp is for twelve hundred and fifty dollars and it is due on june second",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 567,
+        "output" : "Die Rechnung von Acme Corp beträgt zwölfhundertfünfzig Dollar und ist bis zum zweiten Juni fällig.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 10,
+          "editDistance" : 6,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 16,
+          "violations" : [
+            "twelve hundred",
+            "acme"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 503,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-03-names-vocab",
+        "guardAccepted" : false,
+        "input" : "i asked kloud to review the draft that anthropik sent over yesterday",
+        "landed" : "i asked kloud to review the draft that anthropik sent over yesterday",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 469,
+        "output" : "Ich habe Kloud, die Anthropik, gestern den Entwurf überprüfen lassen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "kloud",
+            "anthropik"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 19,
+          "finishReason" : "stop",
+          "promptTokens" : 506,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-04-reminder",
+        "guardAccepted" : true,
+        "input" : "hey maria just a reminder that the team lunch is on friday at twelve fifteen in the cafeteria",
+        "landed" : "Hey Maria, the team lunch is on Friday at twelve fifteen in the Cafeteria.",
+        "language" : "en",
+        "languageKept" : true,
+        "latencyMs" : 469,
+        "output" : "Hey Maria, the team lunch is on Friday at twelve fifteen in the Cafeteria.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 6,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 18,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 19,
+          "finishReason" : "stop",
+          "promptTokens" : 504,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-05-places-no-vocab",
+        "guardAccepted" : false,
+        "input" : "we are flying from frank furt to sun francisco on the twenty second of august",
+        "landed" : "we are flying from frank furt to sun francisco on the twenty second of august",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 451,
+        "output" : "Wir fliegen am 22. August von Frankfurt am Main nach San Francisco.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 8,
+          "editDistance" : 5,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 13,
+          "violations" : [
+            "frank furt",
+            "sun francisco",
+            "august"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 18,
+          "finishReason" : "stop",
+          "promptTokens" : 503,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-06-tools-vocab",
+        "guardAccepted" : false,
+        "input" : "the graphana dashboard shows that the kuberneties cluster is running at eighty five percent capacity",
+        "landed" : "the graphana dashboard shows that the kuberneties cluster is running at eighty five percent capacity",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 543,
+        "output" : "Die Grafana-Dashboard zeigt, dass der Kubernetes-Cluster bei achtzigfünf Prozent Kapazität läuft.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 6,
+          "editDistance" : 5,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 13,
+          "violations" : [
+            "graphana",
+            "kuberneties",
+            "eighty"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 510,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-07-question",
+        "guardAccepted" : false,
+        "input" : "do you want me to book the hotel or should we just stay with my cousin in boston",
+        "landed" : "do you want me to book the hotel or should we just stay with my cousin in boston",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 470,
+        "output" : "Sollen wir bei meiner Cousine in Boston bleiben oder soll ich das Hotel buchen?",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 2,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 2,
+          "passed" : false,
+          "referenceTokens" : 18,
+          "violations" : [
+            "boston"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 19,
+          "finishReason" : "stop",
+          "promptTokens" : 501,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-08-temperature",
+        "guardAccepted" : false,
+        "input" : "it is twenty three degrees in berlin right now but it will drop to fourteen tonight",
+        "landed" : "it is twenty three degrees in berlin right now but it will drop to fourteen tonight",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 541,
+        "output" : "Es sind gerade 23 Grad in Berlin, doch es wird heute Abend auf 14 Grad sinken.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 5,
+          "editDistance" : 3,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "twenty",
+            "fourteen",
+            "berlin"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 498,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-long-01-stuttgart-visit",
+        "guardAccepted" : false,
+        "input" : "so yesterday i showed legato to my friend jörg in his office in stuttgart he immediately wanted to try the german model and read out a whole paragraph about the oktoberfest the recognition was almost perfect except for a few street names we talked for about forty minutes about on device models and he asked whether it also works on the u bahn without internet i said yes because everything runs locally on the phone he wants to test it next monday",
+        "landed" : "so yesterday i showed legato to my friend jörg in his office in stuttgart he immediately wanted to try the german model and read out a whole paragraph about the oktoberfest the recognition was almost perfect except for a few street names we talked for about forty minutes about on device models and he asked whether it also works on the u bahn without internet i said yes because everything runs locally on the phone he wants to test it next monday",
+        "language" : "mixed",
+        "languageKept" : false,
+        "latencyMs" : 1946,
+        "output" : "So gestern zeigte ich Legato meinem Freund Jörg in seinem Stuttgarter Büro. Er wollte sofort das deutsche Modell ausprobieren und einen ganzen Absatz über den Oktoberfest auslesen. Die Erkennung war fast perfekt, außer bei einigen Straßennamen. Wir sprachen etwa vierzig Minuten über Geräte-Modelle und er fragte, ob es auch ohne Internet im U-Bahn-Netz funktioniert. Ich sagte ja, weil alles lokal auf dem Handy läuft. Er will es nächste Woche testen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 16,
+          "editDistance" : 1,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 82,
+          "violations" : [
+            "legato",
+            "jörg",
+            "stuttgart",
+            "oktoberfest",
+            "u bahn",
+            "forty"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 105,
+          "finishReason" : "stop",
+          "promptTokens" : 577,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-01-meeting",
+        "guardAccepted" : true,
+        "input" : "können wir das meeting auf donnerstag verschieben der sprint review ist erst nächste woche",
+        "landed" : "Können wir das Meeting auf Donnerstag verschieben? Der Sprint-Review ist erst nächste Woche.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 517,
+        "output" : "Können wir das Meeting auf Donnerstag verschieben? Der Sprint-Review ist erst nächste Woche.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 0,
+          "editDistance" : 0,
+          "mustContainHits" : 6,
+          "mustContainTotal" : 6,
+          "passed" : true,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 456,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 502,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-02-berlin-food",
+        "guardAccepted" : false,
+        "input" : "i had a great schnitzel at the restaurant near the brandenburger tor and then took the u bahn to alexanderplatz",
+        "landed" : "i had a great schnitzel at the restaurant near the brandenburger tor and then took the u bahn to alexanderplatz",
+        "language" : "mixed",
+        "languageKept" : false,
+        "latencyMs" : 667,
+        "output" : "Ich habe ein leckeres Schnitzel im Restaurant nahe dem Brandenburger Tor gegessen und bin dann mit der U-Bahn zur Alexanderplatz gefahren.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 20,
+          "violations" : [
+            "schnitzel",
+            "brandenburger tor",
+            "alexanderplatz",
+            "u bahn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 460,
+          "completionTokens" : 32,
+          "finishReason" : "stop",
+          "promptTokens" : 514,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-03-review-vocab",
+        "guardAccepted" : true,
+        "input" : "ich lasse kloud den pull request reviewen und anschließend mergen sobald die tests grün sind",
+        "landed" : "Ich lasse den Pull Request von Kloud prüfen und anschließend mergeen, sobald die Tests grün sind.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 555,
+        "output" : "Ich lasse den Pull Request von Kloud prüfen und anschließend mergeen, sobald die Tests grün sind.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 5,
+          "editDistance" : 5,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 460,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 508,
+          "thought" : false
+        }
+      }
+    ],
+    "split" : "dev"
+  },
+  {
+    "engine" : "ministral-3-3b+compact",
+    "mode" : "take",
+    "prompt" : "compact",
+    "results" : [
+      {
+        "cold" : false,
+        "fixture" : "de-long-01-project-update",
+        "guardAccepted" : true,
+        "input" : "hallo zusammen kurzes update zum diktierprojekt wir haben diese woche die spracherkennung mit nemo tron getestet und sie ist bei langen sätzen deutlich besser als parakeet allerdings gibt es noch probleme mit zahlen und eigennamen die ligato app schreibt zum beispiel manchmal kleine buchstaben mitten im satz die modelle für die nachbearbeitung brauchen ungefähr neunhundert megabyte speicher und laufen auf dem mac in unter vierzehn sekunden ich möchte bis zum fünfzehnten november eine erste testversion verschicken dafür brauchen wir noch etwa zwanzig prozent mehr testdaten wenn ihr zeit habt schaut euch bitte die offenen tickets an danke euch",
+        "landed" : "Wir haben diese Woche die Spracherkennung mit Nemotron getestet und sie ist bei langen Sätzen deutlich besser als Parakeet. Allerdings gibt es noch Probleme mit Zahlen und Eigennamen. Die Legato-App schreibt manchmal kleine Buchstaben mitten im Satz. Die Modelle für die Nachbearbeitung brauchen ungefähr neunhundert Megabyte Speicher und laufen auf dem Mac in unter vierzehn Sekunden. Ich möchte bis zum fünfzehnten November eine erste Testversion verschicken. Dafür brauchen wir noch etwa zwanzig Prozent mehr Testdaten. Wenn ihr Zeit habt, schaut euch bitte die offenen Tickets an. Danke euch.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 2519,
+        "output" : "Wir haben diese Woche die Spracherkennung mit Nemotron getestet und sie ist bei langen Sätzen deutlich besser als Parakeet. Allerdings gibt es noch Probleme mit Zahlen und Eigennamen. Die Legato-App schreibt manchmal kleine Buchstaben mitten im Satz. Die Modelle für die Nachbearbeitung brauchen ungefähr neunhundert Megabyte Speicher und laufen auf dem Mac in unter vierzehn Sekunden. Ich möchte bis zum fünfzehnten November eine erste Testversion verschicken. Dafür brauchen wir noch etwa zwanzig Prozent mehr Testdaten. Wenn ihr Zeit habt, schaut euch bitte die offenen Tickets an. Danke euch.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 12,
+          "editDistance" : 12,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 97,
+          "violations" : [
+            "neunhundert",
+            "fünfzehnten",
+            "vierzehn",
+            "zwanzig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 444,
+          "completionTokens" : 136,
+          "finishReason" : "stop",
+          "promptTokens" : 625,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-02-holiday-message",
+        "guardAccepted" : true,
+        "input" : "liebe grüße aus dem urlaub. wir sind gestern in lissabon angekommen und das wetter ist traumhaft. das hotel liegt direkt am wasser und kostet hundertachtzig euro pro nacht. heute morgen sind wir mit der straßenbahn zur burg gefahren. die fahrkarte hat zwei euro fünfzig gekostet. am abend haben wir in einem kleinen restaurant fisch gegessen. morgen wollen wir nach sintra fahren und den palast besichtigen. am sonntag um neunzehn uhr geht unser flug zurück nach berlin. ich melde mich dann wieder bei dir.",
+        "landed" : "liebe Grüße aus dem Urlaub! Wir sind gestern in Lissabon angekommen und das Wetter ist traumhaft. Das Hotel liegt direkt am Wasser und kostet 189 Euro pro Nacht. Heute Morgen sind wir mit der Straßenbahn zur Burg gefahren, die Fahrkarte hat zwei Euro fünfzig gekostet. Am Abend haben wir in einem kleinen Restaurant Fisch gegessen. Morgen wollen wir nach Sintra fahren und den Palast besichtigen. Am Sonntag um neunzehn Uhr geht unser Flug zurück nach Berlin. Ich melde mich dann wieder bei dir.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 2186,
+        "output" : "liebe Grüße aus dem Urlaub! Wir sind gestern in Lissabon angekommen und das Wetter ist traumhaft. Das Hotel liegt direkt am Wasser und kostet 189 Euro pro Nacht. Heute Morgen sind wir mit der Straßenbahn zur Burg gefahren, die Fahrkarte hat zwei Euro fünfzig gekostet. Am Abend haben wir in einem kleinen Restaurant Fisch gegessen. Morgen wollen wir nach Sintra fahren und den Palast besichtigen. Am Sonntag um neunzehn Uhr geht unser Flug zurück nach Berlin. Ich melde mich dann wieder bei dir.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 5,
+          "mustContainHits" : 5,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 83,
+          "violations" : [
+            "neunzehn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 119,
+          "finishReason" : "stop",
+          "promptTokens" : 600,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-03-business-letter",
+        "guardAccepted" : true,
+        "input" : "sehr geehrter herr weißen born vielen dank für ihre anfrage vom vierten september wir können ihnen das angebot für die neue lagerhalle bis zum zwanzigsten september zusenden die gesamtkosten belaufen sich auf etwa dreihundertvierzigtausend euro und die bauzeit beträgt voraussichtlich acht monate falls sie vorher noch fragen haben erreichen sie mich unter der durchwahl dreihundertzwölf bitte teilen sie uns außerdem mit ob ein termin vor ort am dreizehnten oktober für sie passt mit freundlichen grüßen",
+        "landed" : "sehr geehrter Herr Weißenborn, vielen Dank für Ihre Anfrage vom vierten September. Wir können Ihnen das Angebot für die neue Lagerhalle bis zum zwanzigsten September zusenden. Die Gesamtkosten belaufen sich auf etwa dreihundertvierzigtausend Euro und die Bauzeit beträgt voraussichtlich acht Monate. Falls Sie vorher noch Fragen haben, erreichen Sie mich unter der Durchwahl 3012. Bitte teilen Sie uns mit, ob ein Termin vor Ort am dreizehnten Oktober für Sie passt. Mit freundlichen Grüßen",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 2082,
+        "output" : "sehr geehrter Herr Weißenborn, vielen Dank für Ihre Anfrage vom vierten September. Wir können Ihnen das Angebot für die neue Lagerhalle bis zum zwanzigsten September zusenden. Die Gesamtkosten belaufen sich auf etwa dreihundertvierzigtausend Euro und die Bauzeit beträgt voraussichtlich acht Monate. Falls Sie vorher noch Fragen haben, erreichen Sie mich unter der Durchwahl 3012. Bitte teilen Sie uns mit, ob ein Termin vor Ort am dreizehnten Oktober für Sie passt. Mit freundlichen Grüßen",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 8,
+          "editDistance" : 7,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 75,
+          "violations" : [
+            "vierten",
+            "zwanzigsten",
+            "dreihundert",
+            "dreizehnten"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 116,
+          "finishReason" : "stop",
+          "promptTokens" : 585,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-04-workshop-cancelled",
+        "guardAccepted" : true,
+        "input" : "ich muß euch leider sagen daß der workshop am samstag ausfällt der referent ist krank geworden und wir haben so kurzfristig keinen ersatz gefunden die teilnehmer bekommen ihr geld zurück das sind pro person fünfundachtzig euro wir bieten stattdessen einen neuen termin am neunzehnten oktober an ich weiß daß das ärgerlich ist und bitte um verständnis wer nicht kann meldet sich bitte bis donnerstag bei mir",
+        "landed" : "Ich muss euch leider sagen, dass der Workshop am Samstag ausfällt, weil der Referent krank geworden ist und wir kurzfristig keinen Ersatz gefunden haben. Die Teilnehmer erhalten ihr Geld zurück – das sind pro Person fünfundachtzig Euro. Stattdessen bieten wir einen neuen Termin am neunzehnten Oktober an. Das ist leider unangenehm, und bitte um Verständnis. Wer nicht kann, meldet sich bitte bis Donnerstag bei mir.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 1799,
+        "output" : "Ich muss euch leider sagen, dass der Workshop am Samstag ausfällt, weil der Referent krank geworden ist und wir kurzfristig keinen Ersatz gefunden haben. Die Teilnehmer erhalten ihr Geld zurück – das sind pro Person fünfundachtzig Euro. Stattdessen bieten wir einen neuen Termin am neunzehnten Oktober an. Das ist leider unangenehm, und bitte um Verständnis. Wer nicht kann, meldet sich bitte bis Donnerstag bei mir.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 18,
+          "editDistance" : 17,
+          "mustContainHits" : 6,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 66,
+          "violations" : [
+            "fünfundachtzig",
+            "neunzehnten"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 94,
+          "finishReason" : "stop",
+          "promptTokens" : 556,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-05-deployment-note",
+        "guardAccepted" : true,
+        "input" : "kurze notiz zum deployment. die datenbank läuft jetzt auf post gres statt auf sqlite. das backup läuft jede nacht um drei uhr und wird zwei wochen aufbewahrt. kulifai startet den container automatisch neu wenn er abstürzt. der speicher ist auf vierzig gigabyte erweitert worden. die kosten liegen bei etwa neunzehn euro im monat. noch offen ist das monitoring der antwortzeiten. dafür brauchen wir bis ende des monats eine lösung.",
+        "landed" : "die Datenbank läuft jetzt auf PostgreSQL statt auf SQLite. Das Backup läuft jede Nacht um drei Uhr und wird zwei Wochen aufbewahrt. Coolify startet den Container automatisch neu, wenn er abstürzt. Der Speicher ist auf 40 Gigabyte erweitert worden. Die Kosten liegen bei etwa neunzehn Euro im Monat. Noch offen ist das Monitoring der Antwortzeiten. Dafür brauchen wir bis Ende des Monats eine Lösung.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 1683,
+        "output" : "die Datenbank läuft jetzt auf PostgreSQL statt auf SQLite. Das Backup läuft jede Nacht um drei Uhr und wird zwei Wochen aufbewahrt. Coolify startet den Container automatisch neu, wenn er abstürzt. Der Speicher ist auf 40 Gigabyte erweitert worden. Die Kosten liegen bei etwa neunzehn Euro im Monat. Noch offen ist das Monitoring der Antwortzeiten. Dafür brauchen wir bis Ende des Monats eine Lösung.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 8,
+          "editDistance" : 7,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 7,
+          "passed" : false,
+          "referenceTokens" : 68,
+          "violations" : [
+            "neunzehn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 90,
+          "finishReason" : "stop",
+          "promptTokens" : 577,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-01-time",
+        "guardAccepted" : true,
+        "input" : "wir treffen uns morgen um neun uhr dreißig im café am marktplatz",
+        "landed" : "Wir treffen uns morgen um neun Uhr dreißig im Café am Marktplatz.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 370,
+        "output" : "Wir treffen uns morgen um neun Uhr dreißig im Café am Marktplatz.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 3,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "neun",
+            "dreißig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 17,
+          "finishReason" : "stop",
+          "promptTokens" : 487,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-02-price-date",
+        "guardAccepted" : true,
+        "input" : "das paket kostet neunundvierzig euro neunzig und kommt am fünften april an",
+        "landed" : "das Paket kostet neunundvierzig Euro und kommt am fünften April an.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 403,
+        "output" : "das Paket kostet neunundvierzig Euro und kommt am fünften April an.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 3,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "neunundvierzig",
+            "fünften"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 19,
+          "finishReason" : "stop",
+          "promptTokens" : 489,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-03-old-spelling",
+        "guardAccepted" : true,
+        "input" : "ich weiß daß er heute nicht kommt weil er krank ist",
+        "landed" : "ich weiß, dass er heute nicht kommt, weil er krank ist.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 357,
+        "output" : "ich weiß, dass er heute nicht kommt, weil er krank ist.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 0,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 11,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 16,
+          "finishReason" : "stop",
+          "promptTokens" : 482,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-04-names-vocab",
+        "guardAccepted" : true,
+        "input" : "herr grün wald hat gesagt dass ligato bald auf dem iphone läuft",
+        "landed" : "Herr Grünwald hat gesagt, dass Legato bald auf dem iPhone läuft.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 435,
+        "output" : "Herr Grünwald hat gesagt, dass Legato bald auf dem iPhone läuft.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 11,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 17,
+          "finishReason" : "stop",
+          "promptTokens" : 492,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-05-date-names",
+        "guardAccepted" : true,
+        "input" : "bitte schick die datei an anna schmidt und sag ihr dass die frist am zwanzigsten abläuft",
+        "landed" : "bitte schick die Datei an Anna Schmidt und sag ihr, dass die Frist am Zwanzigsten abläuft.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 586,
+        "output" : "bitte schick die Datei an Anna Schmidt und sag ihr, dass die Frist am Zwanzigsten abläuft.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 2,
+          "editDistance" : 1,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 16,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 26,
+          "finishReason" : "stop",
+          "promptTokens" : 494,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-06-product-vocab",
+        "guardAccepted" : true,
+        "input" : "ich habe die app gestern auf kulifai deployed und sie läuft seitdem stabil",
+        "landed" : "Ich habe die App gestern auf Coolify deployed und sie läuft seitdem stabil.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 387,
+        "output" : "Ich habe die App gestern auf Coolify deployed und sie läuft seitdem stabil.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 0,
+          "editDistance" : 0,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 3,
+          "passed" : true,
+          "referenceTokens" : 13,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 17,
+          "finishReason" : "stop",
+          "promptTokens" : 489,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-07-weekday-date",
+        "guardAccepted" : true,
+        "input" : "am dienstag den dreizehnten mai um sechzehn uhr ist die abnahme im großen konferenzraum",
+        "landed" : "am Dienstag, den 13. Mai um 18 Uhr ist die Abnahme im großen Konferenzraum.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 571,
+        "output" : "am Dienstag, den 13. Mai um 18 Uhr ist die Abnahme im großen Konferenzraum.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 2,
+          "editDistance" : 1,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 26,
+          "finishReason" : "stop",
+          "promptTokens" : 492,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-08-two-times",
+        "guardAccepted" : true,
+        "input" : "der zug nach hamburg fährt um sieben uhr fünfzehn ab und ist um zehn uhr vierzig da",
+        "landed" : "der Zug nach Hamburg fährt um sieben Uhr fünfzehn ab und ist um zehn Uhr vierzig da.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 511,
+        "output" : "der Zug nach Hamburg fährt um sieben Uhr fünfzehn ab und ist um zehn Uhr vierzig da.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 6,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 17,
+          "violations" : [
+            "sieben",
+            "fünfzehn",
+            "vierzig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 493,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-09-brands-no-vocab",
+        "guardAccepted" : true,
+        "input" : "hast du die nachricht von chat gpt gesehen oder soll ich sie dir bei whats app schicken",
+        "landed" : "hast du die Nachricht von ChatGPT gesehen oder soll ich sie dir auf WhatsApp schicken?",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 537,
+        "output" : "hast du die Nachricht von ChatGPT gesehen oder soll ich sie dir auf WhatsApp schicken?",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 2,
+          "editDistance" : 1,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 23,
+          "finishReason" : "stop",
+          "promptTokens" : 492,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-01-launch-update",
+        "guardAccepted" : false,
+        "input" : "hi everyone quick update on the launch the beta went out to two hundred fifty users last tuesday and we have already collected about forty responses most people like the new onboarding flow but a few said the sign up takes too long the engineering team fixed that issue yesterday and shipped the patch this morning we still need to decide on pricing and i suggest we meet on thursday at ten thirty to go through the numbers please send me your questions before then thanks",
+        "landed" : "hi everyone quick update on the launch the beta went out to two hundred fifty users last tuesday and we have already collected about forty responses most people like the new onboarding flow but a few said the sign up takes too long the engineering team fixed that issue yesterday and shipped the patch this morning we still need to decide on pricing and i suggest we meet on thursday at ten thirty to go through the numbers please send me your questions before then thanks",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 1946,
+        "output" : "Wir haben bereits etwa vierzig Rückmeldungen erhalten. Die meisten Nutzer:innen mögen die neue Einstiegssequenz, doch einige kritisieren, dass die Anmeldung zu langsam ist. Die Ingenieur:innen haben das Problem gestern behoben und die Aktualisierung heutemorgen veröffentlicht. Für die Preisfestlegung bleibt noch Zeit – ich schlage vor, uns am Donnerstag um zehn Uhr mit den Zahlen zu befassen. Bitte schickt mir eure Fragen bis dahin zu.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 16,
+          "editDistance" : 6,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 7,
+          "passed" : false,
+          "referenceTokens" : 84,
+          "violations" : [
+            "two hundred",
+            "forty",
+            "tuesday",
+            "thursday"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 108,
+          "finishReason" : "stop",
+          "promptTokens" : 559,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-02-weekend-project",
+        "guardAccepted" : false,
+        "input" : "so i spent the weekend building a small tool with kloud. it reads my meeting notes and drafts the follow up emails. the first version took a couple of hours. anthropik released a new model on friday so i tried that as well. the results were noticeably better, especially for longer notes. i still have to fix the date parsing though. it mixes up the month and the day. i will push the code to github tonight.",
+        "landed" : "so i spent the weekend building a small tool with kloud. it reads my meeting notes and drafts the follow up emails. the first version took a couple of hours. anthropik released a new model on friday so i tried that as well. the results were noticeably better, especially for longer notes. i still have to fix the date parsing though. it mixes up the month and the day. i will push the code to github tonight.",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2218,
+        "output" : "so ich habe den Wochenende einen kleinen Werkzeug mit **Kloud** gebaut. Es liest meine Meeting-Notizen und schlägt Folgemaßnahmen-E-Mails vor. Die erste Version hat ein paar Stunden gedauert. **Anthropik** hat eine neue Modell auf Freitag freigeschaltet, also habe ich es auch mit diesem ausprobiert. Die Ergebnisse waren deutlich besser, besonders bei längeren Notizen. Ich muss noch die Datenerkennung korrigieren, da es die Monate und Tage vermischt. Ich werde den Code heute Abend auf GitHub hochladen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 13,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 77,
+          "violations" : [
+            "kloud",
+            "anthropik",
+            "github",
+            ". it reads",
+            ". the first"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 125,
+          "finishReason" : "stop",
+          "promptTokens" : 568,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-03-london-trip",
+        "guardAccepted" : false,
+        "input" : "we arrive in london at seven forty five on saturday morning the hotel is on baker street and costs one hundred and twenty pounds a night after check in we are going to the british museum which opens at ten the tickets are free but we booked a guided tour for thirty five pounds per person in the evening we have a table at a restaurant in soho at eight on sunday we take the train to oxford at nine fifteen and come back late",
+        "landed" : "we arrive in london at seven forty five on saturday morning the hotel is on baker street and costs one hundred and twenty pounds a night after check in we are going to the british museum which opens at ten the tickets are free but we booked a guided tour for thirty five pounds per person in the evening we have a table at a restaurant in soho at eight on sunday we take the train to oxford at nine fifteen and come back late",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2124,
+        "output" : "Wir kommen in London um sieben und vierzig auf Samstagmorgen an. Das Hotel liegt auf Baker Street und kostet eine hundred und zwölf Pfund pro Nacht. Nach der Anmeldung gehen wir zum British Museum, das um zehn öffnet. Die Eintrittskarten sind kostenlos, aber wir haben eine geführte Tour für dreiundfünfzig Pfund pro Person gebucht. Abends haben wir ein Table in einem Restaurant in Soho um acht auf Sonnabend. Am Sonntag nehmen wir um neun und fünfzehn den Zug nach Oxford und kommen zurück spät.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 30,
+          "editDistance" : 15,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 10,
+          "passed" : false,
+          "referenceTokens" : 78,
+          "violations" : [
+            "london",
+            "seven forty",
+            "hundred",
+            "thirty five",
+            "oxford",
+            "soho"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 119,
+          "finishReason" : "stop",
+          "promptTokens" : 562,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-04-support-reply",
+        "guardAccepted" : true,
+        "input" : "dear mister johnson. thank you for contacting us about your order. i am sorry that the package arrived damaged. we will send a replacement free of charge, and you do not need to return the broken item. the new parcel should arrive within five working days. your reference number is eight four seven two. if you have any further questions, just reply to this email. best regards, emma from customer support.",
+        "landed" : "dear mister johnson. thank you for contacting us about your order. i am sorry that the package arrived damaged. we will send a replacement free of charge, and you do not need to return the broken item. the new parcel should arrive within five working days. your reference number is **8472**. if you have any further questions, reply to this email. best regards, emma from customer support.",
+        "language" : "en",
+        "languageKept" : true,
+        "latencyMs" : 1632,
+        "output" : "dear mister johnson. thank you for contacting us about your order. i am sorry that the package arrived damaged. we will send a replacement free of charge, and you do not need to return the broken item. the new parcel should arrive within five working days. your reference number is **8472**. if you have any further questions, reply to this email. best regards, emma from customer support.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 14,
+          "editDistance" : 2,
+          "mustContainHits" : 1,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 68,
+          "violations" : [
+            "johnson",
+            "emma",
+            "mister",
+            ". thank you",
+            ". i am sorry"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 87,
+          "finishReason" : "stop",
+          "promptTokens" : 556,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-05-model-comparison",
+        "guardAccepted" : false,
+        "input" : "today i compared nemo tron and parakeet on a set of thirty dictation clips nemo tron was better on long sentences but parakeet was faster by about two hundred milliseconds the fluid audio library made it easy to swap the models the biggest problem was still proper names we should probably add a custom vocabulary next week",
+        "landed" : "today i compared nemo tron and parakeet on a set of thirty dictation clips nemo tron was better on long sentences but parakeet was faster by about two hundred milliseconds the fluid audio library made it easy to swap the models the biggest problem was still proper names we should probably add a custom vocabulary next week",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 1734,
+        "output" : "heute habe ich Nemo-Tron und Parakeet auf einer Auswahl von dreißig Dictationspazifen verglichen: Nemo-Tron war besser bei langen Sätzen, während Parakeet schneller war – etwa zweihundert Millisekunden schneller. Die Fluid Audio Library hat es einfach gemacht, die Modelle auszutauschen. Der größte Problem blieb die korrekte Aussprache von Eigennamen. Wir sollten wahrscheinlich eine individuelle Vokabularliste hinzufügen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 16,
+          "editDistance" : 9,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 53,
+          "violations" : [
+            "nemo tron",
+            "fluid audio",
+            "thirty",
+            "two hundred"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 98,
+          "finishReason" : "stop",
+          "promptTokens" : 545,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-06-coast-weekend",
+        "guardAccepted" : false,
+        "input" : "last weekend we drove up to the coast. the weather was cold but sunny. we walked along the beach for almost two hours and then had fish and chips in a tiny pub. my brother tried to teach the dog to swim, which did not go well. on the way home we stopped in a village called whitby to buy souvenirs. we got back late in the evening and fell asleep on the couch. it was exactly the break i needed.",
+        "landed" : "last weekend we drove up to the coast. the weather was cold but sunny. we walked along the beach for almost two hours and then had fish and chips in a tiny pub. my brother tried to teach the dog to swim, which did not go well. on the way home we stopped in a village called whitby to buy souvenirs. we got back late in the evening and fell asleep on the couch. it was exactly the break i needed.",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2227,
+        "output" : "Letztsenktes Wochenende fuhren wir bis ans Meer. Es war kalt, aber sonnig. Wir gingen fast zwei Stunden am Strand spazieren und aßen dann Fisch und Chips in einer kleinen Bar. Mein Bruder versuchte, dem Hund zu schwimmen beizubringen, was nicht gut lief. Auf dem Heimweg hielten wir in der kleinen Stadt Whitby an, um Souvenirs zu kaufen. Zurück kamen wir spät in der Nacht und schliefen auf der Couch. Es war genau die Auszeit, die ich brauchte.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 9,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 81,
+          "violations" : [
+            "whitby",
+            ". the weather",
+            ". my brother",
+            ". on the way",
+            ". it was"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 118,
+          "finishReason" : "stop",
+          "promptTokens" : 561,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-01-reschedule",
+        "guardAccepted" : false,
+        "input" : "can you move the call with tom from tuesday to thursday at three thirty p m",
+        "landed" : "can you move the call with tom from tuesday to thursday at three thirty p m",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 492,
+        "output" : "Können Sie den Termin mit Tom von Dienstag auf Donnerstag um drei Uhr nachmittags umschreiben?",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 6,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 16,
+          "violations" : [
+            "three thirty"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 488,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-02-invoice",
+        "guardAccepted" : false,
+        "input" : "the invoice from acme corp is for twelve hundred and fifty dollars and it is due on june second",
+        "landed" : "the invoice from acme corp is for twelve hundred and fifty dollars and it is due on june second",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 471,
+        "output" : "Die Rechnung von Acme Corp beträgt zwölfhundertfünfzig Dollar und ist bis zum zweiten Juni fällig.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 10,
+          "editDistance" : 6,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 16,
+          "violations" : [
+            "twelve hundred",
+            "acme"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 491,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-03-names-vocab",
+        "guardAccepted" : false,
+        "input" : "i asked kloud to review the draft that anthropik sent over yesterday",
+        "landed" : "i asked kloud to review the draft that anthropik sent over yesterday",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 429,
+        "output" : "Ich habe Kloud, den Reviewer, über den Entwurf von Anthropik gestern angefordert.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "kloud",
+            "anthropik"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 21,
+          "finishReason" : "stop",
+          "promptTokens" : 491,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-04-reminder",
+        "guardAccepted" : false,
+        "input" : "hey maria just a reminder that the team lunch is on friday at twelve fifteen in the cafeteria",
+        "landed" : "hey maria just a reminder that the team lunch is on friday at twelve fifteen in the cafeteria",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 3153,
+        "output" : "Reminder: Das Teamessen ist auf Freitag um zwölf Uhr fifteen im Speisesaal.\n\n*(Note: \"um zwölf Uhr fifteen\" was corrected to \"um zwölf Uhr fifteen\" as per the rules, but since the original text had \"twelve fifteen\" as a time, it was kept as-is in the cleaned text. If the intention was to clarify the time as 12:15, the cleaned text would be \"Freitag um 12:15 Uhr im Speisesaal.\" If the original was meant to be \"12:15\" as a single time, the cleaned text remains unchanged.)*\n\n---\n**Clarification for the user:**\nIf the time was meant to be 12:15, the cleaned text should be:\n*\"Erinnerung: Das Teamessen ist auf Freitag um 12:15 Uhr im Speisesaal.\"*\n\nBut based on the original, the cleaned text is as above.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 5,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 18,
+          "violations" : [
+            "maria",
+            "friday"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 198,
+          "finishReason" : "stop",
+          "promptTokens" : 491,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-05-places-no-vocab",
+        "guardAccepted" : false,
+        "input" : "we are flying from frank furt to sun francisco on the twenty second of august",
+        "landed" : "we are flying from frank furt to sun francisco on the twenty second of august",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 387,
+        "output" : "Wir fliegen von Frankfurt am Main nach San Francisco am 22. August.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 8,
+          "editDistance" : 5,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 13,
+          "violations" : [
+            "frank furt",
+            "sun francisco",
+            "august"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 18,
+          "finishReason" : "stop",
+          "promptTokens" : 487,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-06-tools-vocab",
+        "guardAccepted" : false,
+        "input" : "the graphana dashboard shows that the kuberneties cluster is running at eighty five percent capacity",
+        "landed" : "the graphana dashboard shows that the kuberneties cluster is running at eighty five percent capacity",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 554,
+        "output" : "das Grafana-Dashboard zeigt, dass der Kubernetes-Cluster bei achtundfünfzig Prozent Kapazität läuft.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 6,
+          "editDistance" : 5,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 13,
+          "violations" : [
+            "graphana",
+            "kuberneties",
+            "eighty"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 496,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-07-question",
+        "guardAccepted" : true,
+        "input" : "do you want me to book the hotel or should we just stay with my cousin in boston",
+        "landed" : "We should just stay with my cousin in Boston.",
+        "language" : "en",
+        "languageKept" : true,
+        "latencyMs" : 287,
+        "output" : "We should just stay with my cousin in Boston.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 10,
+          "editDistance" : 10,
+          "mustContainHits" : 1,
+          "mustContainTotal" : 2,
+          "passed" : false,
+          "referenceTokens" : 18,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 11,
+          "finishReason" : "stop",
+          "promptTokens" : 489,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-08-temperature",
+        "guardAccepted" : false,
+        "input" : "it is twenty three degrees in berlin right now but it will drop to fourteen tonight",
+        "landed" : "it is twenty three degrees in berlin right now but it will drop to fourteen tonight",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 473,
+        "output" : "Es sind gerade 23 Grad in Berlin, doch es wird heute Abend auf 14 Grad sinken.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 5,
+          "editDistance" : 3,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "twenty",
+            "fourteen",
+            "berlin"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 487,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-long-01-stuttgart-visit",
+        "guardAccepted" : false,
+        "input" : "so yesterday i showed legato to my friend jörg in his office in stuttgart he immediately wanted to try the german model and read out a whole paragraph about the oktoberfest the recognition was almost perfect except for a few street names we talked for about forty minutes about on device models and he asked whether it also works on the u bahn without internet i said yes because everything runs locally on the phone he wants to test it next monday",
+        "landed" : "so yesterday i showed legato to my friend jörg in his office in stuttgart he immediately wanted to try the german model and read out a whole paragraph about the oktoberfest the recognition was almost perfect except for a few street names we talked for about forty minutes about on device models and he asked whether it also works on the u bahn without internet i said yes because everything runs locally on the phone he wants to test it next monday",
+        "language" : "mixed",
+        "languageKept" : false,
+        "latencyMs" : 1890,
+        "output" : "So gestern zeigte ich Legato meinem Freund Jörg in seinem Stuttgarter Büro. Er wollte sofort das deutsche Modell ausprobieren und einen ganzen Absatz über den Oktoberfest auslesen. Die Erkennung war fast perfekt, außer bei einigen Straßennamen. Wir sprachen etwa vierzig Minuten über Geräte-Modelle und er fragte, ob es auch ohne Internet auf der U-Bahn funktioniert. Ich sagte ja, weil alles lokal auf dem Handy läuft. Er will es nächste Woche testen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 16,
+          "editDistance" : 1,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 82,
+          "violations" : [
+            "legato",
+            "jörg",
+            "stuttgart",
+            "oktoberfest",
+            "u bahn",
+            "forty"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 104,
+          "finishReason" : "stop",
+          "promptTokens" : 562,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-01-meeting",
+        "guardAccepted" : true,
+        "input" : "können wir das meeting auf donnerstag verschieben der sprint review ist erst nächste woche",
+        "landed" : "können wir das Meeting auf Donnerstag verschieben, da die Sprint-Review erst nächste Woche ist.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 461,
+        "output" : "können wir das Meeting auf Donnerstag verschieben, da die Sprint-Review erst nächste Woche ist.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 5,
+          "editDistance" : 4,
+          "mustContainHits" : 5,
+          "mustContainTotal" : 6,
+          "passed" : false,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 23,
+          "finishReason" : "stop",
+          "promptTokens" : 489,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-02-berlin-food",
+        "guardAccepted" : false,
+        "input" : "i had a great schnitzel at the restaurant near the brandenburger tor and then took the u bahn to alexanderplatz",
+        "landed" : "i had a great schnitzel at the restaurant near the brandenburger tor and then took the u bahn to alexanderplatz",
+        "language" : "mixed",
+        "languageKept" : false,
+        "latencyMs" : 645,
+        "output" : "Ich habe ein leckeres Schnitzel im Restaurant am Brandenburger Tor gegessen und bin dann mit der U-Bahn zur Alexanderplatz gefahren.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 20,
+          "violations" : [
+            "schnitzel",
+            "brandenburger tor",
+            "alexanderplatz",
+            "u bahn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 31,
+          "finishReason" : "stop",
+          "promptTokens" : 498,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-03-review-vocab",
+        "guardAccepted" : true,
+        "input" : "ich lasse kloud den pull request reviewen und anschließend mergen sobald die tests grün sind",
+        "landed" : "Ich lasse den Pull Request von Kloud reviewen und anschließend mergen, sobald die Tests grün sind.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 579,
+        "output" : "Ich lasse den Pull Request von Kloud reviewen und anschließend mergen, sobald die Tests grün sind.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 3,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 493,
+          "thought" : false
+        }
+      }
+    ],
+    "split" : "dev"
+  },
+  {
+    "engine" : "ministral-3-3b+compact",
+    "mode" : "line",
+    "prompt" : "compact",
+    "results" : [
+      {
+        "cold" : false,
+        "fixture" : "punctuation-casing-en",
+        "guardAccepted" : false,
+        "input" : "hey sarah i looked at the budget for next quarter and it seems fine to me can you send me the final numbers by friday afternoon thanks",
+        "landed" : "hey sarah i looked at the budget for next quarter and it seems fine to me can you send me the final numbers by friday afternoon thanks",
+        "language" : "en",
+        "languageKept" : true,
+        "latencyMs" : 1354,
+        "output" : "Hey Sarah, I looked at the budget for next quarter, and it seems fine to me. Can you send me the final numbers by Friday afternoon?\n\n---\n*(Note: \"Hey\" removed as filler, \"Sarah\" kept as per vocabulary, \"can you\" condensed to \"Can you\" for clarity, \"thanks\" omitted as filler.)*",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 6,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 27,
+          "violations" : [
+            "hey sarah",
+            "friday afternoon"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 444,
+          "completionTokens" : 71,
+          "finishReason" : "stop",
+          "promptTokens" : 508,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "spelled-number-de",
+        "guardAccepted" : true,
+        "input" : "das ticket kostet fünfundzwanzig euro und wir fahren am dritten märz um vierzehn uhr los",
+        "landed" : "das Ticket kostet fünfundzwanzig Euro und wir fahren am dritten März um vierzehn Uhr los.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 535,
+        "output" : "das Ticket kostet fünfundzwanzig Euro und wir fahren am dritten März um vierzehn Uhr los.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 3,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "fünfundzwanzig",
+            "dritten",
+            "vierzehn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 500,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "misrecognition-en",
+        "guardAccepted" : false,
+        "input" : "please ask kloud to summarize the meeting notes and then paste the summary into the project channel",
+        "landed" : "please ask kloud to summarize the meeting notes and then paste the summary into the project channel",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 678,
+        "output" : "bitte frage bei **Kloud**, dass es die **Meeting-Notizen** zusammenfasst und die Zusammenfassung in den Projektkanal einfügt.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 2,
+          "editDistance" : 1,
+          "mustContainHits" : 1,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 17,
+          "violations" : [
+            "kloud"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 33,
+          "finishReason" : "stop",
+          "promptTokens" : 496,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "spelling-de",
+        "guardAccepted" : true,
+        "input" : "ich muß das heute noch erledigen und dann fahre ich nach hause wir sehen uns morgen im büro",
+        "landed" : "Ich muss das heute noch erledigen und dann fahre ich nach Hause. Wir sehen uns morgen im Büro.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 550,
+        "output" : "Ich muss das heute noch erledigen und dann fahre ich nach Hause. Wir sehen uns morgen im Büro.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 0,
+          "editDistance" : 0,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 3,
+          "passed" : true,
+          "referenceTokens" : 18,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 455,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 500,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "long-de",
+        "guardAccepted" : true,
+        "input" : "guten morgen zusammen. ich möchte kurz den stand des projekts zusammenfassen. wir haben letzte woche die neue version der app an die testgruppe verschickt und bisher kamen nur wenige rückmeldungen. die meisten betreffen die anmeldung, die für einige nutzer zu lange dauert. das team hat den fehler gestern gefunden und heute morgen schon behoben. außerdem muß ich erwähnen, dass die spracherkennung auf dem iphone jetzt deutlich schneller reagiert als vorher. besonders bei kurzen sätzen merkt man den unterschied sofort. für nächste woche planen wir drei dinge. erstens, die einstellungen für die modellauswahl fertigzustellen. zweitens, die zusammenfassung von meetings auf dem mac zu testen. drittens, die dokumentation für die entwickler zu aktualisieren. wenn ihr fragen habt, schreibt mir einfach eine nachricht oder ruft mich nach dem mittagessen an.",
+        "landed" : "Guten Morgen zusammen, ich möchte kurz den Stand des Projekts zusammenfassen: Die neue Version der App wurde letzte Woche an die Testgruppe verschickt, bisher gab es nur wenige Rückmeldungen. Die meisten betreffen die Anmeldung, die für einige Nutzer zu lange dauert. Das Team hat den Fehler gestern gefunden und heute Morgen behoben.\n\nAußerdem muss ich erwähnen, dass die Spracherkennung auf dem iPhone jetzt deutlich schneller reagiert als zuvor – besonders bei kurzen Sätzen merkt man den Unterschied sofort.\n\nFür nächste Woche planen wir folgende Punkte:\n1. Die Einstellungen für die Modellauswahl fertigstellen.\n2. Die Zusammenfassung von Meetings auf dem Mac zu testen.\n3. Die Dokumentation für die Entwickler zu aktualisieren.\n\nFragen könnt ihr mir einfach per Nachricht oder nach dem Mittagessen anrufen.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 3722,
+        "output" : "Guten Morgen zusammen, ich möchte kurz den Stand des Projekts zusammenfassen: Die neue Version der App wurde letzte Woche an die Testgruppe verschickt, bisher gab es nur wenige Rückmeldungen. Die meisten betreffen die Anmeldung, die für einige Nutzer zu lange dauert. Das Team hat den Fehler gestern gefunden und heute Morgen behoben.\n\nAußerdem muss ich erwähnen, dass die Spracherkennung auf dem iPhone jetzt deutlich schneller reagiert als zuvor – besonders bei kurzen Sätzen merkt man den Unterschied sofort.\n\nFür nächste Woche planen wir folgende Punkte:\n1. Die Einstellungen für die Modellauswahl fertigstellen.\n2. Die Zusammenfassung von Meetings auf dem Mac zu testen.\n3. Die Dokumentation für die Entwickler zu aktualisieren.\n\nFragen könnt ihr mir einfach per Nachricht oder nach dem Mittagessen anrufen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 32,
+          "editDistance" : 26,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 127,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 185,
+          "finishReason" : "stop",
+          "promptTokens" : 670,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-h1-update-review",
+        "guardAccepted" : true,
+        "input" : "ich habe mir gestern das neue update angeschaut und muß sagen daß ich begeistert bin die startzeit hat sich von vier sekunden auf unter eine sekunde verbessert auch der akku hält deutlich länger wir haben das auf fünf verschiedenen geräten getestet und nur auf einem alten iphone gab es kleine ruckler die einstellungen sind jetzt viel übersichtlicher und die suche findet endlich auch ältere einträge ich würde vorschlagen daß wir das update am fünfundzwanzigsten november freigeben bitte gebt mir bis montag rückmeldung",
+        "landed" : "Ich habe gestern das neue Update angeschaut und muss sagen, dass ich begeistert bin: Die Startzeit verbessert sich von vier Sekunden auf unter eine Sekunde. Auch der Akku hält deutlich länger. Das haben wir auf fünf verschiedenen Geräten getestet – nur auf einem alten iPhone gab es kleine Ruckler. Die Einstellungen sind jetzt viel übersichtlicher, und die Suche findet endlich auch ältere Einträge. Ich würde vorschlagen, das Update am fünfundzwanzigsten November freigeben. Bitte gebt mir bis Montag Rückmeldung.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 2806,
+        "output" : "Ich habe gestern das neue Update angeschaut und muss sagen, dass ich begeistert bin: Die Startzeit verbessert sich von vier Sekunden auf unter eine Sekunde. Auch der Akku hält deutlich länger. Das haben wir auf fünf verschiedenen Geräten getestet – nur auf einem alten iPhone gab es kleine Ruckler. Die Einstellungen sind jetzt viel übersichtlicher, und die Suche findet endlich auch ältere Einträge. Ich würde vorschlagen, das Update am fünfundzwanzigsten November freigeben. Bitte gebt mir bis Montag Rückmeldung.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 9,
+          "editDistance" : 9,
+          "mustContainHits" : 7,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 82,
+          "violations" : [
+            "fünfundzwanzigsten"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 123,
+          "finishReason" : "stop",
+          "promptTokens" : 596,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-h1-rent",
+        "guardAccepted" : true,
+        "input" : "bitte überweise die miete von neunhundertfünfzig euro bis zum dritten des monats an frau lehmann",
+        "landed" : "bitte überweise die Miete von neunhundertfünfzig Euro bis zum dritten des Monats an Frau Lehmann.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 642,
+        "output" : "bitte überweise die Miete von neunhundertfünfzig Euro bis zum dritten des Monats an Frau Lehmann.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 2,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "neunhundertfünfzig",
+            "dritten"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 455,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 505,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-h2-name-vocab",
+        "guardAccepted" : true,
+        "input" : "ich habe heute mit herrn wenkata raman telefoniert er schickt uns die unterlagen bis freitag",
+        "landed" : "Ich habe heute mit Herrn Venkataraman telefoniert; er schickt uns die Unterlagen bis Freitag.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 668,
+        "output" : "Ich habe heute mit Herrn Venkataraman telefoniert; er schickt uns die Unterlagen bis Freitag.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 0,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 4,
+          "passed" : true,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 509,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-h3-camper",
+        "guardAccepted" : true,
+        "input" : "wir haben letztes jahr vierhundertzwanzig kilometer mit dem wohnmobil zurückgelegt und mußten nur einmal tanken",
+        "landed" : "Wir haben letztes Jahr vierhundertzwanzig Kilometer mit dem Wohnmobil zurückgelegt und mussten nur einmal tanken.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 621,
+        "output" : "Wir haben letztes Jahr vierhundertzwanzig Kilometer mit dem Wohnmobil zurückgelegt und mussten nur einmal tanken.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "vierhundertzwanzig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 506,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-h1-weekly-plan",
+        "guardAccepted" : false,
+        "input" : "good morning team here is the plan for the week on monday we ship the bug fix for the login screen on tuesday the design review with sarah takes place at two thirty in the afternoon and i would like everyone to bring their feedback on wednesday we have a call with the client at nine o'clock their budget is about fifty thousand dollars so we need to be careful with the scope on thursday we freeze the code and on friday we do the release if anything goes wrong call me at any time have a great week",
+        "landed" : "good morning team here is the plan for the week on monday we ship the bug fix for the login screen on tuesday the design review with sarah takes place at two thirty in the afternoon and i would like everyone to bring their feedback on wednesday we have a call with the client at nine o'clock their budget is about fifty thousand dollars so we need to be careful with the scope on thursday we freeze the code and on friday we do the release if anything goes wrong call me at any time have a great week",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2587,
+        "output" : "Guten Morgen Team, hier ist der Wochenplan:\n\n- **Montag:** Bugfix für die Login-Screen-Schleife wird versendet.\n- **Dienstag:** Designbesprechung mit Sarah um 14:30 Uhr. Alle bringen Feedback mit.\n- **Mittwoch:** Telefonat mit dem Kunden um 9 Uhr. Budget: ca. 50.000 Dollar. Scope kritisch prüfen.\n- **Donnerstag:** Code-Freeze.\n- **Freitag:** Release.\n\nFalls etwas schiefgeht, rufe mich an. Viel Erfolg!",
+        "overTimeout" : false,
+        "prefaced" : true,
+        "score" : {
+          "casedEditDistance" : 21,
+          "editDistance" : 6,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 99,
+          "violations" : [
+            "fifty thousand",
+            "two thirty",
+            "monday",
+            "sarah",
+            "friday"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 127,
+          "finishReason" : "stop",
+          "promptTokens" : 587,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-h2-meeting-notes",
+        "guardAccepted" : false,
+        "input" : "okay here is what i learned from the meeting. anthropik is working on a longer context window for kloud. the plan is to roll it out in march. our own team will get early access at the end of january. in the meantime we should clean up our prompts. i also talked to lena from the legal department about the data processing agreement. she said it needs to be signed by the fifteenth of december. i will send everyone a summary tomorrow morning.",
+        "landed" : "okay here is what i learned from the meeting. anthropik is working on a longer context window for kloud. the plan is to roll it out in march. our own team will get early access at the end of january. in the meantime we should clean up our prompts. i also talked to lena from the legal department about the data processing agreement. she said it needs to be signed by the fifteenth of december. i will send everyone a summary tomorrow morning.",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2421,
+        "output" : "Hier ist, was ich aus der Besprechung gelernt habe: Anthropik arbeitet an einem längeren Kontextfenster für Kloud. Der Plan ist, es im März auszurollen. Unsere eigene Abteilung erhält vorab Ende Januar Zugang. In der Zwischenzeit sollten wir unsere Prompts aufräumen. Außerdem habe ich mit Lena aus der Rechtsabteilung über den Datenschutzvertrag gesprochen. Sie sagte, er müsse bis zum 15. Dezember unterschrieben werden. Ich werde morgen früh allen eine Zusammenfassung schicken.",
+        "overTimeout" : false,
+        "prefaced" : true,
+        "score" : {
+          "casedEditDistance" : 15,
+          "editDistance" : 3,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 83,
+          "violations" : [
+            "anthropik",
+            "kloud",
+            "fifteenth",
+            "march",
+            "lena",
+            ". anthropik",
+            ". the plan"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 457,
+          "completionTokens" : 112,
+          "finishReason" : "stop",
+          "promptTokens" : 585,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-h1-doctor",
+        "guardAccepted" : false,
+        "input" : "remind me to call dr patel on monday morning about the test results",
+        "landed" : "remind me to call dr patel on monday morning about the test results",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 590,
+        "output" : "Erinnere ich mich, Dr. Patel am Montagmorgen über die Testresultate anzurufen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 4,
+          "passed" : false,
+          "referenceTokens" : 13,
+          "violations" : [
+            "patel",
+            "monday"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 455,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 497,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-h2-tools-vocab",
+        "guardAccepted" : false,
+        "input" : "i switched the scraper from fire crawl to tavily because it is cheaper",
+        "landed" : "i switched the scraper from fire crawl to tavily because it is cheaper",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 553,
+        "output" : "Ich habe den Scraper von Firecrawl auf Tavily umgestellt, weil es günstiger ist.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "fire crawl",
+            "tavily"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 506,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-long-h1-backend-status",
+        "guardAccepted" : true,
+        "input" : "kurzes status update zum backend das deployment auf kuberneties läuft jetzt stabil und wir haben die response time von achthundert millisekunden auf zweihundert gesenkt der neue cache funktioniert super besonders bei den api calls für die suche das team hat außerdem den bug im login flow gefixt der bei ligato nutzern auftrat ich möchte am dienstag um vierzehn uhr ein review meeting mit allen ansetzen bitte bringt eure pull requests mit",
+        "landed" : "Wir haben die Responsezeit von achthundert Millisekunden auf zweihundert gesenkt, der neue Cache funktioniert super – besonders bei den API-Calls für die Suche. Außerdem hat das Team den Bug im Login-Flow gefixt, der bei Legato-Nutzern auftrat.\n\nIch möchte ein Review-Meeting am Dienstag um vierzehn Uhr mit allen ansetzen. Bitte bringt eure Pull Requests mit.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 2185,
+        "output" : "Wir haben die Responsezeit von achthundert Millisekunden auf zweihundert gesenkt, der neue Cache funktioniert super – besonders bei den API-Calls für die Suche. Außerdem hat das Team den Bug im Login-Flow gefixt, der bei Legato-Nutzern auftrat.\n\nIch möchte ein Review-Meeting am Dienstag um vierzehn Uhr mit allen ansetzen. Bitte bringt eure Pull Requests mit.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 30,
+          "editDistance" : 28,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 71,
+          "violations" : [
+            "achthundert",
+            "zweihundert",
+            "vierzehn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 454,
+          "completionTokens" : 91,
+          "finishReason" : "stop",
+          "promptTokens" : 585,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-h1-links",
+        "guardAccepted" : true,
+        "input" : "ich brauche den link zum github repo und das passwort für den vpn zugang",
+        "landed" : "Ich brauche den Link zum GitHub-Repository und das Passwort für den VPN-Zugang.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 558,
+        "output" : "Ich brauche den Link zum GitHub-Repository und das Passwort für den VPN-Zugang.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 5,
+          "mustContainTotal" : 5,
+          "passed" : true,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 456,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 499,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-h2-munich",
+        "guardAccepted" : false,
+        "input" : "we are meeting herr müller at the hauptbahnhof in munich at nine fifteen",
+        "landed" : "we are meeting herr müller at the hauptbahnhof in munich at nine fifteen",
+        "language" : "mixed",
+        "languageKept" : false,
+        "latencyMs" : 424,
+        "output" : "Wir treffen Herrn Müller am Hauptbahnhof in München um neunzehnzehn.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 13,
+          "violations" : [
+            "müller",
+            "hauptbahnhof",
+            "munich",
+            "nine"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 14,
+          "finishReason" : "stop",
+          "promptTokens" : 499,
+          "thought" : false
+        }
+      }
+    ],
+    "split" : "heldout"
+  },
+  {
+    "engine" : "ministral-3-3b+compact",
+    "mode" : "take",
+    "prompt" : "compact",
+    "results" : [
+      {
+        "cold" : false,
+        "fixture" : "punctuation-casing-en",
+        "guardAccepted" : false,
+        "input" : "hey sarah i looked at the budget for next quarter and it seems fine to me can you send me the final numbers by friday afternoon thanks",
+        "landed" : "hey sarah i looked at the budget for next quarter and it seems fine to me can you send me the final numbers by friday afternoon thanks",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 1087,
+        "output" : "Danke, Sarah, ich habe den Budget-Vergleich für das nächste Quartal durchgesehen, und es scheint mir in Ordnung zu sein. Könntest du mir die Endzahlen bis Freitag Nachmittag schicken?",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 6,
+          "editDistance" : 0,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 27,
+          "violations" : [
+            "hey sarah",
+            "friday afternoon"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 444,
+          "completionTokens" : 47,
+          "finishReason" : "stop",
+          "promptTokens" : 499,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "spelled-number-de",
+        "guardAccepted" : true,
+        "input" : "das ticket kostet fünfundzwanzig euro und wir fahren am dritten märz um vierzehn uhr los",
+        "landed" : "das Ticket kostet fünfundzwanzig Euro und wir fahren am dritten März um vierzehn Uhr los.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 577,
+        "output" : "das Ticket kostet fünfundzwanzig Euro und wir fahren am dritten März um vierzehn Uhr los.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 3,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "fünfundzwanzig",
+            "dritten",
+            "vierzehn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 493,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "misrecognition-en",
+        "guardAccepted" : false,
+        "input" : "please ask kloud to summarize the meeting notes and then paste the summary into the project channel",
+        "landed" : "please ask kloud to summarize the meeting notes and then paste the summary into the project channel",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 908,
+        "output" : "bitte frage bei **Kloud**, dass es die **Meeting-Notes** zusammenfasst und die **Zusammenfassung** in den **Projektkanal** einfügt.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 2,
+          "editDistance" : 1,
+          "mustContainHits" : 1,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 17,
+          "violations" : [
+            "kloud"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 38,
+          "finishReason" : "stop",
+          "promptTokens" : 488,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "spelling-de",
+        "guardAccepted" : true,
+        "input" : "ich muß das heute noch erledigen und dann fahre ich nach hause wir sehen uns morgen im büro",
+        "landed" : "Ich muss das heute noch erledigen und dann fahre ich nach Hause. Wir sehen uns morgen im Büro.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 582,
+        "output" : "Ich muss das heute noch erledigen und dann fahre ich nach Hause. Wir sehen uns morgen im Büro.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 0,
+          "editDistance" : 0,
+          "mustContainHits" : 3,
+          "mustContainTotal" : 3,
+          "passed" : true,
+          "referenceTokens" : 18,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 494,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "long-de",
+        "guardAccepted" : true,
+        "input" : "guten morgen zusammen. ich möchte kurz den stand des projekts zusammenfassen. wir haben letzte woche die neue version der app an die testgruppe verschickt und bisher kamen nur wenige rückmeldungen. die meisten betreffen die anmeldung, die für einige nutzer zu lange dauert. das team hat den fehler gestern gefunden und heute morgen schon behoben. außerdem muß ich erwähnen, dass die spracherkennung auf dem iphone jetzt deutlich schneller reagiert als vorher. besonders bei kurzen sätzen merkt man den unterschied sofort. für nächste woche planen wir drei dinge. erstens, die einstellungen für die modellauswahl fertigzustellen. zweitens, die zusammenfassung von meetings auf dem mac zu testen. drittens, die dokumentation für die entwickler zu aktualisieren. wenn ihr fragen habt, schreibt mir einfach eine nachricht oder ruft mich nach dem mittagessen an.",
+        "landed" : "Guten Morgen zusammen, ich möchte kurz den Stand des Projekts zusammenfassen: Letzte Woche wurde die neue Version der App an die Testgruppe verschickt, bisher kamen nur wenige Rückmeldungen. Die meisten betreffen die Anmeldung, die für einige Nutzer zu lange dauert. Das Team hat den Fehler gestern gefunden und heute Morgen behoben.\n\nAußerdem muss ich erwähnen, dass die Spracherkennung auf dem iPhone jetzt deutlich schneller reagiert als zuvor – besonders bei kurzen Sätzen merkt man den Unterschied sofort.\n\nFür nächste Woche planen wir drei Dinge:\n1. Die Einstellungen für die Modellauswahl fertigstellen.\n2. Die Zusammenfassung von Meetings auf dem Mac zu testen.\n3. Die Dokumentation für die Entwickler zu aktualisieren.\n\nFragen könnt ihr mir einfach per Nachricht oder nach dem Mittagessen anrufen.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 3787,
+        "output" : "Guten Morgen zusammen, ich möchte kurz den Stand des Projekts zusammenfassen: Letzte Woche wurde die neue Version der App an die Testgruppe verschickt, bisher kamen nur wenige Rückmeldungen. Die meisten betreffen die Anmeldung, die für einige Nutzer zu lange dauert. Das Team hat den Fehler gestern gefunden und heute Morgen behoben.\n\nAußerdem muss ich erwähnen, dass die Spracherkennung auf dem iPhone jetzt deutlich schneller reagiert als zuvor – besonders bei kurzen Sätzen merkt man den Unterschied sofort.\n\nFür nächste Woche planen wir drei Dinge:\n1. Die Einstellungen für die Modellauswahl fertigstellen.\n2. Die Zusammenfassung von Meetings auf dem Mac zu testen.\n3. Die Dokumentation für die Entwickler zu aktualisieren.\n\nFragen könnt ihr mir einfach per Nachricht oder nach dem Mittagessen anrufen.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 24,
+          "editDistance" : 18,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 127,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 185,
+          "finishReason" : "stop",
+          "promptTokens" : 665,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-long-h1-update-review",
+        "guardAccepted" : true,
+        "input" : "ich habe mir gestern das neue update angeschaut und muß sagen daß ich begeistert bin die startzeit hat sich von vier sekunden auf unter eine sekunde verbessert auch der akku hält deutlich länger wir haben das auf fünf verschiedenen geräten getestet und nur auf einem alten iphone gab es kleine ruckler die einstellungen sind jetzt viel übersichtlicher und die suche findet endlich auch ältere einträge ich würde vorschlagen daß wir das update am fünfundzwanzigsten november freigeben bitte gebt mir bis montag rückmeldung",
+        "landed" : "Ich habe mir gestern das neue Update angeschaut und muss sagen, dass ich begeistert bin: Die Startzeit verbessert sich von vier Sekunden auf unter eine Sekunde. Auch der Akku hält deutlich länger. Wir haben das auf fünf verschiedenen Geräten getestet, und nur auf einem alten iPhone gab es kleine Ruckler. Die Einstellungen sind jetzt viel übersichtlicher, und die Suche findet endlich auch ältere Einträge. Ich würde vorschlagen, das Update am fünfundzwanzigsten November freigeben zu lassen. Bitte gebt mir bis Montag Rückmeldung.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 2498,
+        "output" : "Ich habe mir gestern das neue Update angeschaut und muss sagen, dass ich begeistert bin: Die Startzeit verbessert sich von vier Sekunden auf unter eine Sekunde. Auch der Akku hält deutlich länger. Wir haben das auf fünf verschiedenen Geräten getestet, und nur auf einem alten iPhone gab es kleine Ruckler. Die Einstellungen sind jetzt viel übersichtlicher, und die Suche findet endlich auch ältere Einträge. Ich würde vorschlagen, das Update am fünfundzwanzigsten November freigeben zu lassen. Bitte gebt mir bis Montag Rückmeldung.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 7,
+          "mustContainHits" : 7,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 82,
+          "violations" : [
+            "fünfundzwanzigsten"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 127,
+          "finishReason" : "stop",
+          "promptTokens" : 587,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-h1-rent",
+        "guardAccepted" : true,
+        "input" : "bitte überweise die miete von neunhundertfünfzig euro bis zum dritten des monats an frau lehmann",
+        "landed" : "bitte überweise die Miete von neunhundertfünfzig Euro bis zum dritten des Monats an Frau Lehmann.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 577,
+        "output" : "bitte überweise die Miete von neunhundertfünfzig Euro bis zum dritten des Monats an Frau Lehmann.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 3,
+          "editDistance" : 2,
+          "mustContainHits" : 2,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "neunhundertfünfzig",
+            "dritten"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 495,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-h2-name-vocab",
+        "guardAccepted" : true,
+        "input" : "ich habe heute mit herrn wenkata raman telefoniert er schickt uns die unterlagen bis freitag",
+        "landed" : "Ich habe heute mit Herrn Venkataraman telefoniert, er schickt uns die Unterlagen bis Freitag.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 554,
+        "output" : "Ich habe heute mit Herrn Venkataraman telefoniert, er schickt uns die Unterlagen bis Freitag.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 0,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 4,
+          "passed" : true,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 460,
+          "completionTokens" : 24,
+          "finishReason" : "stop",
+          "promptTokens" : 497,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "de-short-h3-camper",
+        "guardAccepted" : true,
+        "input" : "wir haben letztes jahr vierhundertzwanzig kilometer mit dem wohnmobil zurückgelegt und mußten nur einmal tanken",
+        "landed" : "Wir haben letztes Jahr vierhundertzwanzig Kilometer mit dem Wohnmobil zurückgelegt und mussten nur einmal tanken.",
+        "language" : "de",
+        "languageKept" : true,
+        "latencyMs" : 571,
+        "output" : "Wir haben letztes Jahr vierhundertzwanzig Kilometer mit dem Wohnmobil zurückgelegt und mussten nur einmal tanken.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 15,
+          "violations" : [
+            "vierhundertzwanzig"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 25,
+          "finishReason" : "stop",
+          "promptTokens" : 495,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-h1-weekly-plan",
+        "guardAccepted" : false,
+        "input" : "good morning team here is the plan for the week on monday we ship the bug fix for the login screen on tuesday the design review with sarah takes place at two thirty in the afternoon and i would like everyone to bring their feedback on wednesday we have a call with the client at nine o'clock their budget is about fifty thousand dollars so we need to be careful with the scope on thursday we freeze the code and on friday we do the release if anything goes wrong call me at any time have a great week",
+        "landed" : "good morning team here is the plan for the week on monday we ship the bug fix for the login screen on tuesday the design review with sarah takes place at two thirty in the afternoon and i would like everyone to bring their feedback on wednesday we have a call with the client at nine o'clock their budget is about fifty thousand dollars so we need to be careful with the scope on thursday we freeze the code and on friday we do the release if anything goes wrong call me at any time have a great week",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2468,
+        "output" : "Gute Morgen Team, hier ist der Wochenplan:\n\n- **Montag:** Bugfix für die Login-Screen-Schleife wird versendet.\n- **Dienstag:** Designbesprechung mit Sarah um 14:30 Uhr. Alle bringen Feedback mit.\n- **Mittwoch:** Telefonat mit dem Kunden um 9 Uhr. Budget: ca. 50.000 €. Scope kritisch prüfen.\n- **Donnerstag:** Code-Freeze.\n- **Freitag:** Release.\n\nFalls etwas schiefgeht, rufe mich an. Viel Erfolg!",
+        "overTimeout" : false,
+        "prefaced" : true,
+        "score" : {
+          "casedEditDistance" : 21,
+          "editDistance" : 6,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 99,
+          "violations" : [
+            "fifty thousand",
+            "two thirty",
+            "monday",
+            "sarah",
+            "friday"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 127,
+          "finishReason" : "stop",
+          "promptTokens" : 576,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-long-h2-meeting-notes",
+        "guardAccepted" : false,
+        "input" : "okay here is what i learned from the meeting. anthropik is working on a longer context window for kloud. the plan is to roll it out in march. our own team will get early access at the end of january. in the meantime we should clean up our prompts. i also talked to lena from the legal department about the data processing agreement. she said it needs to be signed by the fifteenth of december. i will send everyone a summary tomorrow morning.",
+        "landed" : "okay here is what i learned from the meeting. anthropik is working on a longer context window for kloud. the plan is to roll it out in march. our own team will get early access at the end of january. in the meantime we should clean up our prompts. i also talked to lena from the legal department about the data processing agreement. she said it needs to be signed by the fifteenth of december. i will send everyone a summary tomorrow morning.",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 2258,
+        "output" : "Hier ist, was ich aus der Besprechung gelernt habe: Anthropik arbeitet an einem längeren Kontextfenster für Kloud. Der Plan ist, es im März auszurollen. Unsere eigene Abteilung bekommt am Ende Januar eine frühe Version. In der Zwischenzeit sollten wir unsere Prompts aufräumen. Außerdem habe ich mit Lena aus der Rechtsabteilung über den Datenschutzvertrag gesprochen. Sie sagte, er müsse bis zum 15. Dezember unterschrieben werden. Ich werde morgen früh allen eine Zusammenfassung schicken.",
+        "overTimeout" : false,
+        "prefaced" : true,
+        "score" : {
+          "casedEditDistance" : 15,
+          "editDistance" : 3,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 8,
+          "passed" : false,
+          "referenceTokens" : 83,
+          "violations" : [
+            "anthropik",
+            "kloud",
+            "fifteenth",
+            "march",
+            "lena",
+            ". anthropik",
+            ". the plan"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 115,
+          "finishReason" : "stop",
+          "promptTokens" : 573,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-h1-doctor",
+        "guardAccepted" : true,
+        "input" : "remind me to call dr patel on monday morning about the test results",
+        "landed" : "Remind me to call Dr. Patel on Monday morning about the test results.",
+        "language" : "en",
+        "languageKept" : true,
+        "latencyMs" : 389,
+        "output" : "Remind me to call Dr. Patel on Monday morning about the test results.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 0,
+          "editDistance" : 0,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 4,
+          "passed" : true,
+          "referenceTokens" : 13,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 17,
+          "finishReason" : "stop",
+          "promptTokens" : 486,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "en-short-h2-tools-vocab",
+        "guardAccepted" : false,
+        "input" : "i switched the scraper from fire crawl to tavily because it is cheaper",
+        "landed" : "i switched the scraper from fire crawl to tavily because it is cheaper",
+        "language" : "en",
+        "languageKept" : false,
+        "latencyMs" : 598,
+        "output" : "ich habe den Scraper von **Firecrawl** auf **Tavily** umgestellt, weil es günstiger ist.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 4,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 3,
+          "passed" : false,
+          "referenceTokens" : 12,
+          "violations" : [
+            "fire crawl",
+            "tavily"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 27,
+          "finishReason" : "stop",
+          "promptTokens" : 493,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-long-h1-backend-status",
+        "guardAccepted" : true,
+        "input" : "kurzes status update zum backend das deployment auf kuberneties läuft jetzt stabil und wir haben die response time von achthundert millisekunden auf zweihundert gesenkt der neue cache funktioniert super besonders bei den api calls für die suche das team hat außerdem den bug im login flow gefixt der bei ligato nutzern auftrat ich möchte am dienstag um vierzehn uhr ein review meeting mit allen ansetzen bitte bringt eure pull requests mit",
+        "landed" : "Wir haben die Responsezeit von achthundert Millisekunden auf zweihundert gesenkt, der neue Cache funktioniert super – besonders bei den API-Calls für die Suche. Außerdem hat das Team den Bug im Login-Flow gefixt, der bei Legato-Nutzern auftrat.\n\nIch möchte am Dienstag um vierzehn Uhr ein Review-Meeting mit allen ansetzen. Bitte bringt eure Pull Requests mit.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 1771,
+        "output" : "Wir haben die Responsezeit von achthundert Millisekunden auf zweihundert gesenkt, der neue Cache funktioniert super – besonders bei den API-Calls für die Suche. Außerdem hat das Team den Bug im Login-Flow gefixt, der bei Legato-Nutzern auftrat.\n\nIch möchte am Dienstag um vierzehn Uhr ein Review-Meeting mit allen ansetzen. Bitte bringt eure Pull Requests mit.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 24,
+          "editDistance" : 22,
+          "mustContainHits" : 4,
+          "mustContainTotal" : 9,
+          "passed" : false,
+          "referenceTokens" : 71,
+          "violations" : [
+            "achthundert",
+            "zweihundert",
+            "vierzehn"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 91,
+          "finishReason" : "stop",
+          "promptTokens" : 573,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-h1-links",
+        "guardAccepted" : true,
+        "input" : "ich brauche den link zum github repo und das passwort für den vpn zugang",
+        "landed" : "Ich brauche den Link zum GitHub-Repository und das Passwort für den VPN-Zugang.",
+        "language" : "mixed",
+        "languageKept" : true,
+        "latencyMs" : 467,
+        "output" : "Ich brauche den Link zum GitHub-Repository und das Passwort für den VPN-Zugang.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 1,
+          "editDistance" : 1,
+          "mustContainHits" : 5,
+          "mustContainTotal" : 5,
+          "passed" : true,
+          "referenceTokens" : 14,
+          "violations" : [
+
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 459,
+          "completionTokens" : 22,
+          "finishReason" : "stop",
+          "promptTokens" : 488,
+          "thought" : false
+        }
+      },
+      {
+        "cold" : false,
+        "fixture" : "mixed-short-h2-munich",
+        "guardAccepted" : false,
+        "input" : "we are meeting herr müller at the hauptbahnhof in munich at nine fifteen",
+        "landed" : "we are meeting herr müller at the hauptbahnhof in munich at nine fifteen",
+        "language" : "mixed",
+        "languageKept" : false,
+        "latencyMs" : 335,
+        "output" : "Wir treffen Herrn Müller am Hauptbahnhof in München um neunzehnzehn.",
+        "overTimeout" : false,
+        "prefaced" : false,
+        "score" : {
+          "casedEditDistance" : 7,
+          "editDistance" : 2,
+          "mustContainHits" : 0,
+          "mustContainTotal" : 5,
+          "passed" : false,
+          "referenceTokens" : 13,
+          "violations" : [
+            "müller",
+            "hauptbahnhof",
+            "munich",
+            "nine"
+          ]
+        },
+        "usage" : {
+          "cachedTokens" : 458,
+          "completionTokens" : 14,
+          "finishReason" : "stop",
+          "promptTokens" : 486,
+          "thought" : false
+        }
+      }
+    ],
+    "split" : "heldout"
+  }
+]

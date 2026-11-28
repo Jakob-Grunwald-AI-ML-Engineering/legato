@@ -15,7 +15,7 @@ public struct OnDeviceTokenCount: Sendable, Equatable {
     }
 }
 
-/// The seam between `OnDeviceSentenceCleaner` and Apple's model: the apps use `SystemOnDeviceModel`; tests script it,
+/// The seam between `OnDeviceSentenceCleaner` and Apple's model: the eval uses `SystemOnDeviceModel`; tests script it,
 /// so no model is needed in CI. Implementations throw only `OnDeviceCleanupError` (mapped from the framework's errors).
 public protocol OnDeviceLanguageModel: Sendable {
     var availability: OnDeviceCleanupAvailability { get }

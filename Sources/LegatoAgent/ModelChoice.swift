@@ -28,8 +28,4 @@ public struct ComposerWritingSettings: Sendable {
 public enum ModelChoice: String, Codable, CaseIterable, Sendable {
     case haiku = "claude-haiku-5-5", sonnet = "claude-sonnet-5-5", opus = "claude-opus-5-5"
     public var thinking: JSONValue { .object(["type": .string(self == .haiku ? "disabled" : (self == .sonnet ? "between_tools" : "adaptive"))]) }
-    /// The name Settings shows on the Mac and the iPhone.
-    public var displayName: String {
-        switch self { case .haiku: "Claude Haiku 5.5"; case .sonnet: "Claude Sonnet 5.5"; case .opus: "Claude Opus 5.5" }
-    }
 }
