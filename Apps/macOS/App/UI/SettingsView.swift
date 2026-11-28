@@ -266,7 +266,7 @@ struct SettingsView: View {
     private func refreshKeys() {
         do {
             claudeSaved = try KeychainKeyStore().apiKey()?.isEmpty == false
-            sonioxSaved = try KeychainKeyStore(service: "de.gruenwald.legato.soniox").apiKey()?.isEmpty == false
+            sonioxSaved = try SonioxKey.store.apiKey()?.isEmpty == false
         } catch { keyError = true; keyNotice = "Could not read Keychain. Try again after unlocking your Mac." }
     }
     private func saveKeys() {
@@ -274,7 +274,7 @@ struct SettingsView: View {
             let claude = claudeKey.trimmingCharacters(in: .whitespacesAndNewlines)
             let soniox = sonioxKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if !claude.isEmpty { try KeychainKeyStore().save(apiKey: claude) }
-            if !soniox.isEmpty { try KeychainKeyStore(service: "de.gruenwald.legato.soniox").save(apiKey: soniox) }
+            if !soniox.isEmpty { try SonioxKey.store.save(apiKey: soniox) }
             claudeKey = ""; sonioxKey = ""; keyError = false
             keyNotice = claude.isEmpty && soniox.isEmpty ? "Saved keys kept unchanged." : "Keys saved on this Mac."
             refreshKeys()

@@ -125,7 +125,7 @@ func loadProfiles(explicit: String?, folders: [URL]) throws -> (VoiceProfileSet,
 /// The Soniox key the apps save (Keychain service `de.gruenwald.legato.soniox`); SONIOX_API_KEY when this unsigned
 /// tool cannot read the app's Keychain item.
 func sonioxKey() throws -> String {
-    if let key = try? KeychainKeyStore(service: "de.gruenwald.legato.soniox").apiKey(), !key.isEmpty { return key }
+    if let key = try? SonioxKey.store.apiKey(), !key.isEmpty { return key }
     if let key = ProcessInfo.processInfo.environment["SONIOX_API_KEY"], !key.isEmpty { return key }
     throw Failure(description: "No Soniox key: this tool could not read the app's Keychain item. Set SONIOX_API_KEY for this run.")
 }

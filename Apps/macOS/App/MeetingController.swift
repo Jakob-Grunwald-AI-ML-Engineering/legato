@@ -94,7 +94,7 @@ final class MeetingController {
     @ObservationIgnored private let reloads = SerialReload()
 
     init(root: URL, vocabularyURL: URL?, defaults: UserDefaults = .standard) {
-        var sonioxKey: @Sendable () -> String = { (try? KeychainKeyStore(service: "de.gruenwald.legato.soniox").apiKey()) ?? "" }
+        var sonioxKey: @Sendable () -> String = { SonioxKey.current() }
         var claudeKeys: any APIKeyStore = KeychainKeyStore()
         var makeSocket: @Sendable () -> any SonioxSocket = { URLSessionSonioxSocket() }
         #if LEGATO_INTERNAL

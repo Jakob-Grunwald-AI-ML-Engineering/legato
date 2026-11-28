@@ -77,7 +77,7 @@ struct SettingsView: View {
             }
             Section {
                 ProviderKeyRow(name: "Claude", service: "de.gruenwald.legato.claude")
-                ProviderKeyRow(name: "Soniox", service: "de.gruenwald.legato.soniox")
+                ProviderKeyRow(name: "Soniox", service: SonioxKey.service)
             } header: { Text("Connections") } footer: {
                 Text("Claude shapes your writing. Soniox transcribes your voice. Keys are stored securely on this device.")
             }

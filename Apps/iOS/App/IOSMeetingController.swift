@@ -88,7 +88,7 @@ final class IOSMeetingController {
 
     private static func production(root: URL, vocabularyURL: URL?) -> MeetingServices {
         MeetingServices(store: MeetingStore(root: root), settings: MeetingSettings(defaults: AppGroup.defaults),
-            sonioxKey: { (try? KeychainKeyStore(service: "de.gruenwald.legato.soniox").apiKey()) ?? "" },
+            sonioxKey: { SonioxKey.current() },
             claudeKeys: KeychainKeyStore(), vocabularyURL: vocabularyURL, speakerCleanup: MeetingServices.onDeviceSpeakerCleanup)
     }
     var isActive: Bool { phase != .idle || services.isRecording }
