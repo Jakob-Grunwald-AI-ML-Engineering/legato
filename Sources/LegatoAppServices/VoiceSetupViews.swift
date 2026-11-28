@@ -15,7 +15,7 @@ public enum VoiceSetupCopy {
     public static let notSetUp = "Set up your voice once: alone in a quiet room, read a few sentences aloud for about a minute."
     public static let saved = "Your voice is saved on this device."
     public static let setUpFirst = "Set up your voice first."
-    public static let about = "Quietly reduces background voices while prioritizing your speech, without holding text back. Experimental: other voices may still get through. First setup downloads a model. Only your voice is saved locally; recordings are kept only if you keep them for testing. Changes apply to the next take. Meetings keep every speaker."
+    public static let about = "Quietly reduces background voices while prioritizing your speech, without holding text back. Experimental: other voices may still get through. First setup downloads a model. While you record your voice, your reading goes to Soniox so Legato can follow along, as in dictation. Only your voice is saved locally; recordings are kept only if you keep them for testing. Changes apply to the next take. Meetings keep every speaker."
     public static let settingsHeader = "Settings"
     public static var settingsAbout: String {
         "Record your voice where you often dictate, whenever you are there: read the sentences as you normally would, and stay quiet when asked. Each recording is about \(settingReading) seconds of reading and two \(quiet)-second quiet pauses, about a minute in all. The microphone in use is detected and kept with the recording; record again any time."
@@ -53,13 +53,16 @@ public enum VoiceSetupCopy {
 
     // The recording sheet.
     public static func introduction(firstSetup: Bool) -> String {
-        firstSetup
+        (firstSetup
             ? "Find a quiet room where you are alone. You will read sentences aloud for about a minute, one at a time, in your normal voice."
-            : "Speak as you normally would here. You will read sentences aloud for about \(settingReading) seconds and stay quiet twice for \(quiet) seconds, so the room is heard as it is."
+            : "Speak as you normally would here. You will read sentences aloud for about \(settingReading) seconds and stay quiet twice for \(quiet) seconds, so the room is heard as it is.")
+            + " " + privacy
     }
+    /// What happens to the reading, on the recording sheet.
+    public static let privacy = "Your reading goes to Soniox so Legato can follow along, as in dictation. Legato keeps no audio unless Keep recordings for testing is on."
     public static let firstSentence = "First sentence"
     public static let start = "Start"
-    public static let startHint = "Recording starts when you press Start. When you finish a sentence and pause, the next one follows."
+    public static let startHint = "Recording starts when you press Start. Once you have read a sentence, the next one follows; Next sentence moves on at once."
     public static func hint(_ hint: VoiceCaptureSchedule.Hint) -> String {
         switch hint {
         case .readAloud: "Read the sentence aloud. Or press Next sentence to skip it."
@@ -71,6 +74,10 @@ public enum VoiceSetupCopy {
     public static let stayQuiet = "Stay quiet"
     public static let stayQuietDetail = "Let the room sound as it usually does."
     public static func sentence(_ number: Int, of count: Int) -> String { "Sentence \(number) of \(count)" }
+    /// Under the sentence when the dictation engine cannot follow the reading; `reason` is the dictation error's wording.
+    public static func notFollowing(_ reason: String) -> String {
+        "Legato can't follow along right now. \(reason) Press Next sentence after each sentence."
+    }
     public static let preparing = "Downloading and preparing the voice model…"
     public static let requestingMicrophone = "Requesting microphone access…"
     public static let startingMicrophone = "Starting the microphone…"
@@ -96,7 +103,17 @@ public enum VoiceSetupCopy {
     public static let noMicrophone = "No microphone could record. Connect one, then try again."
     #endif
     public static func tooLong(minutes: Int) -> String {
-        "The recording stopped after \(minutes) minutes, before the last sentence. Read each sentence aloud and pause when you finish it, or press Next sentence, then try again."
+        "The recording stopped after \(minutes) minutes, with too little read to save. Read each sentence aloud and press Next sentence when one does not move on by itself, then try again."
+    }
+    /// Before the saved message when the cap stopped a recording that still had enough reading.
+    public static func recordedAtCap(minutes: Int, sentences: [Int], of count: Int) -> String {
+        "The recording stopped after \(minutes) minutes, so only \(sentences.count == 1 ? "sentence" : "sentences") \(list(sentences)) of \(count) \(sentences.count == 1 ? "was" : "were") used."
+    }
+    /// "1, 2 and 4"
+    static func list(_ numbers: [Int]) -> String {
+        let words = numbers.map(String.init)
+        guard words.count > 1 else { return words.first ?? "" }
+        return words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1]
     }
     public static func tooLittleSpeech(firstSetup: Bool, name: String) -> String {
         "Too little speech was heard to \(firstSetup ? "set up your voice" : "save \(name)"). Read each sentence aloud clearly, then try again."
@@ -193,9 +210,15 @@ public struct VoiceRecordingGuideView: View {
             Spacer(minLength: 0)
             Text(VoiceSetupCopy.readAloud).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             prompt(guide)
-            VoiceSpeechBar(meter: controller.meter).frame(maxWidth: 220)
+            // Without the engine nothing is followed: the bar keeps its place, empty and hidden, so nothing moves.
+            VoiceWordBar(meter: controller.meter).frame(maxWidth: 220)
+                .opacity(guide.notFollowing == nil ? 1 : 0).accessibilityHidden(guide.notFollowing != nil)
             Button(VoiceSetupCopy.nextSentence) { controller.advance() }.accessibilityIdentifier("voiceGuide.next")
             hint(guide.hint)
+            if let note = guide.notFollowing {
+                Text(note).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("voiceGuide.notFollowing")
+            }
             Spacer(minLength: 0)
             footer(guide)
         case .quiet:
@@ -262,10 +285,10 @@ public struct VoiceRecordingGuideView: View {
     }
 }
 
-/// How much of the sentence has been heard: empty until the reader speaks, full once it counts as read.
-private struct VoiceSpeechBar: View {
+/// The share of the sentence's words heard: empty until a word of it is recognised.
+private struct VoiceWordBar: View {
     let meter: VoiceCaptureMeter
-    var body: some View { ProgressView(value: meter.speechProgress).accessibilityIdentifier("voiceGuide.speech") }
+    var body: some View { ProgressView(value: meter.wordProgress).accessibilityIdentifier("voiceGuide.speech") }
 }
 
 private struct VoiceOverallBar: View {

@@ -6,7 +6,9 @@ import AppKit
 import Observation
 import Synchronization
 import LegatoAudio
+import LegatoClaude
 import LegatoCore
+import LegatoSoniox
 import LegatoVoiceIdentity
 
 /// One row of the settings list: a setting (a place or situation, only a name) and the microphones it was recorded on.
@@ -53,6 +55,9 @@ public struct VoiceGuide: Equatable, Sendable {
     public var step = 0
     /// Shown when a sentence takes long or the reader stopped part way: read it aloud, or press Next sentence when done.
     public var hint: VoiceCaptureSchedule.Hint?
+    /// Set when the dictation engine cannot follow the reading: the calm note under the sentence
+    /// (``VoiceSetupCopy/notFollowing(_:)``), and sentences move on only with Next sentence.
+    public var notFollowing: String?
     public var routeName: String?
     public var isActive: Bool { phase != .saved && phase != .failed }
     public var introduction: String { VoiceSetupCopy.introduction(firstSetup: isFirstSetup) }
@@ -61,15 +66,13 @@ public struct VoiceGuide: Equatable, Sendable {
 /// The progress of a guided recording, updated about ten times a second while it runs.
 @MainActor @Observable public final class VoiceCaptureMeter {
     public private(set) var progress = 0.0
-    /// Speech heard in the current sentence against the speech that counts as reading it; never moves without speech.
-    public private(set) var speechProgress = 0.0
+    /// The share of the current sentence's words heard; never moves without them.
+    public private(set) var wordProgress = 0.0
     public private(set) var quietRemaining = 0
     /// Assigns only what changed visibly, so an unchanged value redraws nothing.
-    func show(progress: Double, speechProgress: Double, quietRemaining: Int) {
+    func show(progress: Double, wordProgress: Double, quietRemaining: Int) {
         if progress != self.progress, abs(progress - self.progress) >= 0.005 || progress == 0 || progress == 1 { self.progress = progress }
-        if speechProgress != self.speechProgress, abs(speechProgress - self.speechProgress) >= 0.01 || speechProgress == 0 || speechProgress == 1 {
-            self.speechProgress = speechProgress
-        }
+        if wordProgress != self.wordProgress { self.wordProgress = wordProgress }
         if quietRemaining != self.quietRemaining { self.quietRemaining = quietRemaining }
     }
 }
@@ -94,15 +97,29 @@ final class VoiceCaptureRecorder: Sendable {
         var stepIndex: Int
         var sentence: Int
         var progress: Double
-        var speechProgress: Double
+        /// The share of the sentence's words heard; nil without the engine (manual pacing).
+        var wordProgress: Double?
         var quietRemaining: Int
         var hint: VoiceCaptureSchedule.Hint?
+        /// Why the engine cannot follow the reading (manual pacing), in the dictation error's words.
+        var notFollowing: String?
+    }
+    /// What a finished (or capped) recording holds.
+    struct Result: Sendable {
+        var samples: [Float]
+        var intervals: [VoiceRecordingInterval]
+        /// 1-based numbers of the sentences labelled as read.
+        var readSentences: [Int]
+        var readingSeconds: Double
+        /// It stopped at the cap before its last step.
+        var overrun: Bool
     }
     private struct Box {
         var schedule: VoiceCaptureSchedule
         var samples: [Float]
         var lastAudio: Double
         var ended = false
+        var notFollowing: String?
     }
     private let box: Mutex<Box>
     private let clock: @Sendable () -> Double
@@ -118,19 +135,32 @@ final class VoiceCaptureRecorder: Sendable {
 
     /// Takes a chunk into the recording; false once the script is finished (later audio is not part of it).
     @discardableResult
-    func append(_ chunk: [Float]) -> Bool {
+    func append(_ chunk: [Float]) -> Bool { take(chunk).running }
+    /// Takes a chunk into the recording: the samples taken (for the engine that follows the reading), and whether the
+    /// recording still runs.
+    func take(_ chunk: [Float]) -> (samples: ArraySlice<Float>, running: Bool) {
         let now = clock()
         return box.withLock { box in
             let taken = box.schedule.consume(chunk)
             box.samples.append(contentsOf: chunk.prefix(taken))
             box.lastAudio = now
-            return !box.schedule.isFinished && !box.schedule.isOverrun
+            return (chunk.prefix(taken), !box.schedule.isFinished && !box.schedule.isOverrun)
         }
     }
     /// The sheet shows `step` now.
     func markShown(step: Int) { box.withLock { $0.schedule.markShown(step: step) } }
     /// Next sentence, pressed while `step` was on screen.
     func requestAdvance(step: Int) { box.withLock { $0.schedule.requestAdvance(step: step) } }
+    /// An answer of the engine that follows the reading.
+    func hear(_ update: VoiceHeardUpdate) { box.withLock { $0.schedule.hear(update) } }
+    /// The engine cannot follow (`reason`): from now on sentences end on Next sentence.
+    func followAlongLost(reason: String) {
+        box.withLock { box in
+            guard box.notFollowing == nil else { return }
+            box.notFollowing = reason
+            box.schedule.followAlongLost()
+        }
+    }
     /// The microphone's stream ended.
     func markEnded() { box.withLock { $0.ended = true } }
 
@@ -141,11 +171,15 @@ final class VoiceCaptureRecorder: Sendable {
             let state: State = schedule.isFinished ? .finished : schedule.isOverrun ? .overrun : box.ended ? .ended
                 : now - box.lastAudio > stallSeconds ? .stalled : .running
             return Snapshot(state: state, stepIndex: schedule.stepIndex, sentence: schedule.sentence, progress: schedule.progress,
-                            speechProgress: schedule.speechProgress, quietRemaining: schedule.quietRemaining, hint: schedule.hint)
+                            wordProgress: schedule.wordProgress, quietRemaining: schedule.quietRemaining, hint: schedule.hint,
+                            notFollowing: box.notFollowing)
         }
     }
-    func result() -> (samples: [Float], intervals: [VoiceRecordingInterval]) {
-        box.withLock { ($0.samples, $0.schedule.intervals) }
+    func result() -> Result {
+        box.withLock {
+            Result(samples: $0.samples, intervals: $0.schedule.intervals, readSentences: $0.schedule.readSentences,
+                   readingSeconds: $0.schedule.readingSeconds, overrun: $0.schedule.isOverrun)
+        }
     }
 }
 
@@ -171,6 +205,10 @@ final class VoiceCaptureRecorder: Sendable {
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var microphone: (any AudioSource)?
     @ObservationIgnored private var recorder: VoiceCaptureRecorder?
+    /// The dictation engine following the running recording; closed as soon as the recording ends.
+    @ObservationIgnored private var follower: VoiceReadingFollower?
+    @ObservationIgnored private let makeSocket: @Sendable () -> any SonioxSocket
+    @ObservationIgnored private let sonioxKey: @MainActor () -> String
     @ObservationIgnored private var startSignal: AsyncStream<Void>.Continuation?
     /// The answer to "This sounds different…": true keeps the recording, false records again.
     @ObservationIgnored private var voiceAnswer: AsyncStream<Bool>.Continuation?
@@ -179,7 +217,10 @@ final class VoiceCaptureRecorder: Sendable {
                                                   microphoneBusy: @MainActor () -> Bool)?
     @ObservationIgnored private var generation = 0
 
-    public init(service: VoiceIdentityService = .shared) { self.service = service }
+    public init(service: VoiceIdentityService = .shared, sonioxKey: @escaping @MainActor () -> String = { SonioxKey.current() },
+                makeSocket: @escaping @Sendable () -> any SonioxSocket = { URLSessionSonioxSocket() }) {
+        self.service = service; self.sonioxKey = sonioxKey; self.makeSocket = makeSocket
+    }
 
     /// Reloads the settings list and the kept recordings (Settings calls this when it appears).
     public func refresh() {
@@ -250,7 +291,7 @@ final class VoiceCaptureRecorder: Sendable {
         lastRequest = (situation, firstSetup, script.sentenceCount, microphoneBusy)
         generation += 1
         let token = generation
-        meter.show(progress: 0, speechProgress: 0, quietRemaining: 0)
+        meter.show(progress: 0, wordProgress: 0, quietRemaining: 0)
         guide = VoiceGuide(title: firstSetup ? VoiceSetupCopy.setupButton : situation.name, isFirstSetup: firstSetup,
                            status: VoiceSetupCopy.preparing, prompt: script.steps.first?.prompt, sentenceCount: script.sentenceCount)
         isGuidePresented = true
@@ -315,21 +356,33 @@ final class VoiceCaptureRecorder: Sendable {
             guide?.routeName = route == .unknown ? nil : route.displayName
             let capture = try await capture(stream, script: script, microphoneBusy: microphoneBusy)
             await mic.stop(); microphone = nil
+            // The engine only finalizes the last words, for a kept recording's tokens, and is closed either way.
+            let follower = self.follower, keep = keepRecordings
+            self.follower = nil
+            let finishing = Task { () -> VoiceFilterReplay.TokenCache? in
+                guard keep else { await follower?.close(); return nil }
+                return await follower?.finish(within: .seconds(2))
+            }
             #if os(iOS)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             ownsAudioSession = false
             #endif
             try check(token)
+            // At the cap, the sentences read so far are kept when they are enough for a profile.
+            if capture.overrun, capture.readingSeconds < VoiceIdentityService.minimumReadingSeconds {
+                throw EnrollmentError.tooLong(minutes: Self.capMinutes(script))
+            }
             guide?.phase = .saving
             setStatus(VoiceSetupCopy.saving(firstSetup: firstSetup, name: situation.name))
             let segments = capture.intervals.filter { $0.kind == .reading }.map { interval in
                 Array(capture.samples[min(capture.samples.count, Int(interval.startMs * 16))..<min(capture.samples.count, Int(interval.endMs * 16))])
             }
-            let kept = keepRecordings ? (samples: capture.samples, sidecar: VoiceRecordingSidecar(
-                kind: firstSetup ? .setup : .setting, situationID: situation.id, situationName: situation.name, route: route,
-                language: script.language, intervals: capture.intervals)) : nil
             let embedding = try await service.readingEmbedding(segments)
             try check(token)
+            let tokens = try await finishing.value?.encoded()
+            let kept = keep ? VoiceKeptRecording(samples: capture.samples, sidecar: VoiceRecordingSidecar(
+                kind: firstSetup ? .setup : .setting, situationID: situation.id, situationName: situation.name, route: route,
+                language: script.language, intervals: capture.intervals), tokens: tokens) : nil
             // A setting that sounds unlike the saved voice may be someone else reading: ask, never reject. The first
             // setup has nothing to compare against.
             if !firstSetup, try await service.profileSet().soundsDifferent(embedding, route: route, revision: VoiceIdentityService.modelRevision) {
@@ -343,6 +396,10 @@ final class VoiceCaptureRecorder: Sendable {
             if firstSetup { VoiceIsolationSettings.enabled = true }
             guide?.phase = .saved
             guide?.status = VoiceSetupCopy.recorded(firstSetup: firstSetup, name: situation.name, route: route.displayName)
+            if capture.overrun {
+                guide?.status = VoiceSetupCopy.recordedAtCap(minutes: Self.capMinutes(script), sentences: capture.readSentences,
+                                                             of: script.sentenceCount) + " " + (guide?.status ?? "")
+            }
         } catch is CancellationError {
             // Cancel closed the sheet; nothing to report.
         } catch {
@@ -352,6 +409,8 @@ final class VoiceCaptureRecorder: Sendable {
             }
         }
         await microphone?.stop(); microphone = nil
+        // The engine's stream never outlives the recording (Soniox bills an open stream).
+        if let follower { self.follower = nil; await follower.close() }
         #if os(iOS)
         // Release only the audio session owned by this recording.
         if ownsAudioSession { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
@@ -405,12 +464,24 @@ final class VoiceCaptureRecorder: Sendable {
 
     /// Feeds the microphone into a ``VoiceCaptureRecorder`` off the main actor, and shows its progress here.
     private func capture(_ stream: AsyncStream<AudioChunk>, script: VoiceReadingScript,
-                         microphoneBusy: @MainActor () -> Bool) async throws -> (samples: [Float], intervals: [VoiceRecordingInterval]) {
+                         microphoneBusy: @MainActor () -> Bool) async throws -> VoiceCaptureRecorder.Result {
         let recorder = VoiceCaptureRecorder(script: script)
         self.recorder = recorder
+        // The dictation engine follows the reading; without a key the sentences move on with Next sentence.
+        let key = sonioxKey()
+        let follower = key.isEmpty ? nil : VoiceReadingFollower(apiKey: key, makeSocket: makeSocket) { event in
+            switch event {
+            case .heard(let update): recorder.hear(update)
+            case .lost(let error): recorder.followAlongLost(reason: error.localizedDescription)
+            }
+        }
+        if follower == nil { recorder.followAlongLost(reason: SonioxError.missingKey.localizedDescription) }
+        self.follower = follower
         let consumer = Task.detached(priority: .userInitiated) {
             for await chunk in stream {
-                guard recorder.append(chunk.samples) else { break }
+                let (taken, running) = recorder.take(chunk.samples)
+                follower?.send(taken)
+                guard running else { break }
             }
             recorder.markEnded()
         }
@@ -429,11 +500,11 @@ final class VoiceCaptureRecorder: Sendable {
                 recorder.markShown(step: shownStep)
             }
             if snapshot.hint != guide?.hint, snapshot.stepIndex == shownStep { guide?.hint = snapshot.hint }
-            meter.show(progress: snapshot.progress, speechProgress: snapshot.speechProgress, quietRemaining: snapshot.quietRemaining)
+            if let reason = snapshot.notFollowing, guide?.notFollowing == nil { guide?.notFollowing = VoiceSetupCopy.notFollowing(reason) }
+            meter.show(progress: snapshot.progress, wordProgress: snapshot.wordProgress ?? 0, quietRemaining: snapshot.quietRemaining)
             switch snapshot.state {
-            case .finished: return recorder.result()
+            case .finished, .overrun: return recorder.result()
             case .stalled, .ended: throw EnrollmentError.interrupted
-            case .overrun: throw EnrollmentError.tooLong(minutes: Int((VoiceCaptureSchedule(script: script).capSeconds / 60).rounded()))
             case .running: break
             }
             try await Task.sleep(for: .milliseconds(100))
@@ -443,6 +514,7 @@ final class VoiceCaptureRecorder: Sendable {
     }
 
     private func setStatus(_ text: String) { guide?.status = text }
+    private static func capMinutes(_ script: VoiceReadingScript) -> Int { Int((VoiceCaptureSchedule(script: script).capSeconds / 60).rounded()) }
 
     /// The input the recording actually uses, as LegatoAudio classifies it.
     private static func currentRoute(_ mic: any AudioSource) -> VoiceInputRoute {
@@ -460,8 +532,9 @@ final class VoiceCaptureRecorder: Sendable {
     public func cancel() {
         operation?.cancel()
         startSignal?.finish(); voiceAnswer?.finish()
-        let mic = microphone
-        Task { await mic?.stop() }
+        let mic = microphone, follower = self.follower
+        self.follower = nil
+        Task { await mic?.stop(); await follower?.close() }
         if guide != nil { guide = nil }
         if isGuidePresented { isGuidePresented = false }
     }

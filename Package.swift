@@ -27,7 +27,7 @@ let package = Package(
     ],
     targets: [
         .testTarget(name: "LegatoRoomTests", dependencies: ["LegatoRoom", "LegatoComposerDoc"]),
-        .target(name: "LegatoVoiceIdentity", resources: [.copy("ModelAssets.json")]),
+        .target(name: "LegatoVoiceIdentity", dependencies: ["LegatoVocabulary"], resources: [.copy("ModelAssets.json")]),
         .testTarget(name: "LegatoVoiceIdentityTests", dependencies: ["LegatoVoiceIdentity"]),
         // Mac-only developer tool: replays kept voice recordings through the production background-voice filter
         // (scripts/dev/voice-replay.md). Not part of either app.

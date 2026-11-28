@@ -11,11 +11,38 @@ public enum VoiceFilterReplay {
         public var finished: Bool?
         public init(t: Double? = nil, tokens: [SonioxToken], finished: Bool? = nil) { self.t = t; self.tokens = tokens; self.finished = finished }
     }
-    /// The cached stream next to a recording (`tokens.json`).
+    /// The stream's answers next to a recording (`tokens.json`): saved by the app when the dictation engine followed the
+    /// whole recording (the voice setup's word check), or by the replay tool's `--transcribe`. Token times are
+    /// milliseconds from the recording's first sample.
     public struct TokenCache: Codable, Sendable, Equatable {
         public var model: String?
         public var responses: [Response]
         public init(model: String? = nil, responses: [Response]) { self.model = model; self.responses = responses }
+
+        public func encoded() throws -> Data {
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            return try encoder.encode(self)
+        }
+        public static func decode(_ data: Data) throws -> Self { try JSONDecoder().decode(Self.self, from: data) }
+        /// The cache in a recording folder, nil when there is none.
+        public static func load(in folder: URL) throws -> Self? {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent(VoiceRecordingStore.tokensName)) else { return nil }
+            return try decode(data)
+        }
+    }
+    /// Where a replay gets a recording's tokens.
+    public enum TokenSource: Sendable, Equatable {
+        /// `tokens.json` beside the recording: offline and free.
+        case cached(TokenCache)
+        /// None saved, and `--transcribe` asks for a live (paid) stream.
+        case transcribe
+        /// None saved and no transcription asked for: the recording is skipped.
+        case missing
+    }
+    /// Saved tokens first; a live transcription only for a recording without them, and only when asked for.
+    public static func tokenSource(in folder: URL, transcribe: Bool) throws -> TokenSource {
+        if let cache = try TokenCache.load(in: folder) { return .cached(cache) }
+        return transcribe ? .transcribe : .missing
     }
     /// A final provider token and whether the filter let it through.
     public struct Decision: Sendable, Equatable {

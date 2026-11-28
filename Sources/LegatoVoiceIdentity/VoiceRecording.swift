@@ -69,6 +69,17 @@ public struct VoiceRecordingSidecar: Codable, Sendable, Equatable {
     }
 }
 
+/// A recording to keep for testing: its audio, sidecar and, when the engine followed it, the recognised words
+/// (``VoiceRecordingStore/tokensName``, already encoded).
+public struct VoiceKeptRecording: Sendable {
+    public var samples: [Float]
+    public var sidecar: VoiceRecordingSidecar
+    public var tokens: Data?
+    public init(samples: [Float], sidecar: VoiceRecordingSidecar, tokens: Data? = nil) {
+        self.samples = samples; self.sidecar = sidecar; self.tokens = tokens
+    }
+}
+
 /// 16-bit PCM WAV, mono, for kept voice recordings.
 public enum VoiceWAV {
     public enum WAVError: Error, Equatable { case unsupported }
@@ -118,7 +129,8 @@ public enum VoiceWAV {
 public struct VoiceRecordingStore: Sendable {
     public static let audioName = "recording.wav"
     public static let sidecarName = "recording.json"
-    /// Soniox tokens cached by the Mac replay tool, next to the recording.
+    /// The words the dictation engine recognised during the recording, timed against it (the replay tool's token
+    /// cache): saved with the recording when the engine followed it to the end, or added later by the Mac replay tool.
     public static let tokensName = "tokens.json"
     public struct Entry: Sendable, Equatable, Identifiable {
         public let folder: URL
@@ -129,8 +141,9 @@ public struct VoiceRecordingStore: Sendable {
     public let root: URL
     public init(root: URL) { self.root = root }
 
+    /// `tokens` (already encoded, see ``tokensName``) is written next to the recording when given.
     @discardableResult
-    public func save(samples: [Float], sidecar: VoiceRecordingSidecar) throws -> URL {
+    public func save(samples: [Float], sidecar: VoiceRecordingSidecar, tokens: Data? = nil) throws -> URL {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd HHmmss"
         let label = [formatter.string(from: sidecar.date), sidecar.situationName, sidecar.route.displayName]
             .joined(separator: " ").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
@@ -138,6 +151,7 @@ public struct VoiceRecordingStore: Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try write(VoiceWAV.encode(samples, sampleRate: sidecar.sampleRate), to: folder.appendingPathComponent(sidecar.audioFile))
         try write(VoiceJSON.encoder.encode(sidecar), to: folder.appendingPathComponent(Self.sidecarName))
+        if let tokens { try write(tokens, to: folder.appendingPathComponent(Self.tokensName)) }
         return folder
     }
 

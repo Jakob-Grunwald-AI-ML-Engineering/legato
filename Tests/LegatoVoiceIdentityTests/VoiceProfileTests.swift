@@ -203,8 +203,8 @@ import Testing
     @Test func enrollmentKeepsARecordingOnlyWhenItsProfileIsSaved() async throws {
         let root = try temporaryRoot()
         let service = VoiceIdentityService(root: root)
-        func kept(_ samples: [Float]) -> (samples: [Float], sidecar: VoiceRecordingSidecar) {
-            (samples, VoiceRecordingSidecar(kind: .setting, situationID: "car", situationName: "Car", route: .unknown, language: "en",
+        func kept(_ samples: [Float]) -> VoiceKeptRecording {
+            VoiceKeptRecording(samples: samples, sidecar: VoiceRecordingSidecar(kind: .setting, situationID: "car", situationName: "Car", route: .unknown, language: "en",
                                             intervals: [.init(kind: .reading, startMs: 0, endMs: Double(samples.count) / 16)]))
         }
         // A silent recording is rejected and leaves nothing behind.

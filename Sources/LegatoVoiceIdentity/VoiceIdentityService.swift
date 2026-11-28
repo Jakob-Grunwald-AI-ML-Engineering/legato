@@ -123,16 +123,18 @@ public actor VoiceIdentityService {
     /// saved, so a rejected, failed or cancelled recording leaves nothing behind.
     @discardableResult
     public func enroll(reading segments: [[Float]], situation: VoiceSituation, route: VoiceInputRoute,
-                       keeping recording: (samples: [Float], sidecar: VoiceRecordingSidecar)? = nil,
+                       keeping recording: VoiceKeptRecording? = nil,
                        date: Date = Date()) throws -> VoiceProfile {
         try save(embedding: readingEmbedding(segments), situation: situation, route: route, keeping: recording, date: date)
     }
+    /// Reading a profile needs at least, in seconds of the reading parts together.
+    public static let minimumReadingSeconds = 8.0
     /// The voice of one recording's reading parts, not saved yet. Throws ``VoiceIdentityError/invalidEnrollment`` for
     /// too little speech.
     public func readingEmbedding(_ segments: [[Float]]) throws -> [Float] {
         let total = segments.reduce(0) { $0 + $1.count }
         let energy = segments.reduce(Float(0)) { sum, segment in segment.reduce(sum) { $0 + $1 * $1 } } / Float(max(1, total))
-        guard total >= 8 * 16000, segments.allSatisfy({ $0.allSatisfy(\.isFinite) }), energy > 0.00001 else { throw VoiceIdentityError.invalidEnrollment }
+        guard Double(total) >= Self.minimumReadingSeconds * 16000, segments.allSatisfy({ $0.allSatisfy(\.isFinite) }), energy > 0.00001 else { throw VoiceIdentityError.invalidEnrollment }
         try Task.checkCancellation()
         try loadModels()
         let embedding = try profileEmbedding(segments)
@@ -142,14 +144,14 @@ public actor VoiceIdentityService {
     /// Saves a ``readingEmbedding(_:)`` as the profile of `situation` on `route`, as ``enroll(reading:situation:route:keeping:date:)`` does.
     @discardableResult
     public func save(embedding: [Float], situation: VoiceSituation, route: VoiceInputRoute,
-                     keeping recording: (samples: [Float], sidecar: VoiceRecordingSidecar)? = nil,
+                     keeping recording: VoiceKeptRecording? = nil,
                      date: Date = Date()) throws -> VoiceProfile {
         try Task.checkCancellation()
         let profile = VoiceProfile(situationID: situation.id, situationName: situation.name, route: route, embedding: embedding,
                                    date: date, revision: Self.modelRevision, recordingID: recording?.sidecar.id)
         var set = try profileSet()
         set.upsert(profile)
-        let kept = try recording.map { try recordings.save(samples: $0.samples, sidecar: $0.sidecar) }
+        let kept = try recording.map { try recordings.save(samples: $0.samples, sidecar: $0.sidecar, tokens: $0.tokens) }
         do { try save(set) } catch {
             if let kept { try? FileManager.default.removeItem(at: kept) }
             throw error

@@ -14,6 +14,15 @@ import LegatoAudio
     }
     private func chunk(_ seconds: Double) -> [Float] { (0..<Int(seconds * 16000)).map { sin(Float($0) * 0.09) * 0.14 } }
     private func quiet(_ seconds: Double) -> [Float] { [Float](repeating: 0.0005, count: Int(seconds * 16000)) }
+    /// The engine heard all of `sentence`, spread over the `seconds` before `endMs`.
+    private func heard(_ sentence: String, endingAt endMs: Double, over seconds: Double) -> VoiceHeardUpdate {
+        let words = sentence.split(separator: " ")
+        let step = seconds * 1000 / Double(words.count)
+        return VoiceHeardUpdate(tokens: words.enumerated().map { index, word in
+            let start = endMs - seconds * 1000 + Double(index) * step
+            return VoiceHeardToken(text: " " + word, startMs: start, endMs: start + step, isFinal: true)
+        })
+    }
 
     @Test func aRecordingDeliveredLateAndInBurstsFinishesWithEverySample() {
         let script = VoiceReadingScript.firstSetup(language: "en")
@@ -21,16 +30,19 @@ import LegatoAudio
         let recorder = VoiceCaptureRecorder(script: script, stallSeconds: 6, clock: clock.read)
         var fed = 0, bursts = 0
         // The app gets to the audio late: each 5 s of audio (3.5 s read, a pause) arrives as one burst, 8 s of wall
-        // time after the last, and the sheet shows a new sentence only then. The recording neither stalls nor loses audio.
+        // time after the last, and the sheet shows a new sentence only then. The engine's words arrive with the burst.
+        // The recording neither stalls nor loses audio.
         while recorder.snapshot().state == .running {
             clock.advance(5.5)
             #expect(recorder.snapshot().state == .running)
             clock.advance(2.5)
             let snapshot = recorder.snapshot()
             recorder.markShown(step: snapshot.stepIndex)
-            for samples in [chunk(3.5), quiet(1.5)] {
+            let prompt = script.steps[snapshot.stepIndex].prompt ?? ""
+            for (index, samples) in [chunk(3.5), quiet(1.5)].enumerated() {
                 fed += samples.count
                 guard recorder.append(samples) else { break }
+                if index == 0 { recorder.hear(heard(prompt, endingAt: Double(fed) / 16, over: 3)) }
             }
             bursts += 1
             #expect(bursts < 100)
@@ -42,7 +54,7 @@ import LegatoAudio
         #expect(result.samples.count == Int((result.intervals.last!.endMs * 16).rounded()))
         #expect(fed - result.samples.count < 16000)
         #expect(zip(result.intervals, result.intervals.dropFirst()).allSatisfy { $0.endMs <= $1.startMs })
-        #expect(Double(bursts) * 8 > script.plannedSeconds)
+        #expect(bursts == script.sentenceCount)
     }
 
     @Test func onlyMissingAudioOrAnEndedMicrophoneInterrupts() {
@@ -72,17 +84,48 @@ import LegatoAudio
         #expect(recorder.result().intervals.first?.prompt == script.steps.first?.prompt)
     }
 
-    /// A third of a sentence, then a long pause: the sheet is asked to offer Next sentence, and the sentence waits for it.
-    @Test func aLongPauseMidSentenceAsksForNextSentenceAndWaits() {
+    /// The engine is lost: the sheet gets the reason once, sentences wait for Next sentence, and a short silence after
+    /// speech brings up the hint.
+    @Test func withoutTheEngineTheSheetSaysWhyAndSentencesWaitForNextSentence() {
         let script = VoiceReadingScript.firstSetup(language: "en")
         let recorder = VoiceCaptureRecorder(script: script)
-        recorder.append(chunk(3)); recorder.append(quiet(2))
-        #expect(recorder.snapshot().stepIndex == 0 && recorder.snapshot().hint == nil)
-        recorder.append(quiet(8))
-        let snapshot = recorder.snapshot()
+        recorder.append(chunk(3))
+        #expect(recorder.snapshot().notFollowing == nil && recorder.snapshot().wordProgress == 0)
+        recorder.followAlongLost(reason: "Soniox credits are exhausted.")
+        recorder.followAlongLost(reason: "Soniox connection failed. Check your internet connection.")
+        recorder.hear(heard(script.steps[0].prompt ?? "", endingAt: 3000, over: 3))
+        recorder.append(quiet(1))
+        var snapshot = recorder.snapshot()
+        #expect(snapshot.notFollowing == "Soniox credits are exhausted." && snapshot.wordProgress == nil && snapshot.hint == nil)
+        recorder.append(quiet(30))
+        snapshot = recorder.snapshot()
         #expect(snapshot.stepIndex == 0 && snapshot.state == .running && snapshot.hint == .finishWithPause)
         recorder.requestAdvance(step: 0); recorder.append(quiet(0.1))
         #expect(recorder.snapshot().stepIndex == 1 && recorder.result().intervals.first?.prompt == script.steps.first?.prompt)
+        let note = VoiceSetupCopy.notFollowing(snapshot.notFollowing ?? "")
+        #expect(note.contains("can't follow along") && note.contains("credits") && note.contains("Next sentence"))
+    }
+
+    /// Two sentences read, then nobody presses Next sentence: the cap keeps both and the one being read, and says so.
+    @Test func aRecordingStoppedByItsCapKeepsWhatWasRead() {
+        let script = VoiceReadingScript.firstSetup(language: "en")
+        let recorder = VoiceCaptureRecorder(script: script)
+        var fed = 0
+        for step in 0..<2 {
+            recorder.markShown(step: step)
+            recorder.append(chunk(5)); fed += 80_000
+            recorder.hear(heard(script.steps[step].prompt ?? "", endingAt: Double(fed) / 16, over: 4))
+            recorder.append(quiet(1)); fed += 16_000
+        }
+        recorder.markShown(step: 2)
+        recorder.append(chunk(5))
+        var appended = 0
+        while recorder.append(quiet(1)) { appended += 1; #expect(appended < 1000) }
+        #expect(recorder.snapshot().state == .overrun)
+        let result = recorder.result()
+        #expect(result.overrun && result.readSentences == [1, 2, 3] && result.readingSeconds > VoiceIdentityService.minimumReadingSeconds)
+        let message = VoiceSetupCopy.recordedAtCap(minutes: 4, sentences: result.readSentences, of: script.sentenceCount)
+        #expect(message.contains("4 minutes") && message.contains("sentences 1, 2 and 3 of \(script.sentenceCount)"))
     }
 
     @Test func aRecordingThatNeverFinishesOverrunsWithAClearMessage() {
@@ -92,6 +135,7 @@ import LegatoAudio
         var appended = 0
         while recorder.append(quiet(1)) { appended += 1; #expect(appended < 1000) }
         #expect(recorder.snapshot().state == .overrun && recorder.snapshot().hint == .readAloud)
+        #expect(recorder.result().readingSeconds == 0)
         let message = VoiceEnrollmentController.failure(VoiceEnrollmentController.EnrollmentError.tooLong(minutes: 4), firstSetup: true, name: "Alone")
         #expect(message.contains("4 minutes"))
     }

@@ -13,6 +13,7 @@ A zip is unpacked once next to itself, so cached tokens persist.
 
   --transcribe            Get Soniox tokens for recordings without tokens.json (a paid live call, using the
                           Soniox key the app saved, or SONIOX_API_KEY). Tokens are cached next to each recording.
+                          Recordings kept while the app followed the reading already carry tokens.json.
   --profiles FILE         The profile set to match against. Default: profiles.json in the export, otherwise the
                           Mac app's saved voice.
   --exclude-own-profile   Leave out the profile computed from the recording being replayed.
@@ -208,14 +209,14 @@ func main() async -> Int32 {
             let audio = try VoiceWAV.decode(Data(contentsOf: recording.folder.appendingPathComponent(recording.sidecar.audioFile)))
             guard audio.sampleRate == 16000 else { skipped.append("\(name): not 16 kHz"); continue }
             let cache: VoiceFilterReplay.TokenCache
-            if let data = try? Data(contentsOf: recording.tokensURL) {
-                cache = try JSONDecoder().decode(VoiceFilterReplay.TokenCache.self, from: data)
-            } else if options.transcribe {
+            switch try VoiceFilterReplay.tokenSource(in: recording.folder, transcribe: options.transcribe) {
+            case .cached(let saved): cache = saved
+            case .transcribe:
                 if !options.json { print("Transcribing \(name) (about \(Int(Double(audio.samples.count) / 16000)) s)…") }
                 cache = try await transcribe(audio.samples, apiKey: try sonioxKey())
-                let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-                try encoder.encode(cache).write(to: recording.tokensURL, options: .atomic)
-            } else { skipped.append("\(name): no tokens.json (run with --transcribe)"); continue }
+                try cache.encoded().write(to: recording.tokensURL, options: .atomic)
+            case .missing: skipped.append("\(name): no tokens.json (run with --transcribe)"); continue
+            }
             var set = profiles
             if options.excludeOwn { set.profiles.removeAll { $0.recordingID == recording.sidecar.id } }
             guard let matcher = try? await service.matcher(for: set) else { skipped.append("\(name): no profile left to match"); continue }

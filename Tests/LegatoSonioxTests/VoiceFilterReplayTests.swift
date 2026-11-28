@@ -54,6 +54,38 @@ import LegatoVoiceIdentity
         #expect(score.backgroundWords == 16 && score.backgroundAdmitted == 2)
         // The cache's file shape round-trips.
         let cache = VoiceFilterReplay.TokenCache(model: "stt-rt-v6", responses: responses)
-        #expect(try JSONDecoder().decode(VoiceFilterReplay.TokenCache.self, from: JSONEncoder().encode(cache)) == cache)
+        #expect(try VoiceFilterReplay.TokenCache.decode(cache.encoded()) == cache)
+    }
+
+    /// A kept recording saved with the engine's words carries `tokens.json`; the replay reads it instead of
+    /// transcribing, even with `--transcribe`, and asks for a live stream only for a recording without it.
+    @Test func tokensSavedWithAKeptRecordingRoundTripAndTheReplayPrefersThem() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-tokens-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = VoiceRecordingStore(root: root)
+        let cache = VoiceFilterReplay.TokenCache(model: "stt-rt-v6", responses: [
+            .init(t: 0.6, tokens: [token(" Please", 40, 250), SonioxToken(text: " re", isFinal: false, startMs: 260, endMs: 290)]),
+            .init(t: 1.2, tokens: [token(" remind", 260, 600), SonioxToken(text: "<end>", isFinal: true)]),
+            .init(t: 1.4, tokens: [], finished: true),
+        ])
+        let sidecar = VoiceRecordingSidecar(kind: .setup, situationID: "alone", situationName: "Alone", route: .unknown, language: "en",
+                                            intervals: [.init(kind: .reading, startMs: 0, endMs: 1000, prompt: "Please remind me.")])
+        let kept = try store.save(samples: [Float](repeating: 0, count: 16000), sidecar: sidecar, tokens: cache.encoded())
+        let without = try store.save(samples: [Float](repeating: 0, count: 16000), sidecar: VoiceRecordingSidecar(
+            kind: .setting, situationID: "car", situationName: "Car", route: .unknown, language: "en", intervals: []))
+        #expect(try VoiceFilterReplay.TokenCache.load(in: kept) == cache)
+        #expect(try VoiceFilterReplay.tokenSource(in: kept, transcribe: true) == .cached(cache))
+        #expect(try VoiceFilterReplay.tokenSource(in: kept, transcribe: false) == .cached(cache))
+        #expect(try VoiceFilterReplay.tokenSource(in: without, transcribe: true) == .transcribe)
+        #expect(try VoiceFilterReplay.tokenSource(in: without, transcribe: false) == .missing)
+    }
+
+    /// A Soniox answer as the word check reads it: word pieces with times, the markers as an endpoint.
+    @Test func sonioxAnswersBecomeWordEvents() {
+        let update = VoiceHeardUpdate(soniox: [token(" Please", 40, 250), SonioxToken(text: " re", isFinal: false, startMs: 260),
+                                               SonioxToken(text: "<end>", isFinal: true)])
+        #expect(update.endpoint && update.tokens.map(\.text) == [" Please", " re"] && update.tokens.map(\.isFinal) == [true, false])
+        #expect(!VoiceHeardUpdate(soniox: [token(" a", 0, 10)]).endpoint)
+        #expect(VoiceHeardUpdate(soniox: [], finished: true).endpoint)
     }
 }
