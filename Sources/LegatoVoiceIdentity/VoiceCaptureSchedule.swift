@@ -7,18 +7,20 @@ import Foundation
 /// A step starts when the app shows it (``markShown(step:)``), so a label never covers audio from before the reader
 /// could see its sentence; the audio between two steps belongs to neither. A quiet step ends after its length. A
 /// reading step ends on Next sentence, or, while the dictation engine follows the reading (``Pacing/following``),
-/// once ``readShare`` of its words were recognised (``hear(_:)``) and ``settleSeconds`` passed after the last match,
-/// or at once on the engine's endpoint. Words that do not belong to the sentence (a TV, another person, a wrong
-/// sentence) never end it, and neither does loudness or silence. Without the engine (``Pacing/manual``) only Next
-/// sentence ends a reading step; a hint asks for it after a short silence. Loudness only decides whether a step was
-/// read at all (a sentence skipped without speech is not labelled) and drives the hints. The whole recording stops at
-/// a generous cap (``isOverrun``); the sentences read until then keep their labels.
+/// once ``readShare`` of its words were recognised (``hear(_:)``) and the reader paused: no new word for
+/// ``settleSeconds`` and no speech for ``pauseSilenceSeconds``, so a fast reader's last words stay in their sentence.
+/// The engine's endpoint ends a read sentence at once (never before its last matching word). Words that do not belong
+/// to the sentence (a TV, another person, a wrong sentence) never end it, and neither does loudness or silence alone.
+/// Without the engine (``Pacing/manual``) only Next sentence ends a reading step; a hint asks for it after a short
+/// silence. Loudness only decides whether a step was read at all (a sentence skipped without speech is not labelled),
+/// when a read sentence has paused, and the hints. The whole recording stops at a generous cap (``isOverrun``); the
+/// sentences read until then keep their labels.
 public struct VoiceCaptureSchedule: Sendable {
     /// What the reading sheet suggests when a sentence takes long, or the reader stopped before it counts as read.
     public enum Hint: Sendable, Equatable {
         /// No speech heard yet: read the sentence aloud, or skip it with Next sentence.
         case readAloud
-        /// Speech heard but the sentence not ended by itself (a pause after part of it, words the engine did not
+        /// Speech heard but the sentence not ended by itself (a long pause after part of it, words the engine did not
         /// recognise, or no engine to follow along): press Next sentence when done.
         case finishWithPause
     }
@@ -48,25 +50,43 @@ public struct VoiceCaptureSchedule: Sendable {
     public private(set) var matchedWords = 0
     private var advanceRequested = false
     private var activity = SpeechActivity()
+    /// What the engine recognised for the current sentence (earlier sentences' final words are forgotten).
     private var transcript = VoiceHeardTranscript()
+    /// Everything the engine recognised in this recording: the profile's word spans come from it.
+    private var heard = VoiceHeardTranscript()
+    /// For each of ``intervals``, whether the engine followed it to its end.
+    private var followed: [Bool] = []
     private var check: VoiceSentenceCheck?
     /// When the current sentence's matched words last grew, in recording milliseconds.
     private var lastMatchMs: Double?
+    /// The end of the current sentence's last matching word.
+    private var matchEndMs = 0.0
+    /// When the engine last recognised a new word (matching or not) since the sentence was shown.
+    private var lastWordMs: Double?
+    private var wordCount = 0
+    private var wordEndMs = 0.0
+    /// The engine ended the utterance after the sentence counted as read.
+    private var endpointHeard = false
+    /// The share of the current step done, for ``progress``; it only grows.
+    private var stepShare = 0.0
     private let frameLength: Int
     private var frameEnergy: Float = 0
     private var frameFill = 0
 
     /// Share of a sentence's words that counts as read.
     public static let readShare = 0.8
-    /// Time after the last matching word (or its arrival, if later) before a read sentence ends, unless the engine
-    /// ends the utterance first.
+    /// Once read, a sentence ends after this long without a new recognised word (or its arrival, if later)…
     public static let settleSeconds = 0.7
+    /// …and this long without speech, unless the engine ends the utterance first.
+    public static let pauseSilenceSeconds = 0.4
     /// Following along: time without a new matching word, after some, that brings up the Next sentence hint.
-    public static let longPauseSeconds = 3.0
+    public static let longPauseSeconds = 8.0
     /// Manual pacing: silence after speech that brings up the Next sentence hint.
     public static let manualPauseSeconds = 1.5
     /// Heard words start no earlier than this before their sentence was shown (the engine's times are not exact).
     static let shownSlackMs = 250.0
+    /// The most a step not yet ended adds to ``progress``, so the bar fills only when the last step ends.
+    static let partialStepShare = 0.95
     /// Speech a reading step needs before its hint asks to finish it rather than to read it: this share of its
     /// estimate, and never under ``minimumSpeechSeconds``, so a cough or the tail of the last sentence does not count
     /// as reading it.
@@ -87,11 +107,14 @@ public struct VoiceCaptureSchedule: Sendable {
     public var stepElapsed: Double { stepShown ? Double(sampleCount - stepStart) / sampleRate : 0 }
     /// 1-based number of the sentence being read, or the last one read during a pause.
     public var sentence: Int { script.steps.prefix(min(stepIndex + 1, script.steps.count)).filter { $0.prompt != nil }.count }
-    /// The whole recording, by the planned lengths: finished steps count fully, the current one up to its plan.
+    /// 1-based number of the quiet pause being held, or the last one held while reading.
+    public var pause: Int { script.steps.prefix(min(stepIndex + 1, script.steps.count)).filter { $0.prompt == nil }.count }
+    /// The whole recording, by its steps: every finished step counts as one, the current one by its share done (the
+    /// sentence's words heard, or without the engine its speech against the estimate; the pause's time), never
+    /// fully. Full only once the last step ended, and it never moves back.
     public var progress: Double {
         guard !isFinished else { return 1 }
-        let done = script.steps.prefix(stepIndex).reduce(0) { $0 + $1.seconds } + min(stepElapsed, script.steps[stepIndex].seconds)
-        return min(1, done / max(1, script.plannedSeconds))
+        return min(1, (Double(stepIndex) + stepShare) / Double(max(1, script.steps.count)))
     }
     /// The share of the current sentence's words heard: 0 until a word of it is recognised, and 0 in a quiet step or
     /// before the step is shown. Nil without the engine (``Pacing/manual``): nothing is followed.
@@ -106,8 +129,9 @@ public struct VoiceCaptureSchedule: Sendable {
         return max(0, Int((step.seconds - stepElapsed).rounded(.up)))
     }
     /// A hint for a reading step: Next sentence after a pause following part of it (``longPauseSeconds`` without a new
-    /// word while following along, ``manualPauseSeconds`` of silence without the engine), and past its tolerant
-    /// maximum either that or, with nothing heard yet, to read it aloud.
+    /// matching word while following along, so a pause to think mid-sentence brings no nudge;
+    /// ``manualPauseSeconds`` of silence without the engine), and past its tolerant maximum either that or, with
+    /// nothing heard yet, to read it aloud.
     public var hint: Hint? {
         guard let step = currentStep, step.prompt != nil, stepShown else { return nil }
         let spoke = activity.speechSeconds >= requiredSpeech(step)
@@ -135,6 +159,30 @@ public struct VoiceCaptureSchedule: Sendable {
     public var readingSeconds: Double {
         intervals.filter { $0.kind == .reading }.reduce(0) { $0 + ($1.endMs - $1.startMs) } / 1000
     }
+    /// The audio a profile is computed from, one group of spans per sentence read. A sentence the engine followed
+    /// counts only the words that matched it, slightly padded (``VoiceReadingSpans``), so a TV, another person or a
+    /// wrong sentence inside its interval is left out; one read without the engine counts its whole interval.
+    public var enrollmentParts: [[VoiceRecordingInterval]] {
+        zip(intervals, followed).compactMap { interval, followed in
+            guard interval.kind == .reading else { return nil }
+            guard followed else { return [interval] }
+            return VoiceReadingSpans.spans(of: interval, heard: heard.words(from: interval.startMs - Self.shownSlackMs))
+        }
+    }
+    /// Seconds of audio in ``enrollmentParts``: what the minimum reading for a profile counts.
+    public var enrollmentSeconds: Double {
+        enrollmentParts.joined().reduce(0) { $0 + ($1.endMs - $1.startMs) } / 1000
+    }
+    /// The samples of each group of ``enrollmentParts``, its spans joined; groups without audio are left out.
+    public static func audio(of parts: [[VoiceRecordingInterval]], in samples: [Float], sampleRate: Double = 16000) -> [[Float]] {
+        let perMs = sampleRate / 1000
+        return parts.map { spans in
+            spans.flatMap { span -> ArraySlice<Float> in
+                let start = min(samples.count, max(0, Int(span.startMs * perMs)))
+                return samples[start..<min(samples.count, max(start, Int(span.endMs * perMs)))]
+            }
+        }.filter { !$0.isEmpty }
+    }
 
     private var nowMs: Double { Double(sampleCount) / sampleRate * 1000 }
 
@@ -145,7 +193,8 @@ public struct VoiceCaptureSchedule: Sendable {
         activity.startStep()
         transcript.forget(before: nowMs - 1000)
         check = currentStep?.prompt.map(VoiceSentenceCheck.init(sentence:))
-        matchedWords = 0; lastMatchMs = nil
+        matchedWords = 0
+        resetStep()
         refreshMatch()
     }
 
@@ -159,18 +208,22 @@ public struct VoiceCaptureSchedule: Sendable {
 
     /// An answer of the dictation engine, arriving now (at the current sample). Ignored without the engine.
     public mutating func hear(_ update: VoiceHeardUpdate) {
-        guard pacing == .following, !isFinished, !isOverrun else { return }
+        guard pacing == .following else { return }
+        heard.apply(update)
+        guard !isFinished, !isOverrun else { return }
         transcript.apply(update)
         refreshMatch()
-        if update.endpoint, isRead { endStep() } else { endStepIfDue() }
+        if update.endpoint, isRead { endpointHeard = true }
+        endStepIfDue()
     }
 
     /// The engine stopped (no key, no network, no credits, a dropped connection): from now on reading steps end only
-    /// on Next sentence.
+    /// on Next sentence, and the sentence being read counts its whole interval.
     public mutating func followAlongLost() {
         guard pacing == .following else { return }
         pacing = .manual
-        transcript = VoiceHeardTranscript(); matchedWords = 0; lastMatchMs = nil
+        transcript = VoiceHeardTranscript(); matchedWords = 0
+        resetStep()
     }
 
     /// Takes samples into the recording and returns how many were taken: all of them, unless the script finished
@@ -188,6 +241,7 @@ public struct VoiceCaptureSchedule: Sendable {
             activity.observe(rms: (frameEnergy / Float(frameLength)).squareRoot(), frameSeconds: Double(frameLength) / sampleRate,
                              quiet: currentStep?.prompt == nil || !stepShown)
             frameEnergy = 0; frameFill = 0
+            noteProgress()
             endStepIfDue()
         }
         if sampleCount >= cap, !isFinished { stopAtCap() }
@@ -202,22 +256,50 @@ public struct VoiceCaptureSchedule: Sendable {
         return Double(matchedWords) >= Self.readShare * Double(check.wordCount)
     }
 
+    /// Read, and the reader paused: no new word for ``settleSeconds`` and no speech for ``pauseSilenceSeconds``.
+    private var pausedAfterReading: Bool {
+        guard isRead, let last = lastWordMs else { return false }
+        return nowMs - last >= Self.settleSeconds * 1000 && activity.silenceSeconds >= Self.pauseSilenceSeconds
+    }
+
+    /// Forgets what the current step heard (a new step, or the engine lost).
+    private mutating func resetStep() {
+        lastMatchMs = nil; matchEndMs = 0; lastWordMs = nil; wordCount = 0; wordEndMs = 0
+        endpointHeard = false
+    }
+
     private mutating func refreshMatch() {
         guard pacing == .following, stepShown, let check, currentStep?.prompt != nil else { return }
         let words = transcript.words(from: Double(stepStart) / sampleRate * 1000 - Self.shownSlackMs)
+        // Any new word, the sentence's or not, means the reader may still be speaking.
+        let newestEnd = words.compactMap(\.endMs).max() ?? 0
+        if words.count > wordCount || newestEnd > wordEndMs { lastWordMs = max(nowMs, newestEnd) }
+        wordCount = words.count; wordEndMs = max(wordEndMs, newestEnd)
         let match = check.match(words.map(\.text))
-        if match.matched > matchedWords {
-            let lastEnd = zip(words, match.heard).filter(\.1).compactMap(\.0.endMs).max() ?? 0
-            lastMatchMs = max(nowMs, lastEnd)
+        let matchedEnd = zip(words, match.heard).filter(\.1).compactMap(\.0.endMs).max() ?? 0
+        if match.matched > matchedWords { lastMatchMs = max(nowMs, matchedEnd) }
+        matchedWords = match.matched; matchEndMs = matchedEnd
+        noteProgress()
+    }
+
+    private mutating func noteProgress() {
+        guard stepShown, let step = currentStep else { return }
+        let share: Double
+        if step.prompt == nil {
+            share = stepElapsed / max(0.001, step.seconds)
+        } else if pacing == .following, let check, check.wordCount > 0 {
+            share = Double(matchedWords) / Double(check.wordCount)
+        } else {
+            share = activity.speechSeconds / step.speechSeconds
         }
-        matchedWords = match.matched
+        stepShare = max(stepShare, min(Self.partialStepShare, share))
     }
 
     private mutating func endStepIfDue() {
         guard stepShown, let step = currentStep else { return }
         if step.prompt != nil {
-            let settled = isRead && lastMatchMs.map { nowMs - $0 >= Self.settleSeconds * 1000 } == true
-            guard advanceRequested || settled else { return }
+            let endpoint = endpointHeard && isRead && nowMs >= matchEndMs
+            guard advanceRequested || endpoint || pausedAfterReading else { return }
         } else {
             guard stepElapsed >= step.seconds else { return }
         }
@@ -229,7 +311,8 @@ public struct VoiceCaptureSchedule: Sendable {
         guard stepShown, let step = currentStep else { return }
         label(step)
         stepIndex += 1; stepShown = false; advanceRequested = false
-        matchedWords = 0; lastMatchMs = nil
+        matchedWords = 0; stepShare = 0
+        resetStep()
         activity.startStep()
     }
 
@@ -239,8 +322,10 @@ public struct VoiceCaptureSchedule: Sendable {
             // A sentence skipped without reading it is not labelled as read.
             guard activity.speechSeconds >= Self.minimumSpeechSeconds else { return }
             intervals.append(.init(kind: .reading, startMs: start, endMs: nowMs, prompt: prompt))
+            followed.append(pacing == .following)
         } else {
             intervals.append(.init(kind: .quiet, startMs: start, endMs: nowMs))
+            followed.append(false)
         }
     }
 

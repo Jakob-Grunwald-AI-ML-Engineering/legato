@@ -111,6 +111,10 @@ final class VoiceCaptureRecorder: Sendable {
         /// 1-based numbers of the sentences labelled as read.
         var readSentences: [Int]
         var readingSeconds: Double
+        /// The audio the profile is computed from, one group per sentence read (``VoiceCaptureSchedule/enrollmentParts``).
+        var enrollment: [[VoiceRecordingInterval]]
+        /// Seconds of that audio: what the minimum reading for a profile counts.
+        var enrollmentSeconds: Double
         /// It stopped at the cap before its last step.
         var overrun: Bool
     }
@@ -178,7 +182,8 @@ final class VoiceCaptureRecorder: Sendable {
     func result() -> Result {
         box.withLock {
             Result(samples: $0.samples, intervals: $0.schedule.intervals, readSentences: $0.schedule.readSentences,
-                   readingSeconds: $0.schedule.readingSeconds, overrun: $0.schedule.isOverrun)
+                   readingSeconds: $0.schedule.readingSeconds, enrollment: $0.schedule.enrollmentParts,
+                   enrollmentSeconds: $0.schedule.enrollmentSeconds, overrun: $0.schedule.isOverrun)
         }
     }
 }
@@ -369,14 +374,13 @@ final class VoiceCaptureRecorder: Sendable {
             #endif
             try check(token)
             // At the cap, the sentences read so far are kept when they are enough for a profile.
-            if capture.overrun, capture.readingSeconds < VoiceIdentityService.minimumReadingSeconds {
+            if capture.overrun, capture.enrollmentSeconds < VoiceIdentityService.minimumReadingSeconds {
                 throw EnrollmentError.tooLong(minutes: Self.capMinutes(script))
             }
             guide?.phase = .saving
             setStatus(VoiceSetupCopy.saving(firstSetup: firstSetup, name: situation.name))
-            let segments = capture.intervals.filter { $0.kind == .reading }.map { interval in
-                Array(capture.samples[min(capture.samples.count, Int(interval.startMs * 16))..<min(capture.samples.count, Int(interval.endMs * 16))])
-            }
+            // With the engine, only the words that read each sentence; without it, the whole reading intervals.
+            let segments = VoiceCaptureSchedule.audio(of: capture.enrollment, in: capture.samples)
             let embedding = try await service.readingEmbedding(segments)
             try check(token)
             let tokens = try await finishing.value?.encoded()

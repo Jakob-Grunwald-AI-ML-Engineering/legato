@@ -83,8 +83,8 @@ public struct VoiceSentenceCheck: Sendable {
         words = WordFolding.words(in: sentence).map(WordFolding.variants(of:)).filter { !$0.isEmpty }
     }
 
-    public func match(_ heard: [String]) -> Match {
-        // Heard words split into comparable parts ("I'd" → "i", "d"), each part remembering its heard word.
+    /// Heard words split into comparable parts ("I'd" → "i", "d"), each part remembering its heard word.
+    private static func parts(_ heard: [String]) -> [(forms: [String], word: Int)] {
         var parts: [(forms: [String], word: Int)] = []
         for (index, text) in heard.enumerated() {
             for part in WordFolding.words(in: text) {
@@ -92,6 +92,46 @@ public struct VoiceSentenceCheck: Sendable {
                 if !forms.isEmpty { parts.append((forms, index)) }
             }
         }
+        return parts
+    }
+
+    /// The sentence read in its order: the most sentence words that `heard` (in time order) holds in the same order,
+    /// compared as in ``match(_:)``. A word that does not belong to the reading (a TV's "the", a wrong sentence read
+    /// before) cannot stand in for one the reader said in its place, so this says which heard words were the reading.
+    public func aligned(_ heard: [String]) -> Match {
+        let parts = Self.parts(heard), n = parts.count, m = words.count
+        guard n > 0, m > 0 else { return Match(matched: 0, heard: [Bool](repeating: false, count: heard.count)) }
+        // best[p][w]: sentence words matched in order from part p and sentence word w on.
+        var best = [[Int]](repeating: [Int](repeating: 0, count: m + 2), count: n + 2)
+        func single(_ p: Int, _ w: Int) -> Bool { Self.same(parts[p].forms, words[w], fuzzy: true) }
+        func split(_ p: Int, _ w: Int) -> Bool { p + 1 < n && Self.same(Self.joined(parts[p].forms, parts[p + 1].forms), words[w], fuzzy: true) }
+        func joined(_ p: Int, _ w: Int) -> Bool { w + 1 < m && Self.same(parts[p].forms, Self.joined(words[w], words[w + 1]), fuzzy: true) }
+        for p in stride(from: n - 1, through: 0, by: -1) {
+            for w in stride(from: m - 1, through: 0, by: -1) {
+                var value = max(best[p + 1][w], best[p][w + 1])
+                if single(p, w) { value = max(value, 1 + best[p + 1][w + 1]) }
+                if split(p, w) { value = max(value, 1 + best[p + 2][w + 1]) }
+                if joined(p, w) { value = max(value, 2 + best[p + 1][w + 2]) }
+                best[p][w] = value
+            }
+        }
+        // Walk the best path; on a tie a heard part is skipped first, so the later of two equal words is kept (a
+        // reader who corrects themselves reads the sentence last).
+        var flags = [Bool](repeating: false, count: heard.count)
+        var p = 0, w = 0
+        while p < n, w < m, best[p][w] > 0 {
+            let value = best[p][w]
+            if best[p + 1][w] == value { p += 1 }
+            else if best[p][w + 1] == value { w += 1 }
+            else if single(p, w), 1 + best[p + 1][w + 1] == value { flags[parts[p].word] = true; p += 1; w += 1 }
+            else if split(p, w), 1 + best[p + 2][w + 1] == value { flags[parts[p].word] = true; flags[parts[p + 1].word] = true; p += 2; w += 1 }
+            else { flags[parts[p].word] = true; p += 1; w += 2 }
+        }
+        return Match(matched: best[0][0], heard: flags)
+    }
+
+    public func match(_ heard: [String]) -> Match {
+        let parts = Self.parts(heard)
         var sentenceUsed = [Bool](repeating: false, count: words.count)
         var partUsed = [Bool](repeating: false, count: parts.count)
         func take(_ part: Int, _ word: Int) { partUsed[part] = true; sentenceUsed[word] = true }
@@ -135,5 +175,39 @@ public struct VoiceSentenceCheck: Sendable {
             }
         }
         return false
+    }
+}
+
+/// Where in a recording the reader spoke a sentence: the audio of the heard words that read it in order
+/// (``VoiceSentenceCheck/aligned(_:)``), each padded by ``paddingMs`` and kept inside the sentence's interval, with spans that
+/// touch merged. Words that do not belong to the sentence (a TV, another person, a wrong sentence) and words without
+/// times are left out, so a voice profile built from these spans holds the reader's voice only.
+public enum VoiceReadingSpans {
+    /// Audio kept before and after each matching word: the engine's word times are not exact.
+    public static let paddingMs = 150.0
+
+    /// The spans of `interval`'s sentence among `heard` (words starting inside the interval count; earlier ones were
+    /// left out by the caller), in time order.
+    public static func spans(of interval: VoiceRecordingInterval, heard: [VoiceHeardTranscript.Word]) -> [VoiceRecordingInterval] {
+        guard interval.kind == .reading, let prompt = interval.prompt else { return [] }
+        let timed = heard.filter { word in
+            guard let start = word.startMs, let end = word.endMs else { return false }
+            return start < interval.endMs && end >= start
+        }.sorted { ($0.startMs ?? 0) < ($1.startMs ?? 0) }
+        let match = VoiceSentenceCheck(sentence: prompt).aligned(timed.map(\.text))
+        let padded = zip(timed, match.heard).filter(\.1).compactMap { word, _ -> (Double, Double)? in
+            guard let start = word.startMs, let end = word.endMs else { return nil }
+            let from = max(interval.startMs, start - paddingMs), to = min(interval.endMs, end + paddingMs)
+            return to > from ? (from, to) : nil
+        }.sorted { $0.0 < $1.0 }
+        var spans: [VoiceRecordingInterval] = []
+        for (start, end) in padded {
+            if let last = spans.last, start <= last.endMs {
+                spans[spans.count - 1].endMs = max(last.endMs, end)
+            } else {
+                spans.append(.init(kind: .reading, startMs: start, endMs: end, prompt: prompt))
+            }
+        }
+        return spans
     }
 }

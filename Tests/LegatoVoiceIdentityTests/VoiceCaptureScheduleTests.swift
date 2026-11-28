@@ -75,6 +75,131 @@ import Testing
         #expect(label.prompt == sentence && label.startMs == 0 && abs(label.endMs - (lastWord + 700)) <= 21)
     }
 
+    /// A fast reader (240 words a minute) reads straight through while the engine answers in bursts: 80% of the words
+    /// arrive while the last ones are still being spoken, and the rest only after the reader stopped. The sentence
+    /// holds until the reader paused, so its label ends after its last word and the late words count for it.
+    @Test func aFastReadersLastWordsStayInTheirSentence() throws {
+        let all = words(Self.first)
+        let needed = Int((Double(all.count) * VoiceCaptureSchedule.readShare).rounded(.up))
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        schedule.consume(silence(0.5))
+        var spoken: [VoiceHeardToken] = []
+        for (index, word) in all.enumerated() {
+            let start = nowMs(schedule)
+            schedule.consume(speech(0.25))
+            spoken.append(.init(text: " " + word, startMs: start, endMs: nowMs(schedule), isFinal: true))
+            // The engine sends the first 80% at once, four words before the reader is done.
+            if index == all.count - 5 { schedule.hear(.init(tokens: Array(spoken.prefix(needed)))) }
+            #expect(schedule.stepIndex == 0)
+        }
+        #expect(schedule.wordProgress ?? 0 >= VoiceCaptureSchedule.readShare)
+        let lastEnd = try #require(spoken.last?.endMs)
+        schedule.consume(silence(0.3))
+        #expect(schedule.stepIndex == 0)
+        schedule.consume(silence(0.2))
+        #expect(schedule.stepIndex == 1)
+        // The engine's last words arrive after the sentence ended; they still belong to it.
+        schedule.hear(.init(tokens: Array(spoken.dropFirst(needed))))
+        let label = try #require(schedule.intervals.first)
+        #expect(label.endMs >= lastEnd + VoiceCaptureSchedule.pauseSilenceSeconds * 1000 - 21)
+        #expect(spoken.allSatisfy { label.contains(ms: $0.startMs ?? -1) && ($0.endMs ?? .infinity) <= label.endMs })
+        let spans = try #require(schedule.enrollmentParts.first)
+        #expect(spans.count == 1 && (spans.first?.endMs ?? 0) >= lastEnd)
+    }
+
+    /// The reader goes on after 80% with words the engine has not answered yet: new words keep the sentence open too.
+    @Test func newWordsAfterEightyPercentKeepTheSentenceOpen() {
+        let all = words(Self.first)
+        let needed = Int((Double(all.count) * VoiceCaptureSchedule.readShare).rounded(.up))
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        say(Array(all.prefix(needed)), &schedule)
+        // Quiet audio (a soft voice the level does not count), but the engine still hears words: no end yet.
+        for word in all.dropFirst(needed) {
+            let start = nowMs(schedule)
+            schedule.consume(silence(0.5))
+            schedule.hear(.init(tokens: [.init(text: " " + word, startMs: start, endMs: nowMs(schedule), isFinal: true)]))
+            #expect(schedule.stepIndex == 0)
+        }
+        schedule.consume(silence(0.6))
+        #expect(schedule.stepIndex == 0)
+        schedule.consume(silence(0.15))
+        #expect(schedule.stepIndex == 1)
+    }
+
+    /// Following along, a pause to think brings no nudge: the Next sentence hint appears only after a long silence
+    /// without a matching word, or past the sentence's tolerant maximum.
+    @Test func followingAlongTheHintWaitsForALongSilence() {
+        let all = words(Self.first)
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        say(Array(all.prefix(10)), &schedule)
+        #expect(schedule.hint == nil)
+        schedule.consume(silence(3))
+        #expect(schedule.hint == nil)
+        schedule.consume(silence(4.9))
+        #expect(schedule.hint == nil)
+        schedule.consume(silence(0.1))
+        #expect(schedule.hint == .finishWithPause)
+        // Reading on clears it; past the tolerant maximum it is back for a reader still on the sentence.
+        say([all[10]], &schedule)
+        #expect(schedule.hint == nil && schedule.stepElapsed < schedule.currentStep?.maximumSeconds ?? 0)
+        schedule.consume(silence((schedule.currentStep?.maximumSeconds ?? 0) - schedule.stepElapsed + 0.05))
+        #expect(schedule.hint == .finishWithPause && schedule.stepIndex == 0)
+    }
+
+    /// The profile hears only the reading: a wrong sentence read first and a TV talking inside the sentence's interval
+    /// are left out; the spans are the words that read the sentence, padded and merged.
+    @Test func theProfileHearsOnlyTheWordsThatReadTheSentence() throws {
+        let all = words(Self.first)
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        schedule.consume(silence(0.5))
+        // A wrong sentence (sharing "the", "and" and "at" with this one), then the TV.
+        let wrong = nowMs(schedule)
+        say(words(VoiceReadingPrompts.english[1]), &schedule, level: 0.06)
+        let tv = nowMs(schedule)
+        say(words("Heavy rain expected tonight along coast, strong winds north"), &schedule, level: 0.05)
+        schedule.consume(silence(1))
+        // The reader reads the sentence; the TV talks in its middle.
+        let read = nowMs(schedule)
+        say(Array(all.prefix(10)), &schedule)
+        let tvAgain = nowMs(schedule)
+        say(["breaking", "news", "tonight", "weather"], &schedule, level: 0.05)
+        let readOn = nowMs(schedule)
+        say(Array(all.dropFirst(10)), &schedule)
+        let readEnd = nowMs(schedule)
+        schedule.consume(silence(1))
+        #expect(schedule.stepIndex == 1 && schedule.intervals.first?.startMs == 0)
+        let parts = schedule.enrollmentParts
+        let spans = try #require(parts.first)
+        #expect(parts.count == 1 && spans.count == 2)
+        func covered(_ ms: Double) -> Bool { spans.contains { $0.contains(ms: ms) } }
+        let pad = VoiceReadingSpans.paddingMs
+        #expect(stride(from: wrong, to: read - pad, by: 20).allSatisfy { !covered($0) })
+        #expect(stride(from: tvAgain + pad, to: readOn - pad, by: 20).allSatisfy { !covered($0) })
+        #expect(stride(from: read, to: tvAgain, by: 20).allSatisfy(covered))
+        #expect(stride(from: readOn, to: readEnd, by: 20).allSatisfy(covered))
+        #expect(tv > wrong && abs(schedule.enrollmentSeconds - ((tvAgain - read) + (readEnd - readOn) + 4 * pad) / 1000) < 0.01)
+        #expect(schedule.readingSeconds - schedule.enrollmentSeconds > 12)
+    }
+
+    /// Without the engine nothing tells the reading apart: a sentence read in manual pacing counts its whole interval,
+    /// also after the engine was lost mid-recording; one it followed keeps its word spans.
+    @Test func withoutTheEngineTheProfileUsesTheWholeInterval() throws {
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second), reading("Short one.")]))
+        say(words(Self.first), &schedule)
+        schedule.consume(silence(1)); show(&schedule)
+        schedule.followAlongLost()
+        schedule.consume(speech(6)); schedule.requestAdvance(step: 1); schedule.consume(silence(0.1))
+        let intervals = schedule.intervals
+        let parts = schedule.enrollmentParts
+        #expect(parts.count == 2 && parts[1] == [intervals[1]])
+        #expect(parts[0].count == 1 && (parts[0].first?.endMs ?? .infinity) < intervals[0].endMs)
+        // The audio of each part, its spans joined.
+        let samples = (0..<32000).map(Float.init)
+        let audio = VoiceCaptureSchedule.audio(of: [[.init(kind: .reading, startMs: 0, endMs: 100), .init(kind: .reading, startMs: 200, endMs: 300)],
+                                                    [], [.init(kind: .reading, startMs: 1900, endMs: 2500)]], in: samples)
+        #expect(audio.count == 2 && audio[0].count == 3200 && audio[0][1600] == 3200 && audio[1] == Array(samples[30400..<32000]))
+    }
+
     /// The engine's endpoint ends a read sentence at once; below 80% it changes nothing.
     @Test func theEnginesEndpointEndsAReadSentenceAtOnce() {
         let all = words(Self.first)
@@ -248,20 +373,48 @@ import Testing
         #expect(schedule.isOverrun && schedule.intervals.isEmpty && schedule.readSentences.isEmpty && schedule.readingSeconds == 0)
     }
 
-    @Test func progressOnlyMovesForward() {
+    /// The overall bar follows the steps, not the clock: each step ended counts as one, the current one by the share of
+    /// its words heard (or its pause's time), so a slow reader never sees it full before the last sentence ends.
+    @Test func progressFollowsTheStepsAndOnlyMovesForward() {
         let script = VoiceReadingScript.setting(language: "en", cursor: 0)
+        let steps = Double(script.steps.count)
         var schedule = VoiceCaptureSchedule(script: script)
-        var last = 0.0, tick = 0
+        var last = 0.0, said = -1, tick = 0
         while !schedule.isFinished {
             tick += 1
-            if let prompt = schedule.currentStep?.prompt, schedule.stepShown { say(words(prompt), &schedule) } else { schedule.consume(silence(0.25)) }
+            let step = schedule.stepIndex
+            if let prompt = schedule.currentStep?.prompt, schedule.stepShown, said != step {
+                said = step
+                // A slow reader: half the sentence, a long pause, then the rest. Half the words are half the step.
+                let all = words(prompt)
+                say(Array(all.prefix(all.count / 2)), &schedule)
+                let half = schedule.progress
+                #expect(abs(half - (Double(step) + Double(all.count / 2) / Double(all.count)) / steps) < 0.03)
+                schedule.consume(silence(20))
+                #expect(schedule.stepIndex == step && schedule.progress == half && schedule.progress < 1)
+                say(Array(all.dropFirst(all.count / 2)), &schedule)
+            }
+            schedule.consume(silence(0.25))
+            if schedule.stepIndex > step { #expect(abs(schedule.progress - Double(schedule.stepIndex) / steps) < 0.001) }
             show(&schedule)
-            #expect(schedule.progress >= last)
+            #expect(schedule.progress >= last && (schedule.isFinished || schedule.progress < 1))
             last = schedule.progress
             #expect(tick < 2000)
             if tick >= 2000 { return }
         }
         #expect(last == 1)
+    }
+
+    /// Without the engine, the current sentence counts by its speech against the estimate, still never fully.
+    @Test func progressWithoutTheEngineCountsSpeechNotTime() {
+        let script = script([reading(Self.first), reading(Self.second)])
+        var schedule = VoiceCaptureSchedule(script: script, pacing: .manual)
+        schedule.consume(silence(30))
+        #expect(schedule.progress == 0)
+        schedule.consume(speech(60))
+        #expect(schedule.progress < 0.5 && schedule.progress > 0.45)
+        schedule.requestAdvance(step: 0); schedule.consume(silence(0.1))
+        #expect(schedule.progress == 0.5)
     }
 
     /// A whole setting recording read sentence by sentence, someone talking in each pause: each sentence ends by

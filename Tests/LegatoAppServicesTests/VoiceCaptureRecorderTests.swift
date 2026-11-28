@@ -124,6 +124,9 @@ import LegatoAudio
         #expect(recorder.snapshot().state == .overrun)
         let result = recorder.result()
         #expect(result.overrun && result.readSentences == [1, 2, 3] && result.readingSeconds > VoiceIdentityService.minimumReadingSeconds)
+        // The profile counts only the heard words' audio: the two followed sentences, not the third nobody answered.
+        #expect(result.enrollment.map(\.count) == [1, 1, 0])
+        #expect(result.enrollmentSeconds > VoiceIdentityService.minimumReadingSeconds && result.enrollmentSeconds < 9)
         let message = VoiceSetupCopy.recordedAtCap(minutes: 4, sentences: result.readSentences, of: script.sentenceCount)
         #expect(message.contains("4 minutes") && message.contains("sentences 1, 2 and 3 of \(script.sentenceCount)"))
     }
