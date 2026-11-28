@@ -707,16 +707,39 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// `supportsLive`: the iOS keyboard link is there to carry the live mode.
     public convenience init(vocabularyURL: URL, recentTakesURL: URL? = nil, recentTakes: RecentTakesStore? = nil, history: (any HistoryStore)? = nil, defaults: UserDefaults = .standard,
                             supportsLive: Bool = false, groupsLiveHistory: Bool = false, stagedLive: Bool = false) {
-        // `UserDefaults` is thread-safe by contract; the model is read on the cleanup call's thread.
-        nonisolated(unsafe) let store = defaults
         let preferences = RequestVocabulary(fileURL: vocabularyURL, settings: EngineSettings(defaults: defaults), history: history)
+        let relay = CleanupNoticeRelay()
+        // The one place the apps' cleaner is built: the engine setting routes each request (Claude or on-device).
         self.init(recentTakes: recentTakes ?? RecentTakesStore(fileURL: recentTakesURL), history: history,
-                  cleaner: SentenceCleanupClient(client: MessagesStream(keyStore: KeychainKeyStore()), model: { DictationSendSetting.cleanupModel(in: store) },
-                                                 personalization: { await preferences.cleanup(for: $0) }),
+                  cleaner: DictationCleanupRouter.live(defaults: defaults, personalization: { await preferences.cleanup(for: $0) },
+                                                       notice: { await relay.post($0) }),
                   sendMode: { DictationSendSetting.mode(in: defaults) }, pauseSeconds: { DictationSendSetting.pause(in: defaults) },
                   supportsLive: supportsLive, liveSend: { DictationSendSetting.liveSend(in: defaults) },
                   groupsLiveHistory: groupsLiveHistory, stagedLive: stagedLive)
-        if stagedLive { connectionWarmer = { await KeyboardSession.warmClaudeConnection() } }
+        relay.pipeline = self
+        if stagedLive {
+            let router = cleaner as? DictationCleanupRouter
+            // On-device cleanup needs no Claude connection.
+            connectionWarmer = { if router?.cleansOnDevice != true { await KeyboardSession.warmClaudeConnection() } }
+        }
+    }
+
+    /// Whether dictation is cleaned by Apple's on-device model now (the engine setting); the Claude key does not matter then.
+    public var cleansOnDevice: Bool { (cleaner as? DictationCleanupRouter)?.cleansOnDevice ?? false }
+    /// With on-device chosen but unavailable: what the user is told when dictation starts (nil otherwise).
+    public var cleanupStartNotice: String? { (cleaner as? DictationCleanupRouter)?.startNotice }
+    /// Loads the cleanup engine for the Mac's Magic (the staged-send prompt) ahead of the first press.
+    public func warmDraftCleanup() async { await cleaner.warmDictation(.send) }
+    /// A cleanup notice: on-device cleanup could not run or declined, and the raw text went in. The host shows it (the Mac's
+    /// dictation pill, the iPhone keyboard's word row). The same notice is not repeated within `noticeInterval`.
+    @ObservationIgnored public var onCleanupNotice: (@MainActor (String) -> Void)?
+    @ObservationIgnored private var lastNotice: (text: String, at: Date)?
+    private static let noticeInterval: TimeInterval = 20
+    public func postCleanupNotice(_ text: String) {
+        if let lastNotice, lastNotice.text == text, Date().timeIntervalSince(lastNotice.at) < Self.noticeInterval { return }
+        lastNotice = (text, Date())
+        diagnostics?("cleanup.notice", ["onDevice": cleansOnDevice])
+        onCleanupNotice?(text)
     }
     public init(recentTakes: RecentTakesStore = RecentTakesStore(), history: (any HistoryStore)? = nil, cleaner: any SentenceCleaning, vocabulary: @escaping @Sendable () async -> [String] = { [] },
                 timeout: Duration = .milliseconds(2500),
@@ -1583,7 +1606,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             guard let result = try await group.next() else { throw CancellationError() }
             return result
         }
-        guard DictationCleanupGuard.accepts(raw: text, cleaned: result, style: .send) else { throw SentenceCleanupError.invalidText }
+        guard DictationCleanupGuard.accepts(raw: text, cleaned: result, style: .send, instructions: instructions) else { throw SentenceCleanupError.invalidText }
         return result
     }
 
@@ -1630,4 +1653,10 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         onChange?()
         Task { [weak self] in await self?.save(id: UUID(), raw: line.raw, text: line.text, fallback: line.reason != nil) }
     }
+}
+
+/// Carries the cleaner's notices to the pipeline that owns it (the cleaner is built before the pipeline exists).
+@MainActor final class CleanupNoticeRelay {
+    weak var pipeline: DictationPipeline?
+    func post(_ text: String) { pipeline?.postCleanupNotice(text) }
 }

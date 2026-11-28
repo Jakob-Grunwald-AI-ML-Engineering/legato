@@ -33,6 +33,8 @@ struct SettingsView: View {
     @Environment(MacAppController.self) private var controller
     @AppStorage(ComposerWritingSettings.modelKey) private var liveModel = ModelChoice.haiku.rawValue
     @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
+    @AppStorage(DictationSendSetting.cleanupModelKey) private var cleanupEngine = DictationSendSetting.defaultCleanupEngine.settingValue
+    @State private var onDevice = OnDeviceCleanupStatus.current
     @AppStorage("voiceIsolation.enabled") private var onlyMyVoice = false
     @State private var enrollment = VoiceEnrollmentController.shared
     @State private var page: Page? = .overview
@@ -82,7 +84,7 @@ struct SettingsView: View {
         .tint(.purple)
         .frame(minWidth: 740, maxWidth: .infinity, minHeight: 560, maxHeight: .infinity)
         .task { refreshKeys(); controller.permissions.refresh() }
-        .onChange(of: page) { _, _ in controller.cancelRecording(); controller.permissions.refresh() }
+        .onChange(of: page) { _, _ in controller.cancelRecording(); controller.permissions.refresh(); onDevice = OnDeviceCleanupStatus.current }
         .onDisappear { controller.cancelRecording() }
     }
 
@@ -145,18 +147,19 @@ struct SettingsView: View {
     }
     private var writing: some View {
         VStack(alignment: .leading, spacing: 20) {
-            card {
-                VStack(alignment: .leading, spacing: 14) {
-                    Label("Writing model", systemImage: "sparkles").font(.headline)
-                    Picker("Writing model", selection: $liveModel) {
-                        ForEach(ModelChoice.allCases, id: \.rawValue) { model in
-                            Text(modelName(model)).tag(model.rawValue)
-                        }
-                    }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Magic uses this model to revise your draft.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            pickerCard("Writing model", symbol: "sparkles", selection: $liveModel,
+                       options: ModelChoice.allCases.map { ($0.rawValue, $0.displayName) },
+                       detail: "Magic uses this model to revise your draft.")
+            // On the Mac, cleanup runs when Magic cleans the draft: Claude there means the writing model above, so the
+            // card offers Claude or on-device (stored as the shared engine values `haiku` / `on-device`).
+            pickerCard("Magic cleanup", symbol: "text.badge.checkmark", selection: Binding(
+                           get: { cleanupEngine == DictationCleanupEngine.onDevice.settingValue ? cleanupEngine : DictationCleanupEngine.claude(.haiku).settingValue },
+                           set: { cleanupEngine = $0 }),
+                       options: [(DictationCleanupEngine.claude(.haiku).settingValue, "Claude (writing model)"),
+                                 (DictationCleanupEngine.onDevice.settingValue, DictationCleanupEngine.onDevice.displayName)],
+                       detail: "Where Magic cleans your dictated draft. On-device uses Apple Intelligence on this Mac, without a Claude key; drafting from spoken instructions still uses Claude. Changes apply to the next Magic.",
+                       warning: cleanupEngine == DictationCleanupEngine.onDevice.settingValue
+                           ? onDevice.reason.map { "\($0) Your draft stays as dictated until it's available." } : nil)
             card {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Personal instructions").font(.headline)
@@ -295,8 +298,22 @@ struct SettingsView: View {
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         SettingsCard { content() }
     }
-    private func modelName(_ model: ModelChoice) -> String {
-        switch model { case .haiku: "Claude Haiku 5.5"; case .sonnet: "Claude Sonnet 5.5"; case .opus: "Claude Opus 5.5" }
+    /// A card that picks one stored value: the writing model and the dictation cleanup engine share this shape.
+    private func pickerCard(_ title: String, symbol: String, selection: Binding<String>, options: [(value: String, name: String)],
+                            detail: String, warning: String? = nil) -> some View {
+        card {
+            VStack(alignment: .leading, spacing: 14) {
+                Label(title, systemImage: symbol).font(.headline)
+                Picker(title, selection: selection) {
+                    ForEach(options, id: \.value) { option in Text(option.name).tag(option.value) }
+                }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let warning {
+                    Label(warning, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
     private func refreshKeys() {
         do {

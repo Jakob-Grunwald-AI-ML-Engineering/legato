@@ -120,6 +120,7 @@ import LegatoKeyboardCore
             }
         }
         pipeline.onChange = { [weak self] in self?.drain() }
+        pipeline.onCleanupNotice = { [weak self] in self?.post($0) }
         speechRoute.afterDictationSettled = { [weak self] in await self?.drainNow() }
     }
 
@@ -177,7 +178,13 @@ import LegatoKeyboardCore
             return false
         }
         phase = .listening
-        if !claudeKey() { post(composer == nil ? "No Claude key: lines are typed as heard. Add it in Legato Settings." : "Add a Claude key in Settings to use Magic.") }
+        if pipeline.cleansOnDevice {
+            // On-device cleanup needs no Claude key; when it cannot run, the user hears why now.
+            if let notice = pipeline.cleanupStartNotice { post(notice) }
+            else if composer != nil { let pipeline = self.pipeline; Task { await pipeline.warmDraftCleanup() } }
+        } else if !claudeKey() {
+            post(composer == nil ? "No Claude key: lines are typed as heard. Add it in Legato Settings." : "Add a Claude key in Settings to use Magic.")
+        }
         let engine = self.engine
         audioTask = Task {
             var converter = PCM16Converter()

@@ -23,9 +23,9 @@ Run `scripts/ci/test.sh` locally on the final candidate before enqueueing a PR. 
 
 `scripts/e2e/ios-sim.sh` keeps its builds under `~/Library/Caches/legato` (`LEGATO_CACHE_DIR`): SwiftPM clones shared by every worktree, one fixed DerivedData per build target (`derived/{gate,mac,ios-sim,ios-device}`) reused by every worktree, and sweeps stale `legato-e2e.*` temp dirs of killed runs. `scripts/dev/prune-build-caches.sh` lists (dry run) or, with `--delete`, removes all other Legato build output.
 
-## Cleanup prompt eval
+## Cleanup eval
 
-`scripts/dev/cleanup-eval/eval.py run --out results.json` sends the synthetic spoken samples through the old (line) and new (send) dictation prompts with the app's request shape (`ANTHROPIC_API_KEY`, about 90 short requests, a few cents); `eval.py report results.json` renders the comparison table.
+`scripts/dev/cleanup-eval/` is a Swift package of its own (neither CI nor the root build compiles it). `swift build -c release` there, then `.build/release/cleanup-eval run --env-file <path to .env> --out results` sends 48 fixtures (`Fixtures/dev`, `Fixtures/heldout`: must/must-not terms and a reference) and #316's 30 synthetic send samples (`samples.json`) through the app's real cleaners — Claude Haiku and Sonnet (`ANTHROPIC_API_KEY`, live calls, a few cents) and Apple's on-device model — and reports pass rate, term recall, guard rejections, word error rate against the reference and latency (p50, p95, cold first call) per engine and mode. `cleanup-eval prompt-size` measures the on-device prompt against the model's context window. Results: [docs/research/local-cleanup.md](docs/research/local-cleanup.md).
 
 ## Device debugging
 

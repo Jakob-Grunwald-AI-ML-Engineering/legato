@@ -121,10 +121,10 @@ import UIKit
             await AppController.shared.keyboardSession.undoDiscardNow()
             return AppController.shared.dictation.takeState
         }
-        // The cleanup model of the sentence/line cleanup (App Group): `haiku` or `sonnet`.
+        // The dictation cleanup engine (App Group): `haiku`, `sonnet` or `on-device`.
         harness.register("dictation-debug-model") { command in
-            guard command.args.count == 1, let model = ModelChoice(settingValue: command.args[0]) else { throw Usage.invalid }
-            AppGroup.defaults.set(model.settingValue, forKey: DictationSendSetting.cleanupModelKey)
+            guard command.args.count == 1, let engine = DictationCleanupEngine(settingValue: command.args[0]) else { throw Usage.invalid }
+            AppGroup.defaults.set(engine.settingValue, forKey: DictationSendSetting.cleanupModelKey)
             return AppController.shared.dictation.takeState
         }
         harness.register("keyboard-state") { _ in AppController.shared.keyboardSession.diagnostics }

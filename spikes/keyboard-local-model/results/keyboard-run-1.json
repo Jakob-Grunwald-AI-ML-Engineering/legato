@@ -1,0 +1,303 @@
+{
+ "schema": 1,
+ "date": "2026-11-28",
+ "run": "keyboard-fullaccess-reported-true",
+ "device": {
+  "marketingModel": "iPhone 17",
+  "productType": "iPhone18,3",
+  "osVersion": "26.6.1",
+  "osBuild": "23G83"
+ },
+ "xcode": "27.2 (27B52), iOS deployment target 26.0, Debug build",
+ "host": "keyboard extension de.gruenwald.legato.fmspike.keyboard",
+ "notes": [
+  "hasFullAccess reported true at runtime although Allow Full Access was not toggled by the spike; Settings state not yet verified",
+  "Cold 1 ran in a keyboard process 45 s old; Run 5 followed ~40 s later in the same process (pid 57967)",
+  "mem.* values are point snapshots; window* values are 5 ms sampled maxima/minima since the previous line",
+  "Inputs are synthetic fixtures; outputs are model text, not user data"
+ ],
+ "lines": [
+  {
+   "fullAccess": true,
+   "host": "keyboard",
+   "kind": "idle",
+   "mem": {
+    "availableMiB": 167.8,
+    "footprintMiB": 9.2,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 10.5,
+    "limitRemainingMiB": 167.8
+   },
+   "pid": 57967,
+   "processAgeS": 16.7,
+   "sinceLastWindowS": 16,
+   "windowMinAvailableMiB": 167,
+   "windowPeakFootprintMiB": 10,
+   "windowSamples": 3329
+  },
+  {
+   "count": 1,
+   "fullAccess": true,
+   "host": "keyboard",
+   "kind": "start",
+   "mem": {
+    "availableMiB": 165.8,
+    "footprintMiB": 11.2,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 11.2,
+    "limitRemainingMiB": 165.8
+   },
+   "pid": 57967,
+   "prewarm": false,
+   "processAgeS": 45.5
+  },
+  {
+   "availability": "available",
+   "host": "keyboard",
+   "isAvailable": true,
+   "kind": "availability",
+   "mem": {
+    "availableMiB": 165.5,
+    "footprintMiB": 11.5,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 11.5,
+    "limitRemainingMiB": 165.5
+   },
+   "ms": 2,
+   "pid": 57967,
+   "processAgeS": 45.5,
+   "supportsDE": true,
+   "supportsEN": true,
+   "windowMinAvailableMiB": 165.5,
+   "windowPeakFootprintMiB": 11.5,
+   "windowSamples": 4
+  },
+  {
+   "firstInProcess": true,
+   "host": "keyboard",
+   "i": 0,
+   "kind": "request",
+   "lang": "de",
+   "mem": {
+    "availableMiB": 163.5,
+    "footprintMiB": 13.5,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 13.7,
+    "limitRemainingMiB": 163.5
+   },
+   "ms": 9471,
+   "ok": true,
+   "output": "Sure, here is the cleaned text:\n\nAlso, I wanted to just say that the meeting tomorrow at 3 PM is happening and please bring the documents with you.",
+   "pid": 57967,
+   "processAgeS": 54.9,
+   "usedPrewarmedSession": false,
+   "windowMinAvailableMiB": 163.4,
+   "windowPeakFootprintMiB": 13.6,
+   "windowSamples": 1806
+  },
+  {
+   "host": "keyboard",
+   "kind": "done",
+   "mem": {
+    "availableMiB": 163.5,
+    "footprintMiB": 13.5,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 13.7,
+    "limitRemainingMiB": 163.5
+   },
+   "pid": 57967,
+   "processAgeS": 58,
+   "settleS": 3,
+   "windowMinAvailableMiB": 163.5,
+   "windowPeakFootprintMiB": 13.5,
+   "windowSamples": 565
+  },
+  {
+   "count": 5,
+   "fullAccess": true,
+   "host": "keyboard",
+   "kind": "start",
+   "mem": {
+    "availableMiB": 163.3,
+    "footprintMiB": 13.7,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.3
+   },
+   "pid": 57967,
+   "prewarm": true,
+   "processAgeS": 99.8
+  },
+  {
+   "availability": "available",
+   "host": "keyboard",
+   "isAvailable": true,
+   "kind": "availability",
+   "mem": {
+    "availableMiB": 163.3,
+    "footprintMiB": 13.7,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.3
+   },
+   "ms": 3,
+   "pid": 57967,
+   "processAgeS": 99.8,
+   "supportsDE": true,
+   "supportsEN": true,
+   "windowMinAvailableMiB": 163.3,
+   "windowPeakFootprintMiB": 13.7,
+   "windowSamples": 2
+  },
+  {
+   "createAndPrewarmCallMs": 64,
+   "host": "keyboard",
+   "kind": "prewarm",
+   "mem": {
+    "availableMiB": 163.4,
+    "footprintMiB": 13.6,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.4
+   },
+   "pid": 57967,
+   "processAgeS": 101.9,
+   "settleS": 2,
+   "windowMinAvailableMiB": 163.2,
+   "windowPeakFootprintMiB": 13.8,
+   "windowSamples": 382
+  },
+  {
+   "firstInProcess": true,
+   "host": "keyboard",
+   "i": 0,
+   "kind": "request",
+   "lang": "de",
+   "mem": {
+    "availableMiB": 163.4,
+    "footprintMiB": 13.6,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.4
+   },
+   "ms": 4237,
+   "ok": true,
+   "output": "Sure, here is the cleaned text:\n\nAlso, I wanted to just say that the meeting tomorrow at 3 PM is happening and please bring the documents with you.",
+   "pid": 57967,
+   "processAgeS": 106.1,
+   "usedPrewarmedSession": true,
+   "windowMinAvailableMiB": 163,
+   "windowPeakFootprintMiB": 14,
+   "windowSamples": 829
+  },
+  {
+   "firstInProcess": false,
+   "host": "keyboard",
+   "i": 1,
+   "kind": "request",
+   "lang": "en",
+   "mem": {
+    "availableMiB": 163.4,
+    "footprintMiB": 13.6,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.4
+   },
+   "ms": 1255,
+   "ok": true,
+   "output": "We should move the deployment to Friday because the tests are still flaky on main.",
+   "pid": 57967,
+   "processAgeS": 107.4,
+   "usedPrewarmedSession": false,
+   "windowMinAvailableMiB": 163,
+   "windowPeakFootprintMiB": 14,
+   "windowSamples": 251
+  },
+  {
+   "firstInProcess": false,
+   "host": "keyboard",
+   "i": 2,
+   "kind": "request",
+   "lang": "de",
+   "mem": {
+    "availableMiB": 163.3,
+    "footprintMiB": 13.7,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.3
+   },
+   "ms": 2354,
+   "ok": true,
+   "output": "Sure, here is the cleaned text:\n\nAlso, I wanted to just say that the meeting tomorrow at 3 PM is happening and please bring the documents with you.",
+   "pid": 57967,
+   "processAgeS": 109.7,
+   "usedPrewarmedSession": false,
+   "windowMinAvailableMiB": 163.3,
+   "windowPeakFootprintMiB": 13.7,
+   "windowSamples": 463
+  },
+  {
+   "firstInProcess": false,
+   "host": "keyboard",
+   "i": 3,
+   "kind": "request",
+   "lang": "en",
+   "mem": {
+    "availableMiB": 163.3,
+    "footprintMiB": 13.7,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.3
+   },
+   "ms": 1339,
+   "ok": true,
+   "output": "We should move the deployment to Friday because the tests are still flaky on main.",
+   "pid": 57967,
+   "processAgeS": 111.1,
+   "usedPrewarmedSession": false,
+   "windowMinAvailableMiB": 163.1,
+   "windowPeakFootprintMiB": 13.9,
+   "windowSamples": 253
+  },
+  {
+   "firstInProcess": false,
+   "host": "keyboard",
+   "i": 4,
+   "kind": "request",
+   "lang": "de",
+   "mem": {
+    "availableMiB": 163.3,
+    "footprintMiB": 13.7,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.3
+   },
+   "ms": 2368,
+   "ok": true,
+   "output": "Sure, here is the cleaned text:\n\nAlso, I wanted to just say that the meeting tomorrow at 3 PM is happening and please bring the documents with you.",
+   "pid": 57967,
+   "processAgeS": 113.4,
+   "usedPrewarmedSession": false,
+   "windowMinAvailableMiB": 163.3,
+   "windowPeakFootprintMiB": 13.7,
+   "windowSamples": 454
+  },
+  {
+   "host": "keyboard",
+   "kind": "done",
+   "mem": {
+    "availableMiB": 163.4,
+    "footprintMiB": 13.6,
+    "impliedLimitMiB": 177,
+    "lifetimePeakMiB": 14,
+    "limitRemainingMiB": 163.4
+   },
+   "pid": 57967,
+   "processAgeS": 116.4,
+   "settleS": 3,
+   "windowMinAvailableMiB": 163.3,
+   "windowPeakFootprintMiB": 13.7,
+   "windowSamples": 601
+  }
+ ]
+}

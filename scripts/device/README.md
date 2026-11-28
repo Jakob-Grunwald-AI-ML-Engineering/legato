@@ -125,7 +125,7 @@ Live dictation (`As you speak`) appends speech at the user caret. Revisions and 
 
 ```bash
 ctl=scripts/device/ctl.sh
-$ctl send dictation-debug-model sonnet                   # cleanup model (App Group): haiku | sonnet
+$ctl send dictation-debug-model sonnet                   # cleanup engine (App Group): haiku | sonnet | on-device
 $ctl send dictation-debug-mode live                      # the setting (App Group); `onStop`, `afterPause` for the others
 id=$($ctl send dictation-debug-replay replay.json 1)     # <file> [speed] [pcm-file]; speed 2 replays twice as fast
 $ctl wait "$id"                                          # accepted at once; `control.done` follows when the take is written

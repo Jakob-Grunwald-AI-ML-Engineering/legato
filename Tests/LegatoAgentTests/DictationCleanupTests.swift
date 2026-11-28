@@ -368,7 +368,8 @@ private final class CapturingMessages: MessagesStreaming {
     #expect(line.status == .cleaned)
 }
 
-/// The eval's outputs against the send guard (`scripts/dev/cleanup-eval`): run with LEGATO_CLEANUP_EVAL_RESULTS set to its results file.
+/// The eval's outputs against the guard (`scripts/dev/cleanup-eval`): run with LEGATO_CLEANUP_EVAL_RESULTS set to its
+/// `guard-check.json`. Configs named `send:<engine>` are judged with the send guard, the rest with the line guard.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["LEGATO_CLEANUP_EVAL_RESULTS"] != nil))
 func cleanupEvalOutputsPassTheGuard() throws {
     let url = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LEGATO_CLEANUP_EVAL_RESULTS"]!)
@@ -384,4 +385,22 @@ func cleanupEvalOutputsPassTheGuard() throws {
             print("cleanup-eval guard \(accepted ? "accepts" : "REJECTS") \(config) \(id)")
         }
     }
+}
+
+@Test func theGuardsRejectATranslationOrALeadInAndKeepMixedSpeech() {
+    let german = "wir treffen uns morgen um halb zehn im café am marktplatz und gehen danach ins kino"
+    let english = "We will meet tomorrow at half past nine in the café on the market square and then go to the cinema."
+    #expect(!DictationCleanupGuard.accepts(raw: german, cleaned: english), "A translation is no cleanup")
+    #expect(!DictationCleanupGuard.accepts(raw: german, cleaned: english, style: .send), "Not in a send either")
+    #expect(DictationCleanupGuard.accepts(raw: german + " übersetz das ins englische", cleaned: english, style: .send), "Unless asked for")
+    #expect(DictationCleanupGuard.accepts(raw: german, cleaned: english, style: .send, instructions: "in English please"))
+    #expect(!DictationTakeGuard.accepts(raw: german + " " + german, cleaned: english + " " + english))
+    let cleaned = "Wir treffen uns morgen um halb zehn im Café am Marktplatz und gehen danach ins Kino."
+    #expect(DictationCleanupGuard.accepts(raw: german, cleaned: cleaned))
+    #expect(!DictationCleanupGuard.accepts(raw: german, cleaned: "Sure, here is the cleaned text: " + cleaned, style: .send))
+    #expect(!DictationTakeGuard.accepts(raw: german, cleaned: "Hier ist der bereinigte Text:\n\n" + cleaned))
+    #expect(DictationCleanupGuard.accepts(raw: "here is the plan: we ship on friday and test on monday",
+                                          cleaned: "Here is the plan: we ship on Friday and test on Monday."), "A lead-in the speaker said stays")
+    #expect(DictationCleanupGuard.accepts(raw: "the call is um halb drei right so we can review the pull request",
+                                          cleaned: "The call is um halb drei, right? So we can review the pull request."), "Mixed speech is no translation")
 }

@@ -45,6 +45,8 @@ import LegatoVocabulary
     /// with every new notice so the same text can show again.
     public private(set) var dictationNotice: String?
     public private(set) var dictationNoticeID = 0
+    /// Shows a notice in the keyboard's word row from outside the tap (the pipeline's cleanup notice).
+    public func showNotice(_ text: String) { dictationNotice = text; dictationNoticeID += 1 }
     public private(set) var previewInstructionReadyID: String?
     public var previewInstruction: DictationStatus.PreviewInstruction? { speechRoute.previewInstruction }
     @ObservationIgnored private var temporaryPreviewMic: KeyboardRequest.PreviewHold?

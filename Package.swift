@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "LegatoVoiceIdentity", targets: ["LegatoVoiceIdentity"]),
         .library(name: "LegatoSoniox", targets: ["LegatoSoniox"]),
         .library(name: "LegatoAgent", targets: ["LegatoAgent"]),
+        .library(name: "LegatoOnDevice", targets: ["LegatoOnDevice"]),
         .library(name: "LegatoRoom", targets: ["LegatoRoom"]),
         .library(name: "LegatoComposerDoc", targets: ["LegatoComposerDoc"]),
         .library(name: "LegatoDevHarness", targets: ["LegatoDevHarness"]),
@@ -31,6 +32,10 @@ let package = Package(
         .target(name: "LegatoComposerDoc"),
         .target(name: "LegatoAgent", dependencies: ["LegatoClaude", "LegatoRoom", "LegatoComposerDoc"], resources: [.copy("Prompts")]),
         .testTarget(name: "LegatoAgentTests", dependencies: ["LegatoAgent", "LegatoClaude", "LegatoRoom", "LegatoComposerDoc"]),
+        // On-device dictation cleanup (Apple Foundation Models, a system framework). Linked by the apps through
+        // LegatoAppServices; never by the keyboard extension.
+        .target(name: "LegatoOnDevice", dependencies: ["LegatoAgent"]),
+        .testTarget(name: "LegatoOnDeviceTests", dependencies: ["LegatoOnDevice", "LegatoAgent"]),
         .target(name: "LegatoRoom", dependencies: ["LegatoComposerDoc"]),
         .target(name: "LegatoDevHarness"),
         .testTarget(name: "LegatoDevHarnessTests", dependencies: ["LegatoDevHarness"]),
@@ -43,7 +48,7 @@ let package = Package(
         .testTarget(name: "LegatoVocabularyTests", dependencies: ["LegatoVocabulary"]),
         .target(name: "LegatoAudio", dependencies: ["LegatoCore", "LegatoAudioBridge"]),
         .testTarget(name: "LegatoAudioTests", dependencies: ["LegatoAudio", "LegatoCore", "LegatoAudioBridge"]),
-        .target(name: "LegatoAppServices", dependencies: ["LegatoVoiceIdentity", "LegatoCore", "LegatoVocabulary", "LegatoAudio", "LegatoRoom", "LegatoSoniox", "LegatoClaude", "LegatoAgent", "LegatoComposerDoc", "LegatoMeetings", "LegatoKeyboardCore", .target(name: "LegatoMac", condition: .when(platforms: [.macOS]))]),
+        .target(name: "LegatoAppServices", dependencies: ["LegatoVoiceIdentity", "LegatoCore", "LegatoVocabulary", "LegatoAudio", "LegatoRoom", "LegatoSoniox", "LegatoClaude", "LegatoAgent", "LegatoOnDevice", "LegatoComposerDoc", "LegatoMeetings", "LegatoKeyboardCore", .target(name: "LegatoMac", condition: .when(platforms: [.macOS]))]),
         .testTarget(name: "LegatoAppServicesTests", dependencies: ["LegatoAppServices", "LegatoCore", "LegatoVocabulary", "LegatoMeetings", .target(name: "LegatoMac", condition: .when(platforms: [.macOS])), "LegatoKeyboardCore"]),
         .target(name: "LegatoMac", dependencies: ["LegatoCore", "LegatoKeyboardCore"]),
         .testTarget(name: "LegatoMacTests", dependencies: ["LegatoMac", "LegatoCore"]),

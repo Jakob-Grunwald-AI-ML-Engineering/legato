@@ -1,0 +1,274 @@
+import Foundation
+import LegatoAgent
+import LegatoClaude
+import LegatoOnDevice
+
+/// `cleanup-eval run` sends every fixture through the app's real cleaners and reports quality and latency per engine;
+/// `cleanup-eval prompt-size` measures the on-device prompt against the model's context window. See README.md.
+@main
+struct CleanupEval {
+    static func main() async {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        var arguments = Array(CommandLine.arguments.dropFirst())
+        let command = arguments.isEmpty ? "help" : arguments.removeFirst()
+        do {
+            let options = try Options(arguments)
+            switch command {
+            case "run": try await run(options)
+            case "prompt-size": try await promptSize(options)
+            default: print(usage)
+            }
+        } catch {
+            FileHandle.standardError.write(Data("cleanup-eval: \(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static let usage = """
+    cleanup-eval run [--engines haiku,sonnet,on-device] [--splits dev,heldout,send] [--modes line,take]
+                     [--env-file PATH] [--out DIR] [--limit N]
+    cleanup-eval prompt-size [--out DIR]
+    """
+
+    struct Options {
+        var engines = ["haiku", "sonnet", "on-device"]
+        var splits = ["dev", "heldout", "send"]
+        var modes = ["line", "take"]
+        var envFile: String?
+        var out = "results"
+        var limit: Int?
+        init(_ arguments: [String]) throws {
+            var rest = arguments[...]
+            func list(_ value: String) -> [String] { value.split(separator: ",").map(String.init) }
+            while let flag = rest.popFirst() {
+                guard let value = rest.popFirst() else { throw EvalError("\(flag) needs a value") }
+                switch flag {
+                case "--engines": engines = list(value)
+                case "--splits": splits = list(value)
+                case "--modes": modes = list(value)
+                case "--env-file": envFile = value
+                case "--out": out = value
+                case "--limit": limit = Int(value)
+                default: throw EvalError("unknown option \(flag)")
+                }
+            }
+        }
+    }
+
+    // MARK: Engines
+
+    /// `ANTHROPIC_API_KEY` from the environment or the env file (the key is never printed).
+    static func anthropicKey(_ options: Options) throws -> String {
+        if let key = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !key.isEmpty { return key }
+        guard let path = options.envFile else { throw EvalError("set ANTHROPIC_API_KEY or pass --env-file") }
+        for line in try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "ANTHROPIC_API_KEY" {
+                return parts[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            }
+        }
+        throw EvalError("no ANTHROPIC_API_KEY in \(path)")
+    }
+
+    static func cleaner(_ engine: String, options: Options, sizes: SizeLog) throws -> any SentenceCleaning {
+        switch engine {
+        case "haiku", "sonnet":
+            let key = try anthropicKey(options)
+            let model: ModelChoice = engine == "haiku" ? .haiku : .sonnet
+            return SentenceCleanupClient(client: MessagesStream(keyStore: InMemoryAPIKeyStore(apiKey: key)), model: { model })
+        case "on-device":
+            let model = SystemOnDeviceModel()
+            if case .unavailable(let reason) = model.availability { throw EvalError("on-device unavailable: \(reason.text)") }
+            return OnDeviceSentenceCleaner(model: model, onPromptSize: { await sizes.add($0) })
+        default: throw EvalError("unknown engine \(engine)")
+        }
+    }
+
+    // MARK: Run
+
+    struct RunRecord: Codable {
+        var engine: String, mode: String, split: String
+        var results: [CleanupCaseResult]
+    }
+
+    static func run(_ options: Options) async throws {
+        let out = URL(fileURLWithPath: options.out, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var fixtures: [String: [CleanupFixture]] = [:]
+        for split in options.splits {
+            let all = try CleanupFixtures.load(split)
+            fixtures[split] = options.limit.map { Array(all.prefix($0)) } ?? all
+        }
+        var records: [RunRecord] = []
+        let sizes = SizeLog()
+        // On-device latency depends on what else runs (the model shares the GPU and Neural Engine): record the load.
+        let loadBefore = loadAverage()
+        for engine in options.engines {
+            let cleaner = try cleaner(engine, options: options, sizes: sizes)
+            var cold = true
+            for split in options.splits {
+                // The `send` split is the iPhone's staged send (#316); the others run the Mac's line and take cleanup.
+                let modes = split == "send" ? ["send"] : options.modes
+                for mode in modes {
+                    var results: [CleanupCaseResult] = []
+                    for (index, fixture) in (fixtures[split] ?? []).enumerated() {
+                        let result = await clean(fixture, index: index, mode: mode, with: cleaner, cold: cold)
+                        if cold {
+                            cold = false
+                            // The app warms at the start of a take; the rest of the run is warm.
+                            await cleaner.warmDictation(.line); await cleaner.warmDictation(.send); await cleaner.warmDictationTake()
+                        }
+                        results.append(result)
+                        let mark = result.failure.map { "FAILED(\($0))" } ?? (result.guardAccepted ? "ok" : "REJECTED")
+                        print("\(engine) \(mode) \(split) \(fixture.name): \(result.latencyMs) ms \(mark)")
+                    }
+                    records.append(.init(engine: engine, mode: mode, split: split, results: results))
+                }
+            }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try encoder.encode(records).write(to: out.appending(path: "results.json"))
+        try guardCheck(records).write(to: out.appending(path: "guard-check.json"))
+        let report = markdown(records, sizes: await sizes.all)
+            + "\nLoad average (1 min) at start \(loadBefore), at end \(loadAverage()).\n"
+        try Data(report.utf8).write(to: out.appending(path: "report.md"))
+        print("\n" + report)
+    }
+
+    static func clean(_ fixture: CleanupFixture, index: Int, mode: String, with cleaner: any SentenceCleaning, cold: Bool) async -> CleanupCaseResult {
+        let started = ContinuousClock.now
+        var output: String?, failure: String?
+        // A take waits `DictationTakeLimits.timeout`; the Mac's live sentences and the iPhone's staged send wait 6 s
+        // (`DictationPipeline.liveTimeout`) before the raw text stands.
+        let timeout = mode == "take" ? DictationTakeLimits.timeout(characters: fixture.input.count) : .seconds(6)
+        do {
+            switch mode {
+            case "take":
+                output = try await cleaner.cleanTake(.init(takeID: "eval-\(fixture.name)", text: fixture.input, vocabulary: fixture.vocabulary))
+            default:
+                let style: DictationCleanupStyle = mode == "send" ? .send : .line
+                output = try await cleaner.clean(.init(sentenceID: "eval-\(fixture.name)", sequence: index, text: fixture.input,
+                                                       vocabulary: fixture.vocabulary, dictation: .init(style: style))).text
+            }
+        } catch {
+            failure = describe(error)
+        }
+        let parts = started.duration(to: .now).components
+        let ms = Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
+        var accepted = false
+        if let output {
+            switch mode {
+            case "take": accepted = DictationTakeGuard.accepts(raw: fixture.input, cleaned: output)
+            case "send": accepted = DictationCleanupGuard.accepts(raw: fixture.input, cleaned: output, style: .send)
+            default: accepted = DictationCleanupGuard.accepts(raw: fixture.input, cleaned: output, style: .line)
+            }
+        }
+        let landed = accepted ? output ?? fixture.input : fixture.input
+        let timeoutMs = Int(timeout.components.seconds * 1000)
+        return .init(fixture: fixture.name, input: fixture.input, output: output, landed: landed, guardAccepted: accepted, failure: failure,
+                     latencyMs: ms, cold: cold, overTimeout: ms > timeoutMs, score: CleanupScorer.score(output: landed, fixture: fixture))
+    }
+
+    static func describe(_ error: any Error) -> String {
+        if let error = error as? OnDeviceCleanupError { return "onDevice.\(error.code)" }
+        if let error = error as? SentenceCleanupError { return "\(error)" }
+        if let error = error as? MessagesStreamError {
+            if case .http(let status, _) = error { return "http\(status)" }
+            return "\(error)".prefix(40).description
+        }
+        return String(describing: type(of: error))
+    }
+
+    /// The shape `cleanupEvalOutputsPassTheGuard` (LegatoAgentTests) reads with `LEGATO_CLEANUP_EVAL_RESULTS`.
+    static func guardCheck(_ records: [RunRecord]) throws -> Data {
+        var samples: [String: [String: Any]] = [:]
+        for record in records {
+            for result in record.results {
+                guard let output = result.output else { continue }
+                var entry = samples[result.fixture] ?? ["sample": ["text": result.input], "outputs": [String: Any]()]
+                var outputs = entry["outputs"] as? [String: Any] ?? [:]
+                outputs["\(record.mode):\(record.engine)"] = ["text": output]
+                entry["outputs"] = outputs
+                samples[result.fixture] = entry
+            }
+        }
+        return try JSONSerialization.data(withJSONObject: ["samples": samples], options: [.prettyPrinted, .sortedKeys])
+    }
+
+    static func markdown(_ records: [RunRecord], sizes: [OnDevicePromptSize]) -> String {
+        func percent(_ value: Double?) -> String { value.map { String(format: "%.1f%%", $0 * 100) } ?? "–" }
+        var lines = [
+            "| engine | mode | split | n | pass | must-contain | violations | guard rejected | failed | WER | cased WER | p50 ms | p95 ms | cold ms | over timeout |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        ]
+        for record in records {
+            let s = CleanupSummary(record.results)
+            lines.append("| \(record.engine) | \(record.mode) | \(record.split) | \(s.fixtures) | \(s.passed) | \(percent(s.mustContainRecall)) "
+                + "| \(s.violations) | \(s.guardRejections) | \(s.failures) | \(percent(s.wer)) | \(percent(s.casedWer)) "
+                + "| \(s.p50Ms) | \(s.p95Ms) | \(s.coldMs.map(String.init) ?? "–") | \(s.overTimeout) |")
+        }
+        if !sizes.isEmpty {
+            lines.append("")
+            lines.append("On-device prompt sizes (instructions + prompt + schema; reply reserved separately), tokens:")
+            for kind in Set(sizes.map(\.kind)).sorted() {
+                let rows = sizes.filter { $0.kind == kind }
+                let prompt = rows.map(\.promptTokens).sorted(), total = rows.map { $0.promptTokens + $0.replyTokens }.sorted()
+                lines.append("- \(kind): prompt p50 \(CleanupSummary.percentile(prompt, 0.5)), max \(prompt.last ?? 0); prompt + reply max \(total.last ?? 0) of \(rows.first?.contextSize ?? 0); "
+                    + "\(rows.filter(\.droppedContext).count) dropped context, \(rows.filter { !$0.fits }.count) did not fit; "
+                    + (rows.allSatisfy(\.measured) ? "counted by the model" : "estimated"))
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    // MARK: Prompt size
+
+    /// The on-device prompt at its fullest as the app builds it: five recent takes, 600 characters of field text,
+    /// 40 vocabulary terms and three reviewed examples; lines with two previous lines. Counted by the model.
+    static func promptSize(_ options: Options) async throws {
+        let model = SystemOnDeviceModel()
+        let vocabulary = (1...40).map { "Term\($0)" }
+        let examples = (1...3).map { CleanupPersonalization.Example(before: "legato app number \($0) is ready", after: "Legato app #\($0) is ready.") }
+        let context = CleanupPersonalization(vocabulary: vocabulary, examples: examples)
+        let field = String(String(repeating: "Wir haben das gestern besprochen und die Punkte notiert. ", count: 12).suffix(600))
+        let take = "also ich wollte noch sagen dass wir das release auf donnerstag verschieben und die tests vorher laufen lassen"
+        let recent = (1...5).map { _ in RecentTake(raw: take, cleaned: "Also, ich wollte noch sagen, dass wir das Release auf Donnerstag verschieben.", wasCleaned: true, date: .now) }
+        var rows: [String] = ["context window: \(model.contextSize) tokens"]
+        for (name, style) in [("line", DictationCleanupStyle.line), ("send", .send)] {
+            let empty = try DictationCleanupPrompt.line(.init(sentenceID: "s", sequence: 0, text: take, vocabulary: [], dictation: .init(style: style)), context: .init())
+            let full = try DictationCleanupPrompt.line(.init(sentenceID: "s", sequence: 0, text: take, vocabulary: vocabulary,
+                dictation: .init(previousLines: [take, take], textBeforeCursor: field, style: style)), context: context)
+            let a = await model.lineTokens(instructions: empty.system, prompt: empty.user)
+            let b = await model.lineTokens(instructions: full.system, prompt: full.user)
+            rows.append("\(name): bare \(a.tokens), full context + personalization \(b.tokens) (\(b.measured ? "counted" : "estimated"))")
+        }
+        let bare = try DictationCleanupPrompt.take(.init(takeID: "t", text: take), context: .init())
+        let full = try DictationCleanupPrompt.take(.init(takeID: "t", text: take, vocabulary: vocabulary, recentTakes: recent, textBeforeCursor: field), context: context)
+        let a = await model.takeTokens(instructions: bare.system, prompt: bare.user)
+        let b = await model.takeTokens(instructions: full.system, prompt: full.user)
+        rows.append("take: bare \(a.tokens), five recent takes + field + personalization \(b.tokens) (\(b.measured ? "counted" : "estimated"))")
+        let instructions = await model.takeTokens(instructions: DictationCleanupPrompt.takeSystem, prompt: "")
+        rows.append("take instructions alone: \(instructions.tokens)")
+        let report = rows.joined(separator: "\n") + "\n"
+        print(report)
+        let out = URL(fileURLWithPath: options.out, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try Data(report.utf8).write(to: out.appending(path: "prompt-size.txt"))
+    }
+}
+
+func loadAverage() -> String {
+    var loads = [Double](repeating: 0, count: 3)
+    return getloadavg(&loads, 3) > 0 ? String(format: "%.1f", loads[0]) : "?"
+}
+
+actor SizeLog {
+    private(set) var all: [OnDevicePromptSize] = []
+    func add(_ size: OnDevicePromptSize) { all.append(size) }
+}
+
+struct EvalError: Error, CustomStringConvertible {
+    var description: String
+    init(_ description: String) { self.description = description }
+}

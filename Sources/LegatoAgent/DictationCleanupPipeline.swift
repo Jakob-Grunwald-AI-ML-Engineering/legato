@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// A dictated line ready to type: the cleaned text, or the raw line when cleanup failed, timed out or was rejected.
 public struct DictationCleanedLine: Sendable, Equatable {
@@ -66,8 +67,12 @@ public enum DictationCleanupGuard {
         prepositionalUm(raw) == 0 || prepositionalUm(cleaned) > 0
     }
 
-    public static func accepts(raw: String, cleaned: String, style: DictationCleanupStyle = .line) -> Bool {
+    /// `instructions`: the speaker's explicit direction for a staged send (it may ask for another language).
+    public static func accepts(raw: String, cleaned: String, style: DictationCleanupStyle = .line, instructions: String? = nil) -> Bool {
         if cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !cleaned.contains(where: \.isNewline) { return acceptsDrop(raw: raw) }
+        // Whatever the style: no preface a model wrote around the text, and the speaker's language unless asked otherwise.
+        guard !addsPreface(raw: raw, cleaned: cleaned) else { return false }
+        guard keepsLanguage(raw: raw, cleaned: cleaned) || (style == .send && requestsLanguage(raw + " " + (instructions ?? ""))) else { return false }
         if style == .send { return true }
         let source = tokens(raw), result = tokens(cleaned)
         guard keepsPrepositions(raw: raw, cleaned: cleaned) else { return false }
@@ -85,6 +90,41 @@ public enum DictationCleanupGuard {
     }
     static func tokens(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    /// Words a model's lead-in uses ("Sure, here is the cleaned text:", "Hier ist der bereinigte Text:").
+    private static let prefaceMarkers = ["here is", "here's", "here are", "hier ist", "hier sind", "cleaned", "corrected",
+                                         "bereinigt", "korrigiert", "sure", "certainly", "of course", "gerne", "natürlich"]
+    /// Whether the result opens with a lead-in the speaker did not say: a first clause ending in a colon (within the first
+    /// 100 characters, before any line break) that holds a lead-in word absent from the raw text.
+    public static func addsPreface(raw: String, cleaned: String) -> Bool {
+        let head = cleaned.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100)
+        guard let colon = head.firstIndex(of: ":") else { return false }
+        let lead = head[..<colon]
+        guard !lead.contains(where: \.isNewline) else { return false }
+        let clause = lead.lowercased(), said = raw.lowercased()
+        return prefaceMarkers.contains { clause.contains($0) && !said.contains($0) }
+    }
+
+    /// Whether the result is still in the speaker's language. Judged only when both texts have at least five words and
+    /// the recognizer is sure of both (mixed German and English rarely is): a confident change of language is a translation.
+    public static func keepsLanguage(raw: String, cleaned: String) -> Bool {
+        guard tokens(raw).count >= 5, tokens(cleaned).count >= 5,
+              let said = dominantLanguage(raw), let written = dominantLanguage(cleaned) else { return true }
+        return said == written
+    }
+    /// The recognizer's language when it is at least 90% sure.
+    static func dominantLanguage(_ text: String) -> NLLanguage? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let (language, probability) = recognizer.languageHypotheses(withMaximum: 1).first, probability >= 0.9 else { return nil }
+        return language
+    }
+    /// A spoken or explicit request for another language ("translate", "auf Englisch", "in German").
+    static func requestsLanguage(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return ["translat", "übersetz", "auf englisch", "auf deutsch", "in english", "in german", "into english", "into german"]
+            .contains { lower.contains($0) }
     }
     /// At most half of the longer text differs (Levenshtein distance).
     private static func resembles(_ a: String, _ b: String) -> Bool {
@@ -242,6 +282,7 @@ public actor DictationCleanupPipeline {
     private enum Outcome { case cleaned(String, CleanupMetrics?), failed(String), timedOut }
     private static func describe(_ error: any Error) -> String {
         if let known = error as? SentenceCleanupError { return "\(known)" }
+        if let onDevice = error as? OnDeviceCleanupError { return "onDevice.\(onDevice.code)" }
         return String(describing: type(of: error)) + ((error as NSError).code != 0 ? "#\((error as NSError).code)" : "")
     }
     private static func race(cleaner: any SentenceCleaning, timeout: Duration, input: SentenceCleanupInput,
@@ -276,7 +317,7 @@ public actor DictationCleanupPipeline {
         switch outcome {
         case .cleaned(let text, _) where !line.allowsEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !text.contains(where: \.isNewline):
             result = .init(sequence: line.sequence, lineID: line.lineID, raw: line.raw, text: line.raw, status: .raw, reason: "failed", detail: "\(SentenceCleanupError.invalidText)")
-        case .cleaned(let text, _) where DictationCleanupGuard.accepts(raw: line.raw, cleaned: text, style: style):
+        case .cleaned(let text, _) where DictationCleanupGuard.accepts(raw: line.raw, cleaned: text, style: style, instructions: line.instructions):
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !text.contains(where: \.isNewline) ? "" : text
             result = .init(sequence: line.sequence, lineID: line.lineID, raw: line.raw, text: text, status: .cleaned, reason: nil)
         case .cleaned: result = .init(sequence: line.sequence, lineID: line.lineID, raw: line.raw, text: line.raw, status: .raw, reason: "rejected")

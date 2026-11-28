@@ -43,7 +43,9 @@ public enum DictationTakeGuard {
         let source = tokens(raw), result = tokens(cleaned)
         // A take is never dropped whole (only a live unit may be).
         guard !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        guard DictationCleanupGuard.keepsPrepositions(raw: raw, cleaned: cleaned) else { return false }
+        guard DictationCleanupGuard.keepsPrepositions(raw: raw, cleaned: cleaned),
+              !DictationCleanupGuard.addsPreface(raw: raw, cleaned: cleaned),
+              DictationCleanupGuard.keepsLanguage(raw: raw, cleaned: cleaned) else { return false }
         // Short takes: the per-line limits fit.
         guard source.count > 12 else { return DictationCleanupGuard.accepts(raw: raw, cleaned: cleaned) }
         guard !cleaned.isEmpty, cleaned.count <= raw.count * 3 / 2 + 64 else { return false }
@@ -72,7 +74,7 @@ public enum DictationTakeCleanupResult: Sendable, Equatable {
     case cleaned(String)
     /// Both attempts failed, timed out or were rejected; `reason` names the last (`failed`, `timeout`, `rejected`).
     case failed(reason: String)
-    /// No Claude key: nothing to retry, the raw text goes in as heard.
+    /// No Claude key, or on-device cleanup could not run (`OnDeviceCleanupError`): nothing to retry, the raw text goes in as heard.
     case unavailable
 }
 
@@ -116,7 +118,8 @@ public struct DictationTakeCleaner: Sendable {
             case .failed(let why):
                 reason = why
                 if seen.value { return (.failed(reason: reason), false) }
-            case .unavailable: return (.unavailable, false)
+            // Text already streamed is in the field: the caller's failed state takes it back (Retry / Insert as-is).
+            case .unavailable: return seen.value ? (.failed(reason: "unavailable"), false) : (.unavailable, false)
             }
         }
         return (.failed(reason: reason), false)
@@ -166,6 +169,8 @@ public struct DictationTakeCleaner: Sendable {
             group.addTask {
                 do { return .cleaned(try await operation()) }
                 catch MessagesStreamError.missingKey { return .unavailable }
+                // On-device cleanup that cannot run (or declined) is not retried: the raw text goes in with its notice.
+                catch is OnDeviceCleanupError { return .unavailable }
                 catch { return .failed("failed") }
             }
             group.addTask {

@@ -76,6 +76,9 @@ final class AppController {
         #if LEGATO_INTERNAL
         keyboardSession.instruction.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
         #endif
+        // On-device cleanup that could not run: the raw words went in, the keyboard's word row says why.
+        dictation.onCleanupNotice = { [keyboardSession] in keyboardSession.showNotice($0) }
+        ComposerWritingSettings.migrateLegacyKeys()
         holdActivity = HoldActivityPresenter(microphone: microphone, keyboard: keyboardSession)
         #if LEGATO_INTERNAL
         keyboardHost = IOSMeetingFixture.current == nil ? KeyboardLinkHost() : nil
