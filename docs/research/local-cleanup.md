@@ -103,6 +103,20 @@ All teachers kept the speaker's language in every returned text and wrote no lea
 
 **Best ~2B student: Gemma 4 E2B with the compact prompt.** 71.4 % / 70.2 % term recall (Haiku 76.2 % on lines), 96 of 96 outputs accepted, language always kept, no lead-in, WER 6.8 % / 6.9 %, p50 433 / 441 ms with the cached prefix, 2.7 s cold, 3.1 GiB peak on the Mac (2.3B effective, 5.1B total with per-layer embeddings). Qwen3.5-2B is the lighter alternative (1.7 GiB, p50 0.34 s) but 10–15 points weaker (60.9 % / 56.5 %) and unreliable on casing (cased WER 10–12 %). Google's Gemma 4 E2B card says Apache-2.0, while the mlx-community 4-bit conversion's card is tagged "gemma"; check that before redistributing converted or fine-tuned weights. Whether MLX-LM LoRA trains Gemma 4 E2B's per-layer-embedding architecture cleanly is unverified.
 
+### Student choice for the LoRA pilot, and the next candidates
+
+The pilot trains **Gemma 4 E2B** only. Three things make it the strongest phone-sized candidate: it has the best compact-prompt score of the ~2B models, its outputs pass the guards cleanly, and it answers in ~0.4 s with a cached prefix. It also tests the hardest question first. If tuning lifts a phone-sized model to Haiku, local cleanup can reach the iPhone. If it cannot, a larger model on the Mac remains.
+
+Caveats:
+- It has 5.1B total parameters and a 3.1 GiB peak, against Qwen3.5-2B's 1.7 GiB. Background memory limits on the iPhone may favour Qwen.
+- LoRA support in mlx-lm is unverified.
+- The licence tag of the conversion needs checking.
+
+Candidates kept for the next round (Jakob, 2026-11-28):
+- **Qwen3.5-4B, Mac-first.** Its base is already level with Haiku on lines (77.0 % vs 76.2 %). Plan one tuning run at the 2,000-example point to see whether it clears Haiku; that run is about 2–3 h at low priority (estimate). Mac-first is the more realistic path to shipping.
+- **Qwen3.5-2B, the second phone candidate.** It has the weakest base (60.9 % / 56.5 %), so the most headroom, and the smallest footprint (1.7 GiB, p50 0.34 s).
+- **Ministral 3 8B and Qwen3.5-9B** already exceed Haiku on lines untuned (84.7 % and 84.3 %). They are Mac-only (5.7–5.9 GiB).
+
 ### Bedrock tokens and cost (estimate)
 
 Prices are the standard on-demand rates from AWS's public price list (`offers/v1.0/aws/AmazonBedrock`, 2026-11-28). Kimi K3.1 is not listed; Kimi K3's global rate stands in. Bedrock reads Kimi's repeated prompt prefix from its own cache; the discounted cache-read rate is not in the price list, so cache reads are priced as full input here, an upper bound.
