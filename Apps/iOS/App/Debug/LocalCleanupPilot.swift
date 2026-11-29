@@ -176,15 +176,18 @@ enum LocalPilotSetting {
 /// Numbers only (never text): `Library/Caches/local-cleanup-calls.jsonl` in the App Group, plus the last 256 in memory.
 enum LocalPilotLog {
     private static let queue = DispatchQueue(label: "de.gruenwald.legato.local-cleanup.log", qos: .utility)
-    private static let lines = Mutex<[Data]>([])
+    /// The last 256 rows and how many were ever recorded (the ring drops the oldest).
+    private static let lines = Mutex<(rows: [Data], total: Int)>(([], 0))
     static var url: URL? { AppGroup.containerURL?.appending(path: "Library/Caches/local-cleanup-calls.jsonl") }
-    static var count: Int { lines.withLock { $0.count } }
+    /// Rows recorded so far: a position for `rows(after:)`.
+    static var count: Int { lines.withLock { $0.total } }
     static func recent(_ count: Int) -> [Any] {
-        lines.withLock { Array($0.suffix(count)) }.compactMap { try? JSONSerialization.jsonObject(with: $0) }
+        lines.withLock { Array($0.rows.suffix(count)) }.compactMap { try? JSONSerialization.jsonObject(with: $0) }
     }
-    /// The rows after the first `index` (the bridge's run command reads its own calls).
+    /// The rows recorded after position `index` that are still held (the bridge's run command reads its own calls).
     static func rows(after index: Int) -> [[String: Any]] {
-        lines.withLock { Array($0.dropFirst(index)) }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        lines.withLock { Array($0.rows.suffix(max(0, min($0.rows.count, $0.total - index)))) }
+            .compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
     static func record(_ event: String, _ fields: [String: Any]) {
         var row = fields
@@ -192,8 +195,9 @@ enum LocalPilotLog {
         row["t"] = ISO8601DateFormatter().string(from: Date())
         guard let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
         lines.withLock { lines in
-            lines.append(data)
-            if lines.count > 256 { lines.removeFirst(lines.count - 256) }
+            lines.rows.append(data)
+            lines.total += 1
+            if lines.rows.count > 256 { lines.rows.removeFirst(lines.rows.count - 256) }
         }
         guard let url else { return }
         queue.async {
