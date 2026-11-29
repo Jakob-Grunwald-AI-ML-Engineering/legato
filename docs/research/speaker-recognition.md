@@ -23,7 +23,7 @@ Research, 2026-11-28. Desk research only: nothing here was run on Legato audio. 
 
 Swapping the embedding model buys little: CAM++ (7.2M params, 0.65–0.73% EER on VoxCeleb1-O) is already near the best accuracy for its size ([3D-Speaker](https://github.com/modelscope/3D-Speaker)).
 
-**Shape for the user (as built, #350):** one voice; the profiles stay behind the scenes. A guided first setup (about a minute of reading in a quiet room), then named settings the user records in their own situations (Office, Train, In bed…), speaking as they naturally do there. Whispering is simply how someone speaks in the "In bed" setting, not a separate style. Legato keeps one profile per setting and mic, scores against all of them and takes the best match. Deleting the voice removes all of them.
+**Shape for the user (as built, #350):** one voice; the profiles stay behind the scenes. A guided first setup (about a minute of reading in a quiet room), then named settings the user records in their own situations (Office, Train, Whispering…), speaking as they naturally do there. "Whispering" is the one suggested setting named after how one speaks rather than where. Legato keeps one profile per setting and mic, scores against all of them and takes the best match. Deleting the voice removes all of them.
 
 ### Later, if the above falls short
 

@@ -295,7 +295,7 @@ private struct VoiceSettingsSection: View {
 
     var body: some View {
         @Bindable var enrollment = enrollment
-        let microphoneBusy: @MainActor () -> Bool = { controller.dictation.isActive || controller.meetings.isRecording }
+        let microphone = VoiceSetupMicrophone(busy: { controller.dictation.isActive || controller.meetings.isRecording })
         VStack(alignment: .leading, spacing: 20) {
             SettingsCard {
                 VStack(alignment: .leading, spacing: 14) {
@@ -306,7 +306,7 @@ private struct VoiceSettingsSection: View {
                     Text(enrollment.hasProfile ? VoiceSetupCopy.saved : VoiceSetupCopy.notSetUp)
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !enrollment.hasProfile {
-                        Button(VoiceSetupCopy.setupButton) { enrollment.startFirstSetup(microphoneBusy: microphoneBusy) }
+                        Button(VoiceSetupCopy.setupButton) { enrollment.startFirstSetup(access: microphone) }
                             .disabled(enrollment.isBusy).accessibilityIdentifier("settings.setUpVoice")
                     }
                     notice(.voice)
@@ -331,7 +331,7 @@ private struct VoiceSettingsSection: View {
                                         .buttonStyle(.borderless).help("Delete \(row.name)").accessibilityLabel("Delete \(row.name)")
                                         .disabled(enrollment.isBusy).accessibilityIdentifier("settings.deleteSetting.\(row.id)")
                                 }
-                                Button(VoiceSetupCopy.recordButton(row)) { enrollment.record(situationID: row.id, microphoneBusy: microphoneBusy) }
+                                Button(VoiceSetupCopy.recordButton(row)) { enrollment.record(situationID: row.id, access: microphone) }
                                     .controlSize(.small).disabled(enrollment.isBusy)
                                     .accessibilityIdentifier("settings.recordSetting.\(row.id)")
                             }

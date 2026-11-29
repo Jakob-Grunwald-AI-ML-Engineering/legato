@@ -109,7 +109,7 @@ public enum VoiceSetupCopy {
 
     // Why a recording failed.
     public static let microphonePermission = "Allow microphone access in system Settings, then try recording again."
-    public static let microphoneBusy = "Stop dictation, meetings and the held microphone before recording your voice."
+    public static let microphoneBusy = "Finish the dictation or meeting in progress, then record your voice."
     public static let interrupted = "The microphone stopped sending sound, so the recording ended. Check the microphone and try again."
     #if os(macOS)
     public static let noMicrophone = "No microphone could record. Connect one, or choose one under Dictation microphone, then try again."
