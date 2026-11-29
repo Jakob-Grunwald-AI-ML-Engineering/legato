@@ -34,7 +34,7 @@ struct SettingsView: View {
             }
             Section {
                 NavigationLink {
-                    BackgroundVoicesView(enrollment: enrollment, microphoneBusy: microphoneBusy)
+                    BackgroundVoicesView(enrollment: enrollment, microphone: voiceSetupMicrophone)
                 } label: {
                     LabeledContent("Background voices", value: onlyMyVoice ? "On" : enrollment.hasProfile ? "Off" : "Not set up")
                 }.accessibilityIdentifier("settings.backgroundVoicesLink")
@@ -152,9 +152,20 @@ struct SettingsView: View {
     private func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
-    private func microphoneBusy() -> Bool {
-        controller.meetings.isActive || controller.microphone.isArmed || controller.microphone.holdsWarmInput
-            || controller.microphone.isListening || controller.microphone.status == "starting"
+    /// A take or a meeting keeps the microphone; a microphone only held ready (the Live Activity's keep-ready lease)
+    /// is lent to the voice recording and held again afterwards.
+    private var voiceSetupMicrophone: VoiceSetupMicrophone {
+        let controller = controller
+        return VoiceSetupMicrophone(
+            busy: { controller.meetings.isActive || controller.microphone.isListening },
+            releaseHeld: {
+                let mic = controller.microphone
+                guard !controller.meetings.isActive, !mic.isListening,
+                      mic.isArmed || mic.holdsWarmInput || mic.status == "starting" else { return false }
+                await controller.releaseMicrophone()
+                return true
+            },
+            restoreHeld: { await controller.readyMicrophone() })
     }
 }
 
@@ -162,7 +173,7 @@ struct SettingsView: View {
 private struct BackgroundVoicesView: View {
     @Environment(\.scenePhase) private var scenePhase
     let enrollment: VoiceEnrollmentController
-    let microphoneBusy: @MainActor () -> Bool
+    let microphone: VoiceSetupMicrophone
     @AppStorage("voiceIsolation.enabled") private var onlyMyVoice = false
     @State private var addingSetting = false
     @State private var newSettingName = ""
@@ -179,7 +190,7 @@ private struct BackgroundVoicesView: View {
                 Text(enrollment.hasProfile ? VoiceSetupCopy.saved : VoiceSetupCopy.notSetUp)
                     .font(.callout).foregroundStyle(.secondary)
                 if !enrollment.hasProfile {
-                    Button(VoiceSetupCopy.setupButton) { enrollment.startFirstSetup(microphoneBusy: microphoneBusy) }
+                    Button(VoiceSetupCopy.setupButton) { enrollment.startFirstSetup(access: microphone) }
                         .disabled(enrollment.isBusy).accessibilityIdentifier("settings.setUpVoice")
                 }
                 notice(.voice)
@@ -193,7 +204,7 @@ private struct BackgroundVoicesView: View {
                                 Text(row.detail).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button(VoiceSetupCopy.recordButton(row)) { enrollment.record(situationID: row.id, microphoneBusy: microphoneBusy) }
+                            Button(VoiceSetupCopy.recordButton(row)) { enrollment.record(situationID: row.id, access: microphone) }
                                 .buttonStyle(.borderless).disabled(enrollment.isBusy)
                                 .accessibilityIdentifier("settings.recordSetting.\(row.id)")
                         }
