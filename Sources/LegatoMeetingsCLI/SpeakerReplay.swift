@@ -52,9 +52,9 @@ enum SpeakerReplay {
         let app = base.appendingPathComponent("de.gruenwald.legato.mac", isDirectory: true)
         let folders = ((try? fm.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? [])
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        let holds: (URL, String) -> Bool = { fm.fileExists(atPath: $0.appendingPathComponent($1).path) }
-        if holds(app, "profile.json") { return app }
-        return folders.first { holds($0, "profile.json") } ?? folders.first { holds($0, "CamPlusPlus_v2.mlmodelc") }
+        if VoiceIdentityService.hasStoredProfile(at: app) { return app }
+        return folders.first { VoiceIdentityService.hasStoredProfile(at: $0) }
+            ?? folders.first { fm.fileExists(atPath: $0.appendingPathComponent(VoiceIdentityService.modelName).path) }
             ?? VoiceIdentityService.defaultRoot
     }
 

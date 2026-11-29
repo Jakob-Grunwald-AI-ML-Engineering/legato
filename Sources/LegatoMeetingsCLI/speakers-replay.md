@@ -11,10 +11,10 @@ Options:
 
 - `--threshold <x>`: the cosine similarity at which two stretches count as one voice (default `SpeakerClustering.defaultThreshold`, 0.5).
 - `--no-profile`: ignores the voice profile. On a Mac meeting "Me" is then the one voice that is loud on the microphone.
-- `--voice-root <dir>`: where the CAM++ models and the profile are. The default is the Mac app's folder under `~/Library/Application Support/Legato/VoiceIdentity`, else the first folder there that has a profile.
+- `--voice-root <dir>`: where the voice model (`ReDimNet2B3.mlmodelc`) and the profile are. The default is the Mac app's folder under `~/Library/Application Support/Legato/VoiceIdentity`, else the first folder there that has a profile, else one that has the model. A profile from an earlier voice model is not compared until the app updates it (Settings → Voice → Update voice).
 - `--root <dir>`: the meetings folder used to resolve an id.
 
-The first run downloads the pinned segmentation model to `~/Library/Application Support/Legato/Models/pyannote-segmentation-3.0` and, if they are missing, the CAM++ models.
+The first run downloads the pinned segmentation model to `~/Library/Application Support/Legato/Models/pyannote-segmentation-3.0` and, if it is missing, the voice model.
 
 ## What it prints
 

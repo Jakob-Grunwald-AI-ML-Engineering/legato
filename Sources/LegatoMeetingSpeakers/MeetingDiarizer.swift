@@ -3,7 +3,7 @@ import LegatoMeetings
 import LegatoVoiceIdentity
 
 /// Who speaks when in a recorded meeting, from its mix: pyannote segmentation on overlapping 10 s windows finds up to
-/// three local speakers per window (overlap and short interjections included), a CAM++ embedding of each local speaker's
+/// three local speakers per window (overlap and short interjections included), a speaker embedding of each local speaker's
 /// solo speech says whose voice it is, and agglomerative clustering joins them into the meeting's voices.
 ///
 /// Local speakers with too little solo speech for a reliable embedding join the nearest voice that is not already
@@ -15,7 +15,8 @@ struct MeetingDiarizer {
         var windowStep: TimeInterval = 5
         /// Solo speech a local speaker needs for an embedding that may form a voice, seconds. An estimate.
         var reliableSeconds: TimeInterval = 1.5
-        /// Speech a local speaker needs to be embedded at all, seconds (CAM++ needs 0.35 s). An estimate.
+        /// Speech a local speaker needs to be embedded at all, seconds (the model needs 0.35 s,
+        /// `VoiceIdentityService.minimumSamples`). An estimate.
         var weakSeconds: TimeInterval = 0.4
         /// The most audio embedded per local speaker, seconds: bounds the run time.
         var embeddingSeconds: TimeInterval = 3

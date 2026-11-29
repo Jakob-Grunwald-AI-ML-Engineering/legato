@@ -59,7 +59,7 @@ let package = Package(
         // Meeting notes: a mixed-stream session, its store, recovery, summaries and export. Core only.
         .target(name: "LegatoMeetings", dependencies: ["LegatoCore"]),
         .testTarget(name: "LegatoMeetingsTests", dependencies: ["LegatoMeetings", "LegatoCore"], resources: [.copy("Fixtures")]),
-        // After a meeting: who spoke when, from the recording (pyannote segmentation + CAM++ on the device), and which voice is the user.
+        // After a meeting: who spoke when, from the recording (pyannote segmentation + ReDimNet2-B3 speaker embeddings on the device), and which voice is the user.
         .target(name: "LegatoMeetingSpeakers", dependencies: ["LegatoMeetings", "LegatoVoiceIdentity", "LegatoAudio", "LegatoCore"]),
         // `legato`: read-only meeting search for agents and scripts (CLI and MCP server). The Mac app bundles the executable.
         .target(name: "LegatoMeetingsCLI", dependencies: ["LegatoMeetings", "LegatoMeetingSpeakers", "LegatoVoiceIdentity", "LegatoCore"], exclude: ["speakers-replay.md"]),

@@ -104,7 +104,7 @@ public final class MeetingServices {
         self.speakerCleanup = speakerCleanup
     }
 
-    /// The speaker check of the apps: pyannote segmentation and CAM++ on the device, and the user's voice profile.
+    /// The speaker check of the apps: pyannote segmentation and speaker embeddings on the device, and the user's voice profile.
     public static var onDeviceSpeakerCleanup: any MeetingSpeakerCleaning { MeetingSpeakerCleanup() }
 
     private static let log = Logger(subsystem: "de.gruenwald.legato", category: "meetings")
