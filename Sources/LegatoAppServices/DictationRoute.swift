@@ -43,6 +43,9 @@ public struct DictationRouteLine: Sendable, Equatable {
     /// The stream reached a boundary of its own (`finalize`: a requested cut is through; `finished`: the stream ended).
     /// Every segment spoken before it has been received.
     func boundary(_ reason: String)
+    /// Diagnostics: the recognizer reported a pause (`endpoint`, or a `gap` between words), whether the activity gate admitted
+    /// it as a `boundary` and how long the audio had been quiet when it came. Defaults to nothing.
+    func pauseHeard(_ reason: String, admitted: Bool, quietSeconds: Double)
     /// Recent written takes, newest last, sent to Soniox as background text when a take starts.
     var backgroundText: String { get }
     /// Context available before any recognition from the new take.
@@ -59,6 +62,7 @@ public extension DictationRouteSink {
     func pauseTake() async { await finishTake() }
     func suspendTake() async { await pauseTake() }
     func boundary(_ reason: String) {}
+    func pauseHeard(_ reason: String, admitted: Bool, quietSeconds: Double) {}
 }
 
 /// Counts finalized lines and does nothing else (the default for sessions without a keyboard link).

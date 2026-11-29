@@ -96,6 +96,9 @@ public struct SpeechModeRouter: Sendable, Equatable {
         if reason == "finalize" || reason == "finished", let transition = router.boundary() { changed(transition) }
         if router.current == .dictation { dictation.boundary(reason) }
     }
+    func pauseHeard(_ reason: String, admitted: Bool, quietSeconds: Double) {
+        if router.current == .dictation { dictation.pauseHeard(reason, admitted: admitted, quietSeconds: quietSeconds) }
+    }
     /// A new keyboard session starts in dictation mode.
     func reset() async {
         resetRouter()

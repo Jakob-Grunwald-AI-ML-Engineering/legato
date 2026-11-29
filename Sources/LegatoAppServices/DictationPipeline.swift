@@ -339,6 +339,14 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         speculateOpenUnit()
     }
 
+    /// Counts only: each pause the recognizer reported during a staged run, whether it was admitted (only an admitted endpoint
+    /// starts a chunk pass) and how long the audio had been quiet then.
+    public func pauseHeard(_ reason: String, admitted: Bool, quietSeconds: Double) {
+        guard stagedLive, mode == .live, let run = liveRun, !run.complete else { return }
+        diagnostics?("live2.boundary", ["run": String(run.runID.prefix(8)), "reason": reason, "admitted": admitted,
+                                        "quietMs": Int((quietSeconds * 1000).rounded())])
+    }
+
     /// Fewer words than this are not worth a speculative request: a short unit is cheap to clean at the tap.
     public static let speculationMinWords = 4
     /// The text of the speculative request started for the open unit, and the start in progress (`submitLive` waits for it,
@@ -406,14 +414,18 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// An admitted pause of a chunk run: the valve freezes sentences so the window stays within the cap, then a pass cleans the
     /// open unit's raw words after the frozen ones and, when it lands, the preview shows it (`chunkLanded`). One pass at a time.
     private func chunkAtPause() {
-        guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete, sendCut == nil, previewHoldRunID == nil,
-              !run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough), let open = run.openWords,
-              let key = run.peekOpen()?.key else { return }
+        guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete else { return }
+        // Counts only: why an admitted pause started no pass.
+        func skip(_ reason: String) { diagnostics?("live2.chunk.skip", ["run": String(run.runID.prefix(8)), "guard": reason]) }
+        if sendCut != nil { return skip("sendCut") }
+        if previewHoldRunID != nil { return skip("previewHold") }
+        if run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough) { return skip("pendingPreview") }
+        guard let open = run.openWords, let key = run.peekOpen()?.key else { return skip("noOpenUnit") }
         var state = chunkState(for: run, start: open.start)
         defer { chunk = state }
-        guard state.running == nil else { state.again = true; return }
+        guard state.running == nil else { state.again = true; return skip("running") }
         let end = open.start + Self.wordCount(open.text)
-        guard let froze = state.unit.prepare(end: end) else { return }
+        guard let froze = state.unit.prepare(end: end) else { return skip("nothingNew") }
         if froze > 0 {
             diagnostics?("live2.chunk.valve", ["run": String(run.runID.prefix(8)), "frozen": froze, "words": end - state.unit.frozenEnd])
         }

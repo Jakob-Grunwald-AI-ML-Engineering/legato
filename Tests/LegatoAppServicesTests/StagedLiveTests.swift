@@ -330,6 +330,54 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         return String(Array(segment.text)[range])
     }
 
+    /// Every admitted pause of a long chunk take starts a pass, whatever came before in the run: passes that landed, a tap
+    /// whose draft the keyboard typed, a swipe-left whose undo window ended, a Stop and the next start.
+    @Test func chunkModeKeepsPassingAtEveryPauseAfterATapADiscardAndAResume() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        var sequence = 0
+        func speakAndPause(_ text: String) async throws {
+            let before = cleaner.count
+            await pipeline.receive(line(sequence, text)); sequence += 1
+            pipeline.boundary("endpoint")
+            try await until { cleaner.count == before + 1 }
+            #expect(cleaner.count == before + 1, "A pass at the pause after \"\(text)\"")
+        }
+        for text in ["we leave at five", "bring the charts", "and fuel for two days", "the forecast looks fine"] {
+            try await speakAndPause(text)
+        }
+        // A tap: the draft is cleaned and waits in the preview. Until the keyboard has typed it, a pause starts no pass and the
+        // log says why.
+        let skips = Mutex<[String]>([])
+        pipeline.diagnostics = { event, fields in
+            if event == "live2.chunk.skip", let reason = fields["guard"] as? String { skips.withLock { $0.append(reason) } }
+        }
+        await pipeline.sendNow(editPreview: true)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        let calls = cleaner.count
+        await pipeline.receive(line(sequence, "then we cross")); sequence += 1
+        pipeline.boundary("endpoint")
+        #expect(skips.withLock { $0 } == ["pendingPreview"] && cleaner.count == calls)
+        let snapshot = try #require(pipeline.liveRun?.snapshot)
+        pipeline.acknowledgeDelivery(.init(runID: snapshot.runID, version: snapshot.version, stats: .init(), delivered: true,
+                                           deliveredThrough: snapshot.segments.first?.id))
+        try await speakAndPause("to the island")
+        // A swipe left, and its undo window ends.
+        await pipeline.discardNow()
+        try await until { pipeline.liveRun?.snapshot.segments.last?.discarded == true }
+        try await until { pipeline.liveRun?.snapshot.segments.contains { $0.discarded == true } == false }
+        for text in ["no wait", "we stay one more night"] { try await speakAndPause(text) }
+        // A Stop, and the next start.
+        await pipeline.pauseTake()
+        try await until { pipeline.isPaused }
+        pipeline.beginTake()
+        for text in ["and leave on monday", "early in the morning"] { try await speakAndPause(text) }
+        try await until { pipeline.liveRun?.snapshot.segments.last?.text
+            == "No wait we stay one more night and leave on monday early in the morning." }
+        await pipeline.reset()
+    }
+
     /// The words in a pass shimmer until it lands: the whole window, not the frozen sentences, not words said meanwhile.
     @Test func chunkModeMarksTheWordsInAPassUntilItLands() async throws {
         let cleaner = Gated()
