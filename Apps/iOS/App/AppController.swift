@@ -76,6 +76,7 @@ final class AppController {
         #if LEGATO_INTERNAL
         keyboardSession.instruction.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
         #endif
+        ComposerWritingSettings.migrateLegacyKeys()
         holdActivity = HoldActivityPresenter(microphone: microphone, keyboard: keyboardSession)
         #if LEGATO_INTERNAL
         keyboardHost = IOSMeetingFixture.current == nil ? KeyboardLinkHost() : nil

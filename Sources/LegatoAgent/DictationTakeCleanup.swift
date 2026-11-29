@@ -43,7 +43,8 @@ public enum DictationTakeGuard {
         let source = tokens(raw), result = tokens(cleaned)
         // A take is never dropped whole (only a live unit may be).
         guard !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        guard DictationCleanupGuard.keepsPrepositions(raw: raw, cleaned: cleaned) else { return false }
+        guard DictationCleanupGuard.keepsPrepositions(raw: raw, cleaned: cleaned),
+              DictationCleanupGuard.drift(raw: raw, cleaned: cleaned) == nil else { return false }
         // Short takes: the per-line limits fit.
         guard source.count > 12 else { return DictationCleanupGuard.accepts(raw: raw, cleaned: cleaned) }
         guard !cleaned.isEmpty, cleaned.count <= raw.count * 3 / 2 + 64 else { return false }

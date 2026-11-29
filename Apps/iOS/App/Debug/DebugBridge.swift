@@ -30,6 +30,7 @@ import UIKit
             #endif
         }
         #if DEBUG
+        DebugLearningExport.register(harness)
         harness.register("dictation-vocabulary") { _ in
             ["terms": await AppController.shared.keyboardSession.debugRecognitionTerms()]
         }

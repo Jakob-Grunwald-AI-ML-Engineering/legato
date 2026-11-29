@@ -1586,7 +1586,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             guard let result = try await group.next() else { throw CancellationError() }
             return result
         }
-        guard DictationCleanupGuard.accepts(raw: text, cleaned: result, style: .send) else { throw SentenceCleanupError.invalidText }
+        guard DictationCleanupGuard.accepts(raw: text, cleaned: result, style: .send, instructions: instructions) else { throw SentenceCleanupError.invalidText }
         return result
     }
 
