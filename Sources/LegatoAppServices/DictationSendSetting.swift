@@ -9,9 +9,9 @@ public enum DictationSendSetting {
     public enum Mode: String, CaseIterable, Sendable { case onStop, afterPause, live }
     public static let modeKey = "dictation.send"
     /// What sends the words of an "As you speak" take on the iPhone (#313): the user's tap on the preview (`manual`, one cleaned
-    /// piece per tap) or chunk mode (`sentence`, the stored value of the old "at each sentence end"): each pause cleans what is
-    /// not in the field yet and sends the sentences a later pass confirmed, one sentence behind (`LiveChunking`). Read once when
-    /// a run starts.
+    /// piece per tap) or chunk mode (`sentence`, the stored value of the old "at each sentence end"): each pause cleans the
+    /// words in the preview and shows them cleaned; the tap still sends them, as one piece (`LiveChunking`). Read once when a run
+    /// starts.
     public enum LiveSend: String, CaseIterable, Sendable { case manual, sentence }
     public static let liveSendKey = "dictation.liveSend"
     public static let defaultLiveSend = LiveSend.manual

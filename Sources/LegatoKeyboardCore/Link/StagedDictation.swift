@@ -70,6 +70,16 @@ public struct StagedDictation: Sendable, Equatable {
 
     public init() {}
 
+    /// How many times the open unit's words were rewritten in place (chunk mode: a pass's cleaned text replaced raw words or an
+    /// earlier pass), counted per run. The preview plays its cleanup transition from what it showed to the new text at each.
+    /// Words joining the open unit are growth, not a rewrite: an open unit of raw words only ever grows.
+    public private(set) var openRewrites = 0
+
+    static func rewrites(_ old: String, to new: String) -> Bool {
+        let old = old.trimmingCharacters(in: .whitespaces), new = new.trimmingCharacters(in: .whitespaces)
+        return !old.isEmpty && old != new && !new.hasPrefix(old)
+    }
+
     /// How much of the record's end the field's context must show for the proxy to count as agreeing with the take.
     static let agreeCharacters = 12
     /// The record keeps only what a separator or a capital can need.
@@ -96,7 +106,10 @@ public struct StagedDictation: Sendable, Equatable {
         if snapshot.runID != runID { self = StagedDictation(); runID = snapshot.runID }
         guard snapshot.version >= version else { return }
         version = snapshot.version
+        let before = units.last { $0.closed == false }
         units = snapshot.segments.filter(\.final)
+        if let before, let after = units.last(where: { $0.closed == false }), after.id == before.id,
+           Self.rewrites(before.text, to: after.text) { openRewrites += 1 }
         head = snapshot.segments.last(where: { !$0.final })?.text ?? ""
         complete = snapshot.complete
         if units.contains(where: { $0.discarded == true }) { clearing = false }

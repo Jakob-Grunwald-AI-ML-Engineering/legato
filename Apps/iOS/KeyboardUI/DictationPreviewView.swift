@@ -30,6 +30,7 @@ struct DictationPreviewView: View {
         let instruction = controller.previewInstructionText
         ZStack(alignment: keySide == .right ? .bottomTrailing : .bottomLeading) {
             PreviewRow(controller: controller, text: text, instruction: instruction, layout: controller.dictationPreviewLayout, draft: draft,
+                       rewrites: controller.previewRewrites,
                        canSend: controller.previewOffersSend,
                        canDiscard: controller.previewOffersDiscard, insets: Self.textInsets(keySide: keySide), bandHeight: bandHeight, reservesChip: showsUndo,
                        hold: PreviewHoldGesture(controller: controller, onBloom: showBloom),
@@ -208,10 +209,12 @@ private final class RewriteReference {
     var bottom: CGFloat?
 }
 
-/// A single cleanup result and the shared grapheme diff that drives its transition.
+/// A single cleanup result and the shared grapheme diff that drives its transition. `whole`: it rewrites the whole preview text
+/// (chunk mode's live passes over the open unit, `StagedDictation.openRewrites`); otherwise the composed draft at its start.
 private struct PreviewRewrite: Equatable {
     let original: String
     let target: String
+    var whole = false
     private let diff: PreviewRewriteDiff
     var removed: Set<Int> { diff.removed }
     var inserted: Set<Int> { diff.inserted }
@@ -222,10 +225,11 @@ private struct PreviewRewrite: Equatable {
     var glyphsPerPiece: Int { max(1, (inserted.count + pieceLimit - 1) / pieceLimit) }
     private var pieceLimit: Int { Int(ChunkEntrance.capMs / ChunkEntrance.gapMs) + 1 }
 
-    init(original: String, target: String, start: Date) {
+    init(original: String, target: String, start: Date, whole: Bool = false) {
         self.original = original
         self.target = target
         self.start = start
+        self.whole = whole
         diff = PreviewRewriteDiff(original: original, target: target)
     }
 }
@@ -434,6 +438,8 @@ private struct PreviewRow: View {
     let instruction: String
     let layout: StagedDictation.PreviewLayout?
     let draft: StagedDictation.PreviewDraft?
+    /// The open unit's rewrites so far (`StagedDictation.openRewrites`): each plays the cleanup transition over the whole text.
+    let rewrites: Int
     /// The preview takes a swipe right or left (`KeyboardController.previewOffersSend`, `previewOffersDiscard`); without Full Access
     /// the swipe reaches the controller, which says how to turn it on.
     let canSend: Bool
@@ -495,7 +501,9 @@ private struct PreviewRow: View {
             let visibleText = text + instructionSuffix
             let _ = reveal.update(text: visibleText, placeholders: [KeyboardController.listening, KeyboardController.cleared],
                                   enabled: !reduceMotion && (draft == nil || !instruction.isEmpty))
-            let transition = draft?.text == rewrite?.target && !reduceMotion && instruction.isEmpty ? rewrite : nil
+            // A draft's target starts the text; a chunk pass's too, and words still being spoken may follow it.
+            let rewritten = rewrite?.whole == true ? rewrite.flatMap { draft == nil && text.hasPrefix($0.target) ? $0.target : nil } : draft?.text
+            let transition = rewritten == rewrite?.target && !reduceMotion && instruction.isEmpty ? rewrite : nil
             let animating = transition != nil || exits.contains { Date().timeIntervalSince($0) < PreviewRenderer.fadeSeconds + 0.1 } || reveal.hidden > 0
             let shimmers = !reduceMotion && !(layout?.waiting.isEmpty ?? true)
             let bottomPadding = reservesChip ? PreviewScroll.undoChipHeight + 4 : 2
@@ -606,13 +614,17 @@ private struct PreviewRow: View {
             .onChange(of: draft) { _, draft in
                 finishRewrite(.cancelled)
                 guard let draft else { return }
-                rewriteDiagnostic = controller.beginPreviewTransition(draft)
-                guard draft.original != draft.text else { finishRewrite(.unchanged); return }
-                guard !reduceMotion else { finishRewrite(.reduceMotion); return }
-                rewriteReference.glyphs = [:]
-                rewriteReference.bottom = nil
-                originalViewport = nil
-                rewrite = PreviewRewrite(original: draft.original, target: draft.text, start: Date())
+                beginRewrite(PreviewRewrite(original: draft.original, target: draft.text, start: Date()), unitID: draft.unitID)
+            }
+            // Chunk mode: a pass rewrote the open unit; the text goes from what the preview showed to the new one.
+            .onChange(of: RewriteStep(text: text, rewrites: rewrites)) { old, new in
+                guard new.rewrites > old.rewrites, draft == nil, instruction.isEmpty, old.text != new.text,
+                      ![KeyboardController.listening, KeyboardController.cleared].contains(old.text) else { return }
+                finishRewrite(.cancelled)
+                // The raw words after the pass's and the speaking head stay out of it: they may change while it plays.
+                let kept = zip(old.text.reversed(), new.text.reversed()).prefix { $0 == $1 }.count
+                beginRewrite(PreviewRewrite(original: String(old.text.dropLast(kept)), target: String(new.text.dropLast(kept)),
+                                            start: Date(), whole: true), unitID: nil)
             }
             .task(id: rewrite?.start) {
                 guard let transition = rewrite else { return }
@@ -719,6 +731,19 @@ private struct PreviewRow: View {
         return Double(inked) / Double(width * height)
     }
     #endif
+
+    private struct RewriteStep: Equatable { let text: String; let rewrites: Int }
+
+    /// The one start of a cleanup transition, for a composed draft or a chunk pass.
+    private func beginRewrite(_ next: PreviewRewrite, unitID: Int?) {
+        rewriteDiagnostic = controller.beginPreviewTransition(unitID: unitID, original: next.original, target: next.target)
+        guard next.original != next.target else { finishRewrite(.unchanged); return }
+        guard !reduceMotion else { finishRewrite(.reduceMotion); return }
+        rewriteReference.glyphs = [:]
+        rewriteReference.bottom = nil
+        originalViewport = nil
+        rewrite = next
+    }
 
     private func finishRewrite(_ outcome: PreviewTransitionOutcome) {
         if let rewriteDiagnostic { controller.endPreviewTransition(rewriteDiagnostic, outcome: outcome) }

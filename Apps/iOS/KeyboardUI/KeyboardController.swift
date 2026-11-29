@@ -362,6 +362,9 @@ final class KeyboardController {
         return layout.dropping(layout.text.count - shown)
     }
 
+    /// Chunk mode's live passes over the open unit (`StagedDictation.openRewrites`): the preview animates each.
+    var previewRewrites: Int { stagedTake.openRewrites }
+
     var composedPreview: StagedDictation.PreviewDraft? {
         guard let draft = stagedTake.offeredDraft, let field = document.documentID, field == liveDocumentID else { return nil }
         return draft
@@ -1923,11 +1926,12 @@ final class KeyboardController {
         #endif
     }
 
-    func beginPreviewTransition(_ draft: StagedDictation.PreviewDraft) -> PreviewTransitionDiagnostic {
+    /// `unitID`: the composed draft's unit; nil for a chunk pass's rewrite of the open unit (`previewRewrites`).
+    func beginPreviewTransition(unitID: Int?, original: String, target: String) -> PreviewTransitionDiagnostic {
         #if DEBUG || LEGATO_INTERNAL
-        let preview = liveSnapshot?.previewDiagnosticRevision(unitID: draft.unitID)
+        let preview = unitID.flatMap { liveSnapshot?.previewDiagnosticRevision(unitID: $0) }
         let context = preview.map(PreviewDiagnostics.Context.init) ?? .init(runID: liveSnapshot?.runID, revision: liveSnapshot?.version,
-            unitID: draft.unitID, inputCharacters: draft.original.count, resultCharacters: draft.text.count)
+            unitID: unitID, inputCharacters: original.count, resultCharacters: target.count)
         let transition = PreviewTransitionDiagnostic(id: UUID(), context: context)
         PreviewDiagnostics.keyboard.record(.transitionStarted, context: context, keyboard: previewDiagnosticKeyboard,
                                            transitionID: transition.id, sampleMemory: true)

@@ -3,14 +3,15 @@ import LegatoAgent
 import LegatoKeyboardCore
 import LegatoVocabulary
 
-/// The rules of chunk mode ("Send to field: Automatically, a sentence behind"; `DictationSendSetting.LiveSend.sentence`).
+/// The rules of chunk mode ("Clean as I speak, send when I tap"; `DictationSendSetting.LiveSend.sentence`).
 ///
-/// At each admitted pause a *pass* cleans the words of the run not in the field yet, from their raw words: the sentences the
-/// last pass held back plus what was said since. Its cleaned text is split into sentences, each mapped back to the raw words
-/// it came from (`WordAlignment`). A sentence goes to the field only once a later pass has seen it again and it still ends
-/// there as a sentence, with something after it (`settled`): the field runs one sentence behind the speaker, and a thinking
-/// pause mid-sentence never sends half a sentence (the next pass joins the halves). What is in the field is frozen; every
-/// position here counts the run's raw words (whitespace-separated words of its finals, in speaking order).
+/// At each admitted pause a *pass* cleans the open unit's words that are not frozen yet, from their raw words: the sentences the
+/// last pass held back plus what was said since. Its cleaned text is split into sentences, each mapped back to the raw words it
+/// came from (`WordAlignment`), and the preview shows it. A sentence is frozen once a later pass has seen it again and it still
+/// ends there as a sentence, with something after it (`settled`): no later pass cleans it again, so a pass's window stays near
+/// `capWords`, and a thinking pause mid-sentence never freezes half a sentence (the next pass joins the halves). Nothing goes to
+/// the field until the person taps; the tap takes the frozen sentences and a final clean of the rest as one piece. Every position
+/// here counts the run's raw words (whitespace-separated words of its finals, in speaking order).
 public enum LiveChunking {
     /// A pass cleans at most about this many raw words: about 1.5 s for the local model on the phone CPU (measured
     /// 2026-11-29 for 25-word sections; an estimate for 40).
@@ -40,7 +41,7 @@ public enum LiveChunking {
         /// The cleaned text of its sentences, joined.
         public var text: String { LiveSegment.joined(sentences.map(\.text)) }
 
-        /// The pass without its first `count` sentences (they went to the field).
+        /// The pass without its first `count` sentences (they were frozen).
         public func dropping(_ count: Int) -> Pass {
             guard count > 0 else { return self }
             var rest = self
@@ -48,6 +49,63 @@ public enum LiveChunking {
             rest.start = rest.sentences.first?.raw.lowerBound ?? end
             return rest
         }
+    }
+
+    /// The chunk state of one open unit, whose raw words start at `start`: the frozen sentences, then the last pass over the
+    /// raw words after them. The preview shows both; the tap sends both, with the words no pass saw cleaned once more.
+    public struct Unit: Sendable, Equatable {
+        public let start: Int
+        public private(set) var frozen: [Sentence] = []
+        /// The last pass that landed, without its frozen sentences: it starts at `frozenEnd`.
+        public private(set) var last: Pass?
+        public init(start: Int) { self.start = start }
+
+        /// Where the words a pass cleans start: after the frozen sentences.
+        public var frozenEnd: Int { frozen.last?.raw.upperBound ?? start }
+        public var frozenText: String { LiveSegment.joined(frozen.map(\.text)) }
+
+        /// Before a pass over the raw words up to `end`: the valve freezes the last pass's oldest sentences so the window
+        /// (`frozenEnd..<end`) stays within `capWords`. Returns how many froze, or nil when nothing was said since the last pass.
+        public mutating func prepare(end: Int) -> Int? {
+            guard let last else { return end > frozenEnd ? 0 : nil }
+            guard last.end < end else { return nil }
+            let count = LiveChunking.valve(unsent: last.sentences.map(\.words), newWords: end - last.end)
+            frozen += last.sentences.prefix(count)
+            self.last = last.dropping(count)
+            return count
+        }
+
+        /// A pass over `frozenEnd..<pass.end` landed: the sentences it settled against the last pass are frozen (only between
+        /// two passes that both cleaned) and it becomes the last pass. Returns how many froze; a pass over other words is ignored
+        /// (nil).
+        @discardableResult
+        public mutating func land(_ pass: Pass) -> Int? {
+            guard pass.start == frozenEnd else { return nil }
+            let previous = last.flatMap { $0.start == pass.start && $0.cleaned && pass.cleaned ? $0 : nil }
+            let count = LiveChunking.settled(previous: previous, latest: pass)
+            frozen += pass.sentences.prefix(count)
+            last = pass.dropping(count)
+            return count
+        }
+
+        /// What the preview shows in place of the raw words `start..<end`: the frozen sentences and the last pass. Nil before any.
+        public var shown: (end: Int, text: String)? {
+            let end = last?.end ?? frozenEnd
+            guard end > start else { return nil }
+            return (end, LiveSegment.joined([frozenText, last?.text ?? ""]))
+        }
+
+        /// The cleaned text of the raw words `start..<end` when the frozen sentences and a cleaned last pass cover them exactly.
+        public func text(through end: Int) -> String? {
+            if end == frozenEnd, !frozen.isEmpty { return frozenText }
+            guard let last, last.cleaned, last.start == frozenEnd, last.end == end else { return nil }
+            return LiveSegment.joined([frozenText, last.text])
+        }
+    }
+
+    /// `text`'s whitespace-separated words from word `count` on, joined by single spaces.
+    public static func words(from count: Int, of text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).dropFirst(count).joined(separator: " ")
     }
 
     /// The pass that cleaned the raw words starting at word `start` (`raw`) to `cleaned`. Each cleaned sentence takes the raw
@@ -80,9 +138,9 @@ public enum LiveChunking {
         return Pass(start: start, end: end, sentences: sentences)
     }
 
-    /// How many leading sentences of `latest` go to the field: each was in `previous` too, starting at the same raw word, both
+    /// How many leading sentences of `latest` are frozen: each was in `previous` too, starting at the same raw word, both
     /// versions end as sentences and match (`matches`), and something follows it in `latest`. The first sentence that fails
-    /// stops the count, so the field never skips one.
+    /// stops the count, so the frozen text never skips one.
     public static func settled(previous: Pass?, latest: Pass) -> Int {
         guard let previous else { return 0 }
         var count = 0
@@ -104,19 +162,19 @@ public enum LiveChunking {
         return zip(x, y).filter { $0 != $1 }.count <= 1
     }
 
-    /// The safety valve: how many of the last pass's unsent sentences (`unsent`: their raw word counts, oldest first) go to
-    /// the field before the next pass, unverified, so the window (them plus `newWords`) stays within `capWords`. The oldest
-    /// go first. The held sentence (the last) always stays in the window as its overlap, and so does the one before it when
+    /// The safety valve: how many of the last pass's unfrozen sentences (`unsent`: their raw word counts, oldest first) are
+    /// frozen before the next pass, unconfirmed, so the window (them plus `newWords`) stays within `capWords`. The oldest
+    /// go first; nothing is sent. The held sentence (the last) always stays in the window as its overlap, and so does the one before it when
     /// the held one is shorter than `shortSentenceWords`; a window holding only those may exceed the cap.
     public static func valve(unsent: [Int], newWords: Int) -> Int {
         guard let held = unsent.last else { return 0 }
         let keep = unsent.count >= 2 && held < shortSentenceWords ? 2 : 1
-        var words = unsent.reduce(0, +) + newWords, send = 0
-        while words > capWords, unsent.count - send > keep {
-            words -= unsent[send]
-            send += 1
+        var words = unsent.reduce(0, +) + newWords, freeze = 0
+        while words > capWords, unsent.count - freeze > keep {
+            words -= unsent[freeze]
+            freeze += 1
         }
-        return send
+        return freeze
     }
 
     private static func folded(_ text: String) -> [String] {
