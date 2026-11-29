@@ -32,12 +32,17 @@ public struct LiveSegment: Codable, Equatable, Sendable {
     public var previewOperationID: UUID?
     /// A swipe explicitly released this composed unit for insertion.
     public var previewReleased: Bool?
+    /// Staged takes, chunk mode: the characters of `text` being cleaned now (a pass over the open unit in flight, or what a tap
+    /// or the stop still cleans of a closed one). The preview shimmers only these: on the open unit, and on a closed unit that
+    /// is not ready instead of all of it (empty: none). Nil: the open unit is still, a closed unit that is not ready waits whole.
+    public var cleaning: Range<Int>?
     public init(id: Int, text: String, cleaned: Bool = false, final: Bool, unit: Int? = nil, raw: String? = nil, ready: Bool? = nil,
                 closed: Bool? = nil, discarded: Bool? = nil, editPreview: Bool? = nil,
-                previewSource: String? = nil, previewReleased: Bool? = nil, previewOperationID: UUID? = nil) {
+                previewSource: String? = nil, previewReleased: Bool? = nil, previewOperationID: UUID? = nil, cleaning: Range<Int>? = nil) {
         self.id = id; self.text = text; self.cleaned = cleaned; self.final = final; self.unit = unit; self.raw = raw; self.ready = ready
         self.closed = closed; self.discarded = discarded; self.editPreview = editPreview
         self.previewSource = previewSource; self.previewReleased = previewReleased; self.previewOperationID = previewOperationID
+        self.cleaning = cleaning
     }
 
     var previewOriginal: String { previewSource ?? raw ?? text }
@@ -390,6 +395,17 @@ public struct LiveDictationRun: Sendable, Equatable {
                                previewReleased: releasedPreviews.contains(id) ? true : nil, previewOperationID: preview?.operationID)
         }
         if let shown = openShownText, let last = segments.indices.last { segments[last].text = shown }
+        if !cleaning.isEmpty {
+            var start = 0
+            for index in units.indices {
+                let raw = rawText(index)
+                defer { start += Self.wordCount(raw) }
+                guard let mark = cleaning[start], !ready.contains(index), !discarded.contains(index) else { continue }
+                if segments[index].closed == true, let shown = mark.shown { segments[index].text = shown }
+                segments[index].cleaning = Self.characters(of: segments[index].text, skip: mark.skip,
+                                                           tail: start + Self.wordCount(raw) - mark.end)
+            }
+        }
         let speaking = LiveSegment.joined(open + [head])
         if !speaking.isEmpty { segments.append(.init(id: finals.count, text: speaking, final: false)) }
         return .init(runID: runID, version: version, segments: segments, complete: complete, stopped: stopped && !complete ? true : nil,
@@ -433,6 +449,7 @@ public struct LiveDictationRun: Sendable, Equatable {
     /// no unit is open. The target does not change.
     public mutating func flush() -> (key: Int, text: String)? {
         guard openUnit else { return nil }
+        if let start = openWords?.start { cleaning[start] = nil }
         openUnit = false
         openPreview = nil
         return peekOpenUnit()
@@ -514,6 +531,7 @@ public struct LiveDictationRun: Sendable, Equatable {
         discarded = []
         previewCompositions = previewCompositions.filter { $0.key < start }
         releasedPreviews = releasedPreviews.filter { $0 < start }
+        if let reopened = openWords?.start { cleaning = cleaning.filter { $0.key < reopened } }
         version += 1
         return true
     }
@@ -582,6 +600,46 @@ public struct LiveDictationRun: Sendable, Equatable {
     /// Where the raw words of the unit `key` belongs to start among the run's raw words.
     public func wordStart(key: Int) -> Int? {
         unitIndex(ofKey: key).map { unit in finals[..<units[unit].lowerBound].reduce(0) { $0 + Self.wordCount($1.text) } }
+    }
+
+    /// Chunk mode: words being cleaned now, which the preview shimmers (`LiveSegment.cleaning`). Per unit, keyed by its first raw
+    /// word (run positions): the unit's shown words after the first `skip` (the frozen sentences), through raw word `end` (words
+    /// said after it are not in the pass and stay still). `shown`: what a closed unit shows meanwhile (the text the preview
+    /// showed when a tap or the stop closed it); the open unit shows its usual text. A unit that is ready or discarded never
+    /// shimmers; `flush()` drops the open unit's mark.
+    public struct Cleaning: Sendable, Equatable {
+        public var skip: Int
+        public var end: Int
+        public var shown: String?
+        public init(skip: Int, end: Int, shown: String? = nil) { self.skip = skip; self.end = end; self.shown = shown }
+    }
+    private var cleaning: [Int: Cleaning] = [:]
+
+    /// Marks (or, nil, clears) the words of the unit starting at raw word `start` being cleaned now. True when it changed.
+    @discardableResult
+    public mutating func setCleaning(start: Int, _ mark: Cleaning?) -> Bool {
+        guard staged, cleaning[start] != mark else { return false }
+        cleaning[start] = mark
+        version += 1
+        return true
+    }
+    public func cleaningMark(start: Int) -> Cleaning? { cleaning[start] }
+
+    /// The characters of `text` from its word `skip` through its last word but `tail` (the raw words said after a pass's end
+    /// close the shown text verbatim). Empty when no word is left.
+    static func characters(of text: String, skip: Int, tail: Int) -> Range<Int> {
+        var words: [Range<Int>] = []
+        var offset = 0, start: Int?
+        for character in text {
+            if character.isWhitespace {
+                if let begun = start { words.append(begun..<offset); start = nil }
+            } else if start == nil { start = offset }
+            offset += 1
+        }
+        if let begun = start { words.append(begun..<offset) }
+        let last = words.count - max(0, tail)
+        guard skip >= 0, skip < last else { return 0..<0 }
+        return words[skip].lowerBound..<words[last - 1].upperBound
     }
 
     /// What the open unit shows instead of its raw words (chunk mode): `text` stands for the raw words `start..<end`, and the

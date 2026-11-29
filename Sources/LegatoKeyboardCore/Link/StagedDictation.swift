@@ -133,8 +133,11 @@ public struct StagedDictation: Sendable, Equatable {
         /// The unit being typed (a prefix of `text`) and how many of its characters are in the field.
         public var leaving: Range<Int> = 0..<0
         public var exited = 0
-        /// Closed units whose cleanup has not landed: sent for cleanup, not yet typed ("thinking"). The open unit is not among them.
+        /// Words whose cleanup has not landed ("thinking"): closed units sent for cleanup, not yet typed, and in chunk mode only
+        /// the words being cleaned now (`LiveSegment.cleaning`), of the open unit too. Text that is cleaned or still is not here.
         public var waiting: [Range<Int>] = []
+        /// Where the words a clear would throw away start: after the closed units sent for cleanup (`leaving` too).
+        public var kept = 0
 
         /// The layout of the text without its first `count` characters (the row shows only the end of a long preview).
         public func dropping(_ count: Int) -> PreviewLayout {
@@ -148,6 +151,7 @@ public struct StagedDictation: Sendable, Equatable {
             result.leaving = shifted(leaving) ?? 0..<0
             result.exited = max(0, exited - count)
             result.waiting = waiting.compactMap(shifted)
+            result.kept = max(0, kept - count)
             return result
         }
     }
@@ -175,9 +179,16 @@ public struct StagedDictation: Sendable, Equatable {
                 layout.text = LiveSegment.joined([layout.text, piece])
             }
             let range = (layout.text.count - piece.count)..<layout.text.count
+            if unit.id >= 0, unit.ready != true, unit.closed != false { layout.kept = range.upperBound }
             if unit.id == inFlight {
                 layout.leaving = range
                 layout.exited = min(exited, piece.count)
+            } else if unit.id >= 0, unit.ready != true, let cleaning = unit.cleaning {
+                // Chunk mode: only the words being cleaned now. `piece` may be `text` without its leading spaces.
+                let lead = unit.editPreview == true ? 0 : unit.text.prefix { $0.isWhitespace }.count
+                let lower = max(range.lowerBound, range.lowerBound + cleaning.lowerBound - lead)
+                let upper = min(range.upperBound, range.lowerBound + cleaning.upperBound - lead)
+                if lower < upper { layout.waiting.append(lower..<upper) }
             } else if unit.id >= 0, unit.ready != true, unit.closed != false {
                 layout.waiting.append(range)
             }

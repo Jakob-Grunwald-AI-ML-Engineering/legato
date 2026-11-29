@@ -477,7 +477,7 @@ final class KeyboardController {
     private var discardablePreviewText: String {
         if let composedPreview { return composedPreview.text }
         guard let layout = dictationPreviewLayout else { return "" }
-        let kept = max(layout.leaving.upperBound, layout.waiting.map(\.upperBound).max() ?? 0)
+        let kept = max(layout.leaving.upperBound, layout.kept)
         return String(layout.text.dropFirst(kept)).trimmingCharacters(in: .whitespaces)
     }
 

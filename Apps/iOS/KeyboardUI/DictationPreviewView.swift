@@ -280,7 +280,7 @@ private final class PreviewReveal {
 
 /// Draws the preview with per-glyph effects, by role, and leaves every glyph in its place so nothing reflows:
 /// - leaving glyphs lift `lift` and fade over `fadeSeconds` from their own exit time (the unit's letters, as the field types them);
-/// - waiting glyphs (closed units whose cleanup has not landed: "thinking") carry a slow magic-coloured shimmer, the only use
+/// - waiting glyphs (words whose cleanup has not landed, `PreviewLayout.waiting`: "thinking") carry a slow magic-coloured shimmer, the only use
 ///   of the magic colours here; words entering are plain (`hidden`: the glyphs not typed in yet are not drawn).
 /// The lift, fade length and shimmer period are estimates, to tune on the phone.
 private struct PreviewRenderer: TextRenderer {

@@ -35,6 +35,18 @@ private final class Punct: SentenceCleaning {
     }
     var count: Int { inputs.withLock { $0.count } }
 }
+/// Punct behind a gate: a call waits while the gate is shut, and fails instead when `fails` is set.
+private final class Gated: SentenceCleaning {
+    let punct = Punct()
+    let shut = Mutex(false)
+    let fails = Mutex(false)
+    func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+        while shut.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(2)) }
+        if fails.withLock({ $0 }) { throw CancellationError() }
+        return try await punct.clean(input)
+    }
+    var count: Int { punct.count }
+}
 private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     .init(sequence: sequence, text: text, words: text.split(separator: " ").map { Word(text: String($0)) }, reason: "endpoint")
 }
@@ -310,6 +322,86 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == ["We leave at five. Bring the charts please. And fuel for two days thanks."])
         #expect(pipeline.liveRun?.complete == true && pipeline.liveRun?.snapshot.segments.allSatisfy { $0.ready == true } == true)
         await pipeline.reset()
+    }
+
+    /// The characters a snapshot segment marks as being cleaned (`LiveSegment.cleaning`).
+    private func cleaning(_ pipeline: DictationPipeline) -> String? {
+        guard let segment = pipeline.liveRun?.snapshot.segments.first, let range = segment.cleaning else { return nil }
+        return String(Array(segment.text)[range])
+    }
+
+    /// The words in a pass shimmer until it lands: the whole window, not the frozen sentences, not words said meanwhile.
+    @Test func chunkModeMarksTheWordsInAPassUntilItLands() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(0, "we leave at five. bring the charts"))
+        pipeline.boundary("endpoint")
+        try await until { self.cleaning(pipeline) != nil }
+        #expect(cleaning(pipeline) == "we leave at five. bring the charts")
+        await pipeline.receive(line(1, "please. and fuel"))
+        #expect(cleaning(pipeline) == "we leave at five. bring the charts", "Words said during the pass are not in it")
+        cleaner.shut.withLock { $0 = false }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts. please. and fuel" }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.cleaning == nil, "Landed: still")
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 2 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil
+            && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts please. And fuel." }
+        // The third pass starts after the frozen sentence.
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(2, "for two days"))
+        pipeline.boundary("endpoint")
+        try await until { self.cleaning(pipeline) != nil }
+        #expect(cleaning(pipeline) == "Bring the charts please. And fuel. for two days")
+        cleaner.shut.withLock { $0 = false }
+        try await until { cleaner.count == 3 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        await pipeline.reset()
+    }
+
+    @Test func chunkModeAFailedPassClearsTheMark() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        cleaner.shut.withLock { $0 = true }
+        cleaner.fails.withLock { $0 = true }
+        await pipeline.receive(line(0, "we leave at five"))
+        pipeline.boundary("endpoint")
+        try await until { self.cleaning(pipeline) != nil }
+        cleaner.shut.withLock { $0 = false }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "we leave at five" && cleaner.count == 0)
+        await pipeline.reset()
+    }
+
+    /// After a tap the preview keeps the text it showed and only the rest a final call cleans shimmers; nothing when the last
+    /// pass covered everything.
+    @Test func chunkModeATapMarksOnlyTheUnfrozenRest() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner.punct, pipeline)
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(3, "thanks"))
+        await pipeline.sendNow(editPreview: true)
+        let segment = try #require(pipeline.liveRun?.snapshot.segments.first)
+        #expect(segment.closed == true && segment.ready == false)
+        #expect(segment.text == "We leave at five. Bring the charts please. And fuel for two days. thanks", "The text it showed")
+        #expect(cleaning(pipeline) == "And fuel for two days. thanks", "Not the frozen sentences")
+        cleaner.shut.withLock { $0 = false }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.cleaning == nil)
+        await pipeline.reset()
+
+        // Nothing new since the last pass: the tap reuses it and nothing is being cleaned.
+        let punct = Punct()
+        let reused = chunked(punct)
+        try await spokenWithThreePauses(punct, reused)
+        await reused.sendNow(editPreview: true)
+        #expect(reused.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts please. And fuel for two days.")
+        #expect(cleaning(reused) ?? "" == "", "Nothing shimmers")
+        try await until { reused.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(punct.count == 3)
+        await reused.reset()
     }
 
     /// The keyboard's tap composes a draft: it starts from the cleaned text the preview showed, not from the raw words.

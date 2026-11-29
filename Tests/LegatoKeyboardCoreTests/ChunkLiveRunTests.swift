@@ -27,6 +27,52 @@ struct ChunkLiveRunTests {
         #expect(run.snapshot.segments.first?.previewSource == "I think we should go home now. Then we eat. fish")
     }
 
+    /// The words a pass cleans shimmer in the keyboard's preview: the shown words after the frozen ones, through the pass's end;
+    /// words said since stay still. A flush drops the mark; a closed unit's mark shows the text it had and only the rest waits.
+    @Test func theWordsBeingCleanedAreMarkedAndOnlyTheyWait() throws {
+        var run = LiveDictationRun(staged: true, chunked: true)
+        var take = StagedDictation()
+        run.addFinal(key: 0, text: "we leave at five. bring the charts")
+        run.setOpenPreview(start: 0, end: 7, text: "We leave at five. Bring the charts.")
+        run.addFinal(key: 1, text: "please")
+        // A pass over words 4..<8 runs ("We leave at five." is frozen); "now" comes after it started.
+        run.setCleaning(start: 0, .init(skip: 4, end: 8))
+        run.addFinal(key: 2, text: "now")
+        var segment = try #require(run.snapshot.segments.first)
+        let text = Array(segment.text)
+        #expect(segment.text == "We leave at five. Bring the charts. please now")
+        let marked = try #require(segment.cleaning)
+        #expect(String(text[marked]) == "Bring the charts. please")
+        take.receive(run.snapshot)
+        #expect(take.previewLayout.waiting == [marked], "Only the words in the pass wait, on the open unit")
+        #expect(take.previewLayout.kept == 0, "A clear still takes the whole open unit")
+        // The pass landed: nothing is marked.
+        run.setCleaning(start: 0, nil)
+        take.receive(run.snapshot)
+        #expect(run.snapshot.segments.first?.cleaning == nil && take.previewLayout.waiting.isEmpty)
+        // A tap closes the unit: the mark it sets keeps the shown text and only the unfrozen rest waits.
+        run.setCleaning(start: 0, .init(skip: 4, end: 9))
+        let shown = try #require(run.openShownText)
+        let flushed = run.flush()
+        let open = try #require(flushed)
+        #expect(run.snapshot.segments.first?.cleaning == nil, "The flush dropped the open unit's mark")
+        run.markForPreview(key: open.key, source: shown)
+        run.setCleaning(start: 0, .init(skip: 4, end: 9, shown: shown))
+        segment = try #require(run.snapshot.segments.first)
+        #expect(segment.text == shown && segment.closed == true)
+        take.receive(run.snapshot)
+        let waiting = try #require(take.previewLayout.waiting.first)
+        #expect(String(Array(take.previewLayout.text)[waiting]) == "Bring the charts. please now")
+        // A tap the last pass covered: nothing waits.
+        run.setCleaning(start: 0, .init(skip: 9, end: 9, shown: shown))
+        take.receive(run.snapshot)
+        #expect(take.previewLayout.waiting.isEmpty)
+        // Ready: never marked.
+        run.setCleaning(start: 0, .init(skip: 0, end: 9, shown: shown))
+        run.setCleaned(key: open.key, text: "We leave at five. Bring the charts please now.")
+        #expect(run.snapshot.segments.first?.cleaning == nil)
+    }
+
     /// The keyboard counts a pass's rewrite of the open unit (its transition plays), not words joining it.
     @Test func theKeyboardCountsRewritesOfTheOpenUnitNotGrowth() {
         var run = LiveDictationRun(staged: true, chunked: true)
