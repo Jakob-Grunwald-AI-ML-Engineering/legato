@@ -46,6 +46,20 @@ public enum VoiceSetupCopy {
     public static func savedFile(_ url: URL) -> String {
         "Saved \(url.lastPathComponent) in \(url.deletingLastPathComponent().lastPathComponent)."
     }
+    // A voice saved with an earlier voice model.
+    public static let modelUpdated = "The voice model was updated. Update your voice to reduce background voices again: Legato downloads the new model and rebuilds your voice from your kept recordings."
+    public static let updateVoice = "Update voice"
+    public static let updating = "Downloading the new voice model and updating your voice…"
+    /// After Update voice: `remaining` profiles are on the new model; `dropped` had no kept recording to rebuild from.
+    public static func updated(remaining: Int, recordAgain dropped: [VoiceProfile]) -> String {
+        let names = dropped.map { "\($0.situationName) (\($0.route.displayName))" }
+        guard !names.isEmpty else { return "Your voice is updated." }
+        guard remaining > 0 else {
+            return "No recordings were kept to update your voice from, so Reduce background voices is off. Record \(list(names)) again."
+        }
+        return "Your voice is updated. Record \(list(names)) again: no recording was kept for \(names.count == 1 ? "it" : "them")."
+    }
+    public static func updateFailed(_ error: any Error) -> String { "Your voice could not be updated. \(error.localizedDescription)" }
     public static let deleteVoice = "Delete voice"
     public static let deleteVoiceAbout = "Deletes your voice, every setting recording and kept recording, and turns Reduce background voices off."
     public static let deleted = "Your voice and its recordings are deleted. Reduce background voices is off."
@@ -124,8 +138,8 @@ public enum VoiceSetupCopy {
         "The recording stopped after \(minutes) minutes, so only \(sentences.count == 1 ? "sentence" : "sentences") \(list(sentences)) of \(count) \(sentences.count == 1 ? "was" : "were") used."
     }
     /// "1, 2 and 4"
-    static func list(_ numbers: [Int]) -> String {
-        let words = numbers.map(String.init)
+    static func list(_ numbers: [Int]) -> String { list(numbers.map(String.init)) }
+    static func list(_ words: [String]) -> String {
         guard words.count > 1 else { return words.first ?? "" }
         return words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1]
     }

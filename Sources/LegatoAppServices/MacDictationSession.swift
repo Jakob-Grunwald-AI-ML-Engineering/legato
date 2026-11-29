@@ -121,6 +121,7 @@ import LegatoKeyboardCore
         }
         pipeline.onChange = { [weak self] in self?.drain() }
         speechRoute.afterDictationSettled = { [weak self] in await self?.drainNow() }
+        engine.onNotice = { [weak self] text in self?.post(text) }
     }
 
     /// Holds the Soniox connection and the Claude connection while the app runs and keys exist. Cheap to call

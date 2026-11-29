@@ -309,6 +309,12 @@ private struct VoiceSettingsSection: View {
                         Button(VoiceSetupCopy.setupButton) { enrollment.startFirstSetup(access: microphone) }
                             .disabled(enrollment.isBusy).accessibilityIdentifier("settings.setUpVoice")
                     }
+                    if enrollment.needsUpdate {
+                        Text(VoiceSetupCopy.modelUpdated).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("settings.voiceModelUpdated")
+                        Button(VoiceSetupCopy.updateVoice) { enrollment.updateVoice() }
+                            .disabled(enrollment.isBusy).accessibilityIdentifier("settings.updateVoice")
+                    }
                     notice(.voice)
                     Text(VoiceSetupCopy.about(hasProfile: enrollment.hasProfile)).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }

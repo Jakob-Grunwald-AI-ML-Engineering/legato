@@ -117,6 +117,10 @@ import LegatoVocabulary
         // The keyboard's field link needs time to observe the settled run before Magic reads it.
         speechRoute.afterDictationSettled = { try? await Task.sleep(for: .milliseconds(150)) }
         dictation.onTail = { [weak self] text in self?.observeTail(text, route: .dictation) }
+        dictation.onNotice = { [weak self] text in
+            guard let self else { return }
+            dictationNotice = text; dictationNoticeID += 1
+        }
     }
 
     /// The keyboard's presence, read on every host link pass. Transitions run one at a time, in order.
