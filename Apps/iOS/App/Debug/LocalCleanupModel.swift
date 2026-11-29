@@ -27,8 +27,9 @@ enum LocalCleanupFiles {
     static var root: URL { URL.libraryDirectory.appending(path: "LocalCleanup", directoryHint: .isDirectory) }
     static func gguf(_ quant: LocalCleanupQuant) -> URL { root.appending(path: "gguf/\(quant.fileName)") }
     static var lora: URL { root.appending(path: "gguf/lora.gguf") }
-    /// Paths relative to `root` that are kept; `local-cleanup-files prune` deletes everything else.
-    static var kept: Set<String> { Set(LocalCleanupQuant.allCases.map { "gguf/\($0.fileName)" } + ["gguf/lora.gguf"]) }
+    /// Paths relative to `root` that are kept: the two bases in use (Q5_K_M, Q6_K) and the adapter. `local-cleanup-files prune`
+    /// deletes everything else (the Q4 bases and the Core ML spike's bundle went on 2026-11-29).
+    static var kept: Set<String> { Set([LocalCleanupQuant.q5km, .q6k].map { "gguf/\($0.fileName)" } + ["gguf/lora.gguf"]) }
     static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 }
 
