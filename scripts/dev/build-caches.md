@@ -22,7 +22,7 @@ Builds of one target serialize on that directory's lock, and every build also ho
 
 For simulators, the project pruner selects shut-down devices whose names start with `legato`, regardless of case, including `Legato … UAT`. This rule has no age or size threshold. The project pruner keeps `legato-e2e` (which `ios-sim.sh` reuses), the device in `LEGATO_E2E_UDID`, and booted devices. Set `LEGATO_PRUNE_SIMULATORS=0` to skip this project's simulator pruning. The nightly sweep also has a separate name-independent rule for large, idle, shut-down simulators, with a 48-hour idle threshold. Stop test-owned simulators after UAT so the sweeps can reclaim them. For Mac guests, see the [VM runbook](../device/mac-vm.md#storage-and-pins).
 
-`scripts/dev/prune-build-caches.sh --report` prints the size of each fixed directory, each prunable item (including matching simulators with their state), and the shared spike cache without deleting anything.
+`scripts/dev/prune-build-caches.sh --report` prints the sizes of fixed directories, prunable items, matching simulators and the shared spike cache without deleting anything. Simulator rows marked `KEEP` are excluded from the prunable total.
 
 ## Spike cache
 

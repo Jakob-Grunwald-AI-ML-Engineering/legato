@@ -99,7 +99,8 @@ scratchpad_build_kb() { # informational only: agent scratchpad content is never 
   echo "$kb"
 }
 
-# stale_simulators [stale|e2e]: "<udid>\t<name>\t<state>" for every legato* device (legato-e2e-kb, legato58-production, ...) except legato-e2e (with e2e: only legato-e2e). Prints nothing
+# stale_simulators [stale|e2e]: "<udid>\t<name>\t<state>" for every case-insensitive legato* device
+# except legato-e2e (with e2e: only legato-e2e). Prints nothing
 # without xcrun or when LEGATO_PRUNE_SIMULATORS=0. Whether one is kept (booted, LEGATO_E2E_UDID) is decided later.
 stale_simulators() {
   [ "${LEGATO_PRUNE_SIMULATORS:-1}" != 0 ] && command -v xcrun > /dev/null 2>&1 || return 0
@@ -117,6 +118,13 @@ for devices in runtimes:
 ' "${1:-stale}"
 }
 row() { printf '%12d KB  %s\n' "$2" "$1"; }
+simulator_keep_reason() {
+  if [ "$1" = "${LEGATO_E2E_UDID:-}" ]; then
+    echo LEGATO_E2E_UDID
+  elif [ "$2" != Shutdown ]; then
+    echo "$2"
+  fi
+}
 
 if [ "$report" = 1 ]; then
   keep=0 extra=0 kb=0
@@ -132,9 +140,17 @@ if [ "$report" = 1 ]; then
     [ -n "$d" ] || continue
     kb="$(kb_of "$d")"; row "$d" "$kb"; extra=$((extra + kb))
   done < <({ cache_extras; tmp_legato_dirs; xcode_legato_dirs; } | sort -u)
+  echo 'Project simulators (KEEP rows excluded from prunable total):'
   while IFS=$'\t' read -r u n st; do
     [ -n "$u" ] || continue
-    kb="$(kb_of "$sim_devices/$u")"; row "simulator $n ($st) $u" "$kb"; extra=$((extra + kb))
+    kb="$(kb_of "$sim_devices/$u")"
+    reason="$(simulator_keep_reason "$u" "$st")"
+    if [ -n "$reason" ]; then
+      row "simulator $n ($st) $u [KEEP $reason]" "$kb"
+    else
+      row "simulator $n ($st) $u" "$kb"
+      extra=$((extra + kb))
+    fi
   done < <(stale_simulators)
   row 'Prunable total' "$extra"
   echo 'Not pruned (informational):'
@@ -183,14 +199,12 @@ for root in build-derived e2e-derived device-derived; do
   d="$cache/$root"
   if [ -L "$d" ]; then echo "KEEP symlink: $d"; continue; fi
   [ -d "$d" ] || continue
-  all_gone=1
   for c in "$d"/* "$d"/.[!.]*; do
     [ -e "$c" ] || [ -L "$c" ] || continue
     is_lock_file "$(basename "$c")" && continue
     reap "$c" 'obsolete' || status=1
-    if [ "$delete" = 1 ]; then if [ -e "$c" ] || [ -L "$c" ]; then all_gone=0; fi; else all_gone=0; fi
   done
-  if [ "$all_gone" = 1 ]; then rm -rf "$d"; fi
+  if [ "$delete" = 1 ]; then rmdir "$d" 2>/dev/null || :; fi
 done
 while IFS= read -r d; do
   [ -n "$d" ] || continue
@@ -200,11 +214,11 @@ done < <(cache_extras | sort -u)
 while IFS= read -r d; do if [ -n "$d" ]; then reap "$d" 'stale temp' || status=1; fi; done < <(tmp_legato_dirs)
 while IFS= read -r d; do if [ -n "$d" ]; then reap "$d" 'Xcode IDE copy' || status=1; fi; done < <(xcode_legato_dirs)
 
-# Stale legato-* simulators: shut down, not legato-e2e, not LEGATO_E2E_UDID. Dry run only says what would go.
+# Dry run previews the same simulator selection used in delete mode.
 while IFS=$'\t' read -r u n st; do
   [ -n "$u" ] || continue
-  if [ "$u" = "${LEGATO_E2E_UDID:-}" ]; then echo "KEEP LEGATO_E2E_UDID simulator: $n $u"; continue; fi
-  if [ "$st" != Shutdown ]; then echo "KEEP $st simulator: $n $u"; continue; fi
+  reason="$(simulator_keep_reason "$u" "$st")"
+  if [ -n "$reason" ]; then echo "KEEP $reason simulator: $n $u"; continue; fi
   kb="$(kb_of "$sim_devices/$u")"
   if [ "$delete" = 1 ] && ! xcrun simctl delete "$u" > /dev/null 2>&1; then echo "FAILED to delete simulator: $n $u" >&2; status=1; continue; fi
   echo "stale simulator: $kb KB $n $u"
