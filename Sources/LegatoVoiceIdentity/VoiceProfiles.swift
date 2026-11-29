@@ -33,7 +33,8 @@ public struct VoiceSituation: Codable, Sendable, Hashable, Identifiable {
         VoiceSituation(id: "train", name: "Train", isCustom: false),
         VoiceSituation(id: "car", name: "Car", isCustom: false),
         VoiceSituation(id: "tv", name: "Home with TV on", isCustom: false),
-        VoiceSituation(id: "bed", name: "In bed", isCustom: false),
+        // The id stays "bed": profiles recorded under its old name, "In bed", keep their setting.
+        VoiceSituation(id: "bed", name: "Whispering", isCustom: false),
     ]
 }
 

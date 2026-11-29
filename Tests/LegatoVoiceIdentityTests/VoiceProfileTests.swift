@@ -106,7 +106,7 @@ import Testing
 
     @Test func customSettingsAreUniqueAndOnlyTheyCanBeDeletedWithTheirProfiles() throws {
         var set = VoiceProfileSet()
-        #expect(set.situations.map(\.name) == ["Alone", "Office", "Train", "Car", "Home with TV on", "In bed"])
+        #expect(set.situations.map(\.name) == ["Alone", "Office", "Train", "Car", "Home with TV on", "Whispering"])
         let added = set.addSituation(named: "  Café ")
         let cafe = try #require(added)
         #expect(cafe.name == "Café" && cafe.isCustom)

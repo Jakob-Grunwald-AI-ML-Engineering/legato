@@ -16,7 +16,7 @@ The final staged source candidate was `incoming/Legato-af26fef.app`, preserving 
 
 ## Storage and pins
 
-Use durable, dedicated storage such as `~/Library/Application Support/LegatoTestVM`, or an explicitly selected external volume. Keep the runner, VM state, host-key file, controls, logs and evidence there. Do not put reusable VM state in `Library/Caches` or `/tmp`. Do not delete, reset or replace an existing guest to recreate this setup.
+Use dedicated storage such as `~/Library/Application Support/LegatoTestVM`, or an explicitly selected external volume. Keep the runner, VM state, host-key file, controls and working files together. At the default path, the laptop's nightly disk sweep removes a stopped guest after 48 hours without writes. It also clears the contents of idle `incoming/` and `artifacts/` folders after 48 hours without writes while no test guest is running. Use the pinned steps below to recreate a swept guest, and reapply the guest permissions when staging the next build.
 
 Pinned runner archive: [Tart 2.41.1](https://github.com/openai/tart/releases/tag/2.41.1), 22,959,557 bytes, SHA-256 `e680a734febccfce7d4e910c1f7f13fc3b00f19a181c945e2d746de3214c32c2`.
 
@@ -91,11 +91,11 @@ Copy the verified app and its provenance record into the host `incoming` directo
 
 A fresh acceptance agent receives the running guest's SSH/control access, the app identity and plain-language user changes, limits and evidence destination. It explores one or two actions at a time and returns real field state plus guest screenshots and friction. A scripted replay is an integration check. This guide and the historical guest result do not replace current candidate acceptance.
 
-After testing, end guest takes/probes, release input, and close only test-owned guest windows. Preserve the reusable guest disk and evidence. Once all guest users have released it, stop this owned VM with the same `TART_HOME` and runner:
+After testing, end guest takes/probes, release input, and close only test-owned guest windows. Record the tested revision, environment, observations and limits in the bundle's report under `docs/uat/`. Include only redacted excerpts or images needed to understand or reproduce a finding. Keep staged apps, raw logs and captures in the VM shares for the nightly sweep. Once all guest users have released it, stop this owned VM with the same `TART_HOME` and runner:
 
 ```bash
 "$legato_tart" stop legato-mac-uat
 "$legato_tart" list
 ```
 
-Record what remains running and retain the durable storage. Do not delete the VM as routine build-cache cleanup.
+Record what remains running. The nightly sweep handles idle VM storage at the default path.

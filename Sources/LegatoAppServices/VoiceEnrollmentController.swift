@@ -200,6 +200,23 @@ final class VoiceCaptureRecorder: Sendable {
 /// recorded settings, kept test recordings and deleting the voice. Capture reserves the microphone (dictation, the held
 /// microphone and meetings refuse to start meanwhile). Audio stays in memory and is discarded after the profile is
 /// computed, unless "Keep recordings for testing" is on.
+/// What a voice recording needs from the app's microphone owner.
+/// - `busy`: the user is using the microphone right now (a dictation take, a meeting); the recording must not
+///   interrupt it.
+/// - `releaseHeld`: frees a microphone that is only held ready (on iPhone the keep-ready lease and its Live Activity)
+///   and says whether it was held; `restoreHeld` holds it again once the recording is over.
+public struct VoiceSetupMicrophone {
+    public let busy: @MainActor () -> Bool
+    public let releaseHeld: @MainActor () async -> Bool
+    public let restoreHeld: @MainActor () async -> Void
+    public init(busy: @escaping @MainActor () -> Bool, releaseHeld: @escaping @MainActor () async -> Bool,
+                restoreHeld: @escaping @MainActor () async -> Void) {
+        self.busy = busy; self.releaseHeld = releaseHeld; self.restoreHeld = restoreHeld
+    }
+    /// An app that never holds the microphone ready (the Mac).
+    public init(busy: @escaping @MainActor () -> Bool) { self.init(busy: busy, releaseHeld: { false }, restoreHeld: {}) }
+}
+
 @MainActor @Observable public final class VoiceEnrollmentController {
     public static let shared = VoiceEnrollmentController()
     public private(set) var isBusy = false
@@ -227,8 +244,10 @@ final class VoiceCaptureRecorder: Sendable {
     @ObservationIgnored private var voiceAnswer: AsyncStream<Bool>.Continuation?
     /// The last recording asked for; `sentences` is how many it read, so a retry reads as many.
     @ObservationIgnored private var lastRequest: (situation: VoiceSituation, firstSetup: Bool, sentences: Int,
-                                                  microphoneBusy: @MainActor () -> Bool)?
+                                                  access: VoiceSetupMicrophone)?
     @ObservationIgnored private var generation = 0
+    /// Holds the microphone ready again after a recording that borrowed it.
+    @ObservationIgnored private var restoreHeldMicrophone: (@MainActor () async -> Void)?
 
     public init(service: VoiceIdentityService = .shared, sonioxKey: @escaping @MainActor () -> String = { SonioxKey.current() },
                 makeSocket: @escaping @Sendable () -> any SonioxSocket = { URLSessionSonioxSocket() }) {
@@ -266,15 +285,15 @@ final class VoiceCaptureRecorder: Sendable {
     // MARK: Recording
 
     /// The guided first setup: about a minute of reading in a quiet room. Saves the Alone setting and turns the option on.
-    public func startFirstSetup(microphoneBusy: @escaping @MainActor () -> Bool) {
-        run(situation: .alone, firstSetup: true, microphoneBusy: microphoneBusy)
+    public func startFirstSetup(access: VoiceSetupMicrophone) {
+        run(situation: .alone, firstSetup: true, access: access)
     }
     /// Records one setting (about 40 s of reading with two quiet pauses) on the current microphone.
-    public func record(situationID: String, microphoneBusy: @escaping @MainActor () -> Bool) {
+    public func record(situationID: String, access: VoiceSetupMicrophone) {
         clearNotice()
         Task {
             guard let situation = ((try? await service.profileSet()) ?? VoiceProfileSet()).situations.first(where: { $0.id == situationID }) else { return }
-            run(situation: situation, firstSetup: false, microphoneBusy: microphoneBusy)
+            run(situation: situation, firstSetup: false, access: access)
         }
     }
     /// Start: the user has seen the first sentence and begins reading.
@@ -284,7 +303,7 @@ final class VoiceCaptureRecorder: Sendable {
     /// Try again after a failed recording, with the same setting and as many sentences.
     public func retry() {
         guard let request = lastRequest, !isBusy else { return }
-        run(situation: request.situation, firstSetup: request.firstSetup, sentences: request.sentences, microphoneBusy: request.microphoneBusy)
+        run(situation: request.situation, firstSetup: request.firstSetup, sentences: request.sentences, access: request.access)
     }
     /// Keep it: saves a recording that sounds different from the saved voice.
     public func keepDifferentVoice() { if guide?.phase == .confirmVoice { voiceAnswer?.yield(true) } }
@@ -295,13 +314,13 @@ final class VoiceCaptureRecorder: Sendable {
         if isBusy { cancel() } else { guide = nil; isGuidePresented = false }
     }
 
-    private func run(situation: VoiceSituation, firstSetup: Bool, sentences: Int? = nil, microphoneBusy: @escaping @MainActor () -> Bool) {
+    private func run(situation: VoiceSituation, firstSetup: Bool, sentences: Int? = nil, access: VoiceSetupMicrophone) {
         guard !isBusy else { return }
         clearNotice()
         let language = VoiceReadingPrompts.language()
         let script = firstSetup ? VoiceReadingScript.firstSetup(language: language)
             : VoiceReadingScript.setting(language: language, cursor: VoiceIsolationSettings.promptCursor, sentences: sentences)
-        lastRequest = (situation, firstSetup, script.sentenceCount, microphoneBusy)
+        lastRequest = (situation, firstSetup, script.sentenceCount, access)
         generation += 1
         let token = generation
         meter.show(progress: 0, wordProgress: 0, quietRemaining: 0)
@@ -309,7 +328,7 @@ final class VoiceCaptureRecorder: Sendable {
                            status: VoiceSetupCopy.preparing, prompt: script.steps.first?.prompt, sentenceCount: script.sentenceCount,
                            pauseCount: script.pauseCount)
         isGuidePresented = true
-        guard !microphoneBusy() else {
+        guard !access.busy() else {
             guide?.phase = .failed; guide?.status = VoiceSetupCopy.microphoneBusy
             return
         }
@@ -318,7 +337,7 @@ final class VoiceCaptureRecorder: Sendable {
         startSignal = startContinuation
         operation = Task { [weak self] in
             await self?.perform(token: token, situation: situation, firstSetup: firstSetup, script: script, starts: starts,
-                                microphoneBusy: microphoneBusy)
+                                access: access)
         }
     }
 
@@ -328,7 +347,7 @@ final class VoiceCaptureRecorder: Sendable {
     }
 
     private func perform(token: Int, situation: VoiceSituation, firstSetup: Bool, script: VoiceReadingScript,
-                         starts: AsyncStream<Void>, microphoneBusy: @escaping @MainActor () -> Bool) async {
+                         starts: AsyncStream<Void>, access: VoiceSetupMicrophone) async {
         var ownsAudioSession = false, recordAgain = false
         do {
             try await service.prepareModels()
@@ -349,7 +368,10 @@ final class VoiceCaptureRecorder: Sendable {
             var waiting = starts.makeAsyncIterator()
             guard await waiting.next() != nil else { throw CancellationError() }
             try check(token)
-            guard !microphoneBusy() else { throw EnrollmentError.microphoneBusy }
+            guard !access.busy() else { throw EnrollmentError.microphoneBusy }
+            // A microphone only held ready belongs to this app: the recording borrows it and holds it again afterwards.
+            if restoreHeldMicrophone == nil, await access.releaseHeld() { restoreHeldMicrophone = access.restoreHeld }
+            try check(token)
             // Every started recording moves the rotation on, so the next one reads other sentences even if this fails.
             if !firstSetup { VoiceIsolationSettings.promptCursor = script.nextCursor }
             guide?.phase = .starting
@@ -368,7 +390,7 @@ final class VoiceCaptureRecorder: Sendable {
             try check(token)
             let route = Self.currentRoute(mic)
             guide?.routeName = route == .unknown ? nil : route.displayName
-            let capture = try await capture(stream, script: script, microphoneBusy: microphoneBusy)
+            let capture = try await capture(stream, script: script, access: access)
             await mic.stop(); microphone = nil
             // The engine only finalizes the last words, for a kept recording's tokens, and is closed either way.
             let follower = self.follower, keep = keepRecordings
@@ -431,7 +453,10 @@ final class VoiceCaptureRecorder: Sendable {
         if token == generation {
             isBusy = false; operation = nil; recorder = nil; startSignal = nil
             refresh()
-            if recordAgain { retry() }
+            if recordAgain { retry() } else if let restore = restoreHeldMicrophone {
+                restoreHeldMicrophone = nil
+                await restore()
+            }
         }
     }
 
@@ -477,7 +502,7 @@ final class VoiceCaptureRecorder: Sendable {
 
     /// Feeds the microphone into a ``VoiceCaptureRecorder`` off the main actor, and shows its progress here.
     private func capture(_ stream: AsyncStream<AudioChunk>, script: VoiceReadingScript,
-                         microphoneBusy: @MainActor () -> Bool) async throws -> VoiceCaptureRecorder.Result {
+                         access: VoiceSetupMicrophone) async throws -> VoiceCaptureRecorder.Result {
         let recorder = VoiceCaptureRecorder(script: script)
         self.recorder = recorder
         // The dictation engine follows the reading; without a key the sentences move on with Next sentence.
@@ -522,7 +547,7 @@ final class VoiceCaptureRecorder: Sendable {
             }
             try await Task.sleep(for: .milliseconds(100))
             try Task.checkCancellation()
-            guard !microphoneBusy() else { throw EnrollmentError.microphoneBusy }
+            guard !access.busy() else { throw EnrollmentError.microphoneBusy }
         }
     }
 
