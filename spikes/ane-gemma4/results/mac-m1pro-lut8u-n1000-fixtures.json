@@ -1,0 +1,53 @@
+{
+  "label": "coreml lut8u n1000 fused, M1 Pro ANE, T=1 prefill",
+  "modes": {
+    "line": {
+      "n": 48,
+      "pass": 16,
+      "term_recall": 0.7702,
+      "terms": 248,
+      "must_not_violations": 45,
+      "wer": 0.0501,
+      "cased_wer": 0.055,
+      "language_kept": 1.0,
+      "lead_ins": 0,
+      "guard_accepted": 48,
+      "failed": 0,
+      "p50_ms": 4758,
+      "p95_ms": 14915,
+      "prompt_tokens": 25392,
+      "cached_prompt_tokens": 21120,
+      "completion_tokens": 2437,
+      "cut_at_max_tokens": 0
+    },
+    "take": {
+      "n": 48,
+      "pass": 15,
+      "term_recall": 0.7581,
+      "terms": 248,
+      "must_not_violations": 48,
+      "wer": 0.0533,
+      "cased_wer": 0.0577,
+      "language_kept": 1.0,
+      "lead_ins": 0,
+      "guard_accepted": 48,
+      "failed": 0,
+      "p50_ms": 3900,
+      "p95_ms": 14592,
+      "prompt_tokens": 24685,
+      "cached_prompt_tokens": 21120,
+      "completion_tokens": 2436,
+      "cut_at_max_tokens": 0
+    }
+  },
+  "engine": {
+    "calls": 100,
+    "prefill_ms_p50": 3413.1,
+    "decode_ms_p50": 1277.1,
+    "decode_tok_s_p50": 17.7,
+    "prefilled_tokens_p50": 59.0,
+    "output_tokens_p50": 23.5,
+    "cached_tokens_p50": 440.0,
+    "peak_rss_bytes_max": 1857732608
+  }
+}

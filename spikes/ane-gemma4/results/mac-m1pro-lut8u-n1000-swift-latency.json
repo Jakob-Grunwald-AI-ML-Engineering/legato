@@ -1,0 +1,255 @@
+{
+  "label": "Swift engine, M1 Pro ANE (cpuAndNeuralEngine), lut8u, ctx 1024, T=1 prefill (prefill_b8 rejected by ANE compiler), 440-token prefix snapshot, nice 19",
+  "load": [
+    {
+      "event": "load",
+      "footprintMiB": 59.50066375732422,
+      "loadMs": 42460.96193790436,
+      "peakMiB": 71.34461975097656,
+      "plannedOps": {
+        "cpu": 8,
+        "neuralEngine": 3475
+      },
+      "prefillT": 1,
+      "prefixMs": 0,
+      "prefixTokens": 0,
+      "units": "ane"
+    }
+  ],
+  "lineMs": {
+    "n": 8,
+    "p50": 4369.7,
+    "max": 14551.3
+  },
+  "takeMs": {
+    "n": 8,
+    "p50": 3633.7,
+    "max": 21846.7
+  },
+  "prefillMs": {
+    "n": 16,
+    "p50": 3232.8,
+    "max": 10032.8
+  },
+  "prefillMsPerToken": {
+    "n": 16,
+    "p50": 54.3,
+    "max": 90.4
+  },
+  "decodeTokPerS": {
+    "n": 16,
+    "p50": 18.4,
+    "max": 18.6
+  },
+  "peakMiB": 162.90853881835938,
+  "calls": [
+    {
+      "case": "de-long-03-business-letter:line",
+      "promptTokens": 592,
+      "cachedTokens": 440,
+      "prefilledTokens": 152,
+      "decodeTokens": 117,
+      "prefillMs": 8262.0,
+      "decodeMs": 6286.3,
+      "decodeTokPerS": 18.5,
+      "totalMs": 14551.3,
+      "stopped": "eos",
+      "peakMiB": 102.1
+    },
+    {
+      "case": "de-long-03-business-letter:take",
+      "promptTokens": 577,
+      "cachedTokens": 440,
+      "prefilledTokens": 137,
+      "decodeTokens": 117,
+      "prefillMs": 7436.8,
+      "decodeMs": 6283.6,
+      "decodeTokPerS": 18.5,
+      "totalMs": 13722.3,
+      "stopped": "eos",
+      "peakMiB": 105.2
+    },
+    {
+      "case": "de-short-01-time:line",
+      "promptTokens": 494,
+      "cachedTokens": 440,
+      "prefilledTokens": 54,
+      "decodeTokens": 18,
+      "prefillMs": 2908.9,
+      "decodeMs": 920.1,
+      "decodeTokPerS": 18.5,
+      "totalMs": 3830.9,
+      "stopped": "eos",
+      "peakMiB": 113.4
+    },
+    {
+      "case": "de-short-01-time:take",
+      "promptTokens": 481,
+      "cachedTokens": 440,
+      "prefilledTokens": 41,
+      "decodeTokens": 18,
+      "prefillMs": 2196.1,
+      "decodeMs": 919.8,
+      "decodeTokPerS": 18.5,
+      "totalMs": 3118.0,
+      "stopped": "eos",
+      "peakMiB": 115.7
+    },
+    {
+      "case": "de-short-08-two-times:line",
+      "promptTokens": 501,
+      "cachedTokens": 440,
+      "prefilledTokens": 61,
+      "decodeTokens": 22,
+      "prefillMs": 3292.9,
+      "decodeMs": 1140.2,
+      "decodeTokPerS": 18.4,
+      "totalMs": 4435.1,
+      "stopped": "eos",
+      "peakMiB": 117.6
+    },
+    {
+      "case": "de-short-08-two-times:take",
+      "promptTokens": 485,
+      "cachedTokens": 440,
+      "prefilledTokens": 45,
+      "decodeTokens": 22,
+      "prefillMs": 2418.5,
+      "decodeMs": 1127.5,
+      "decodeTokPerS": 18.6,
+      "totalMs": 3547.9,
+      "stopped": "eos",
+      "peakMiB": 120.2
+    },
+    {
+      "case": "en-long-01-launch-update:line",
+      "promptTokens": 567,
+      "cachedTokens": 440,
+      "prefilledTokens": 127,
+      "decodeTokens": 106,
+      "prefillMs": 6895.8,
+      "decodeMs": 5666.4,
+      "decodeTokPerS": 18.5,
+      "totalMs": 12564.5,
+      "stopped": "eos",
+      "peakMiB": 122.4
+    },
+    {
+      "case": "en-long-01-launch-update:take",
+      "promptTokens": 551,
+      "cachedTokens": 440,
+      "prefilledTokens": 111,
+      "decodeTokens": 106,
+      "prefillMs": 10032.8,
+      "decodeMs": 11812.0,
+      "decodeTokPerS": 8.9,
+      "totalMs": 21846.7,
+      "stopped": "eos",
+      "peakMiB": 129.9
+    },
+    {
+      "case": "en-short-01-reschedule:line",
+      "promptTokens": 496,
+      "cachedTokens": 440,
+      "prefilledTokens": 56,
+      "decodeTokens": 19,
+      "prefillMs": 3042.2,
+      "decodeMs": 1025.6,
+      "decodeTokPerS": 17.5,
+      "totalMs": 4069.7,
+      "stopped": "eos",
+      "peakMiB": 137.0
+    },
+    {
+      "case": "en-short-01-reschedule:take",
+      "promptTokens": 481,
+      "cachedTokens": 440,
+      "prefilledTokens": 41,
+      "decodeTokens": 19,
+      "prefillMs": 2232.2,
+      "decodeMs": 975.5,
+      "decodeTokPerS": 18.5,
+      "totalMs": 3211.1,
+      "stopped": "eos",
+      "peakMiB": 139.5
+    },
+    {
+      "case": "en-short-07-question:line",
+      "promptTokens": 497,
+      "cachedTokens": 440,
+      "prefilledTokens": 57,
+      "decodeTokens": 20,
+      "prefillMs": 3243.3,
+      "decodeMs": 1059.2,
+      "decodeTokPerS": 17.9,
+      "totalMs": 4304.4,
+      "stopped": "eos",
+      "peakMiB": 141.4
+    },
+    {
+      "case": "en-short-07-question:take",
+      "promptTokens": 483,
+      "cachedTokens": 440,
+      "prefilledTokens": 43,
+      "decodeTokens": 20,
+      "prefillMs": 2547.0,
+      "decodeMs": 1170.7,
+      "decodeTokPerS": 16.2,
+      "totalMs": 3719.5,
+      "stopped": "eos",
+      "peakMiB": 143.9
+    },
+    {
+      "case": "mixed-long-01-stuttgart-visit:line",
+      "promptTokens": 570,
+      "cachedTokens": 440,
+      "prefilledTokens": 130,
+      "decodeTokens": 95,
+      "prefillMs": 7375.2,
+      "decodeMs": 5393.2,
+      "decodeTokPerS": 17.4,
+      "totalMs": 12773.6,
+      "stopped": "eos",
+      "peakMiB": 146.0
+    },
+    {
+      "case": "mixed-long-01-stuttgart-visit:take",
+      "promptTokens": 553,
+      "cachedTokens": 440,
+      "prefilledTokens": 113,
+      "decodeTokens": 95,
+      "prefillMs": 6293.9,
+      "decodeMs": 5217.7,
+      "decodeTokPerS": 18.0,
+      "totalMs": 11513.8,
+      "stopped": "eos",
+      "peakMiB": 153.5
+    },
+    {
+      "case": "mixed-short-01-meeting:line",
+      "promptTokens": 498,
+      "cachedTokens": 440,
+      "prefilledTokens": 58,
+      "decodeTokens": 20,
+      "prefillMs": 3222.3,
+      "decodeMs": 1055.7,
+      "decodeTokPerS": 18.0,
+      "totalMs": 4279.8,
+      "stopped": "eos",
+      "peakMiB": 160.3
+    },
+    {
+      "case": "mixed-short-01-meeting:take",
+      "promptTokens": 484,
+      "cachedTokens": 440,
+      "prefilledTokens": 44,
+      "decodeTokens": 20,
+      "prefillMs": 2382.9,
+      "decodeMs": 1025.0,
+      "decodeTokPerS": 18.5,
+      "totalMs": 3410.3,
+      "stopped": "eos",
+      "peakMiB": 162.9
+    }
+  ]
+}

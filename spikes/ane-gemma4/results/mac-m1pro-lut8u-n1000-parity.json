@@ -1,0 +1,75 @@
+{
+  "bundle": "gemma4-e2b-n1000-lut8u",
+  "units": "CPU_AND_NE",
+  "reference": {
+    "dtype": "bfloat16",
+    "adapter": true
+  },
+  "cases": [
+    {
+      "case": "de-long-03-business-letter:line",
+      "prompt_tokens": 592,
+      "ref_tokens": 116,
+      "teacher_forced_top1": 0.9913793103448276,
+      "first_divergence": 15,
+      "greedy_exact_match": false,
+      "adapter_vs_base_ref_differ": false,
+      "coreml_lcp_with_adapter_ref": 15,
+      "coreml_lcp_with_base_ref": 15,
+      "coreml_equals_base_ref": false
+    },
+    {
+      "case": "de-short-01-time:line",
+      "prompt_tokens": 494,
+      "ref_tokens": 18,
+      "teacher_forced_top1": 1.0,
+      "first_divergence": null,
+      "greedy_exact_match": true,
+      "adapter_vs_base_ref_differ": false,
+      "coreml_lcp_with_adapter_ref": 18,
+      "coreml_lcp_with_base_ref": 18,
+      "coreml_equals_base_ref": true
+    },
+    {
+      "case": "en-long-01-launch-update:take",
+      "prompt_tokens": 551,
+      "ref_tokens": 106,
+      "teacher_forced_top1": 1.0,
+      "first_divergence": null,
+      "greedy_exact_match": true,
+      "adapter_vs_base_ref_differ": true,
+      "coreml_lcp_with_adapter_ref": 106,
+      "coreml_lcp_with_base_ref": 8,
+      "coreml_equals_base_ref": false
+    },
+    {
+      "case": "en-short-07-question:take",
+      "prompt_tokens": 483,
+      "ref_tokens": 20,
+      "teacher_forced_top1": 1.0,
+      "first_divergence": null,
+      "greedy_exact_match": true,
+      "adapter_vs_base_ref_differ": false,
+      "coreml_lcp_with_adapter_ref": 20,
+      "coreml_lcp_with_base_ref": 20,
+      "coreml_equals_base_ref": true
+    },
+    {
+      "case": "mixed-short-01-meeting:line",
+      "prompt_tokens": 498,
+      "ref_tokens": 20,
+      "teacher_forced_top1": 1.0,
+      "first_divergence": null,
+      "greedy_exact_match": true,
+      "adapter_vs_base_ref_differ": false,
+      "coreml_lcp_with_adapter_ref": 20,
+      "coreml_lcp_with_base_ref": 20,
+      "coreml_equals_base_ref": true
+    }
+  ],
+  "teacher_forced_top1_weighted": 0.9964285714285714,
+  "greedy_exact": 4,
+  "cases_where_adapter_changes_reference": 1,
+  "of_those_coreml_closer_to_adapter": 1,
+  "of_those_coreml_closer_to_base": 0
+}
