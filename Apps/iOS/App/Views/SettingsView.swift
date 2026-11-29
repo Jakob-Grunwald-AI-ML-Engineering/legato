@@ -16,6 +16,9 @@ struct SettingsView: View {
     @AppStorage(DictationSendSetting.liveSendKey, store: AppGroup.defaults) private var liveSend = DictationSendSetting.defaultLiveSend.rawValue
     @AppStorage(DictationSendSetting.pauseKey, store: AppGroup.defaults) private var dictationPause = DictationSendSetting.defaultPause
     @AppStorage(DictationSendSetting.cleanupModelKey, store: AppGroup.defaults) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
+    #if DEBUG && canImport(llama)
+    @AppStorage(LocalPilotSetting.quantKey, store: AppGroup.defaults) private var localQuant = LocalCleanupQuant.default.rawValue
+    #endif
     @AppStorage("voiceIsolation.enabled") private var onlyMyVoice = false
     @State private var enrollment = VoiceEnrollmentController.shared
     @State private var keepMicrophoneActive = ComposerMicrophonePreference.keepActive()
@@ -73,7 +76,19 @@ struct SettingsView: View {
                     }.accessibilityIdentifier("settings.liveSend")
                     Picker("Dictation cleanup model", selection: $cleanupModel) {
                         ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.label).tag($0.settingValue) }
+                        #if DEBUG && canImport(llama)
+                        Text("Local (pilot)").tag(LocalPilotSetting.engineValue)
+                        #endif
                     }.accessibilityIdentifier("settings.dictationCleanupModel")
+                    #if DEBUG && canImport(llama)
+                    if cleanupModel == LocalPilotSetting.engineValue {
+                        Picker("Local model", selection: $localQuant) {
+                            ForEach(LocalCleanupQuant.allCases.filter { LocalCleanupFiles.exists(LocalCleanupFiles.gguf($0)) }, id: \.rawValue) {
+                                Text($0.label).tag($0.rawValue)
+                            }
+                        }.accessibilityIdentifier("settings.localCleanupQuant")
+                    }
+                    #endif
                 }
             } header: { Text("Dictation") } footer: {
                 Text("As you speak keeps your words in the preview above the keys; tapping it (or Stop) sends them to the field, cleaned, or each finished sentence is sent automatically. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause."
@@ -143,6 +158,10 @@ struct SettingsView: View {
             Task { await controller.microphone.setKeepMicrophoneActive(value) }
         }
         .onChange(of: combineMicrophoneInputs) { _, value in ComposerMicrophonePreference.setCombineInputs(value) }
+        #if DEBUG && canImport(llama)
+        .onChange(of: cleanupModel) { LocalPilot.shared.settingsChanged() }
+        .onChange(of: localQuant) { LocalPilot.shared.settingsChanged() }
+        #endif
         .onChange(of: haptics) { _, value in Settings.keyboardHaptics = value }
         .onChange(of: clicks) { _, value in Settings.keyboardClicks = value }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

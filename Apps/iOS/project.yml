@@ -36,16 +36,6 @@ settings:
 packages:
   LegatoKit:
     path: ../..
-  # dev/phone-local-cleanup only (never merged): the pilot LoRA cleanup model on the phone's CPU, Debug builds only.
-  MLXSwift:
-    url: https://github.com/ml-explore/mlx-swift
-    exactVersion: 0.33.0
-  MLXSwiftLM:
-    url: https://github.com/ml-explore/mlx-swift-lm
-    exactVersion: 3.33.0
-  SwiftTransformers:
-    url: https://github.com/huggingface/swift-transformers
-    exactVersion: 1.4.0
 targets:
   Legato:
     type: application
@@ -81,18 +71,21 @@ targets:
         product: LegatoMeetings
       - package: LegatoKit
         product: LegatoSoniox
-      # Local pilot cleanup (dev/phone-local-cleanup): the app only.
-      - package: MLXSwift
-        product: MLX
-      - package: MLXSwiftLM
-        product: MLXLLM
-      - package: MLXSwiftLM
-        product: MLXLMCommon
-      - package: SwiftTransformers
-        product: Tokenizers
-      # llama.cpp b12843 built for the A19 CPU (build-xcframework.sh ios-device with GGML_CPU_ARM_ARCH=armv8.6-a+dotprod+i8mm), outside the repo.
-      - framework: /Users/work/Library/Caches/legato/vendor/llama-b12843-a19/llama.xcframework
-        embed: true
+    # dev/phone-local-cleanup only (never merged): the "Local (pilot)" cleanup engine links llama.cpp b12843 built for
+    # the A19 CPU (build-xcframework.sh ios-device with GGML_CPU_ARM_ARCH=armv8.6-a+dotprod+i8mm), outside the repo, in
+    # Debug device builds only (the settings below and this script); its code compiles under `DEBUG && canImport(llama)`.
+    postBuildScripts:
+      - name: Embed llama (Debug device only)
+        basedOnDependencyAnalysis: false
+        script: |
+          [ "$CONFIGURATION" = Debug ] && [ "$PLATFORM_NAME" = iphoneos ] || exit 0
+          src="$LEGATO_LLAMA_SLICE/llama.framework"
+          dst="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$dst"
+          rsync -a --delete "$src" "$dst/"
+          if [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${CODE_SIGNING_ALLOWED:-YES}" = YES ]; then
+            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$dst/llama.framework"
+          fi
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.gruenwald.legato
@@ -103,6 +96,10 @@ targets:
       configs:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) APP_TARGET LEGATO_INTERNAL"
+          LEGATO_LLAMA_SLICE: /Users/work/Library/Caches/legato/vendor/llama-b12843-a19/llama.xcframework/ios-arm64
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(LEGATO_LLAMA_SLICE)"
+          "OTHER_LDFLAGS[sdk=iphoneos*]": "$(inherited) -framework llama"
+          ENABLE_USER_SCRIPT_SANDBOXING: NO
     entitlements:
       path: Gen/App.entitlements
       properties:

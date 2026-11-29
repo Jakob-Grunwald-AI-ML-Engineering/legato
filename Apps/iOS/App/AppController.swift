@@ -59,9 +59,17 @@ final class AppController {
             keyboardSession = KeyboardSession.offlineFixture(microphone: microphone, sink: dictation,
                                                              instruction: InstructionSession(runner: IOSOfflineInstructionRunner(), history: history))
         } else {
+            #if DEBUG && canImport(llama)
+            // dev/phone-local-cleanup: "Local (pilot)" beside Haiku and Sonnet.
+            dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
+                                          recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
+                                          supportsLive: true, groupsLiveHistory: true, stagedLive: true,
+                                          wrapCleaner: { LocalPilot.shared.makeRouter(remote: $0, personalization: $1) })
+            #else
             dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                           recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
                                           supportsLive: true, groupsLiveHistory: true, stagedLive: true)
+            #endif
             keyboardSession = KeyboardSession(microphone: microphone, sink: dictation,
                                               instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history))
         }
@@ -134,6 +142,9 @@ final class AppController {
         }
         #if LEGATO_INTERNAL
         DebugBridge.start()
+        #endif
+        #if DEBUG && canImport(llama)
+        LocalPilot.shared.start(microphone: microphone)
         #endif
     }
 

@@ -1,55 +1,121 @@
-#if DEBUG
-// dev/phone-local-cleanup only (never merged): measures the pilot local cleanup model on the phone.
+#if DEBUG && canImport(llama)
+// dev/phone-local-cleanup only (never merged): drives and measures the "Local (pilot)" cleanup engine on the phone.
 import Foundation
 import LegatoAgent
+import LegatoAppServices
 import LegatoCore
 import LegatoDevHarness
 import UIKit
 
-/// Bridge commands:
-/// - `local-cleanup-bench <mlx|llama> [label] [prefix|noprefix] [limit] [threads] [gguf-file]`: loads the engine if needed (a cold
-///   load is timed), then cleans the synthetic fixtures in `Library/LocalCleanup/bench.jsonl` (app data container) one
-///   by one with the compact prompt, and appends one JSON line per step to `Library/Caches/local-cleanup-bench.jsonl`
-///   in the App Group. `threads` (llama.cpp only) applies at load. Returns at once; `control.done` follows.
-/// - `local-cleanup-unload <mlx|llama>`: drops the engine (the next bench pays a cold load again).
+/// Bridge commands. Fixtures are synthetic JSON lines (`name`, `language`, `input`, `vocabulary`, `mode` line|take) in
+/// the bridge directory as `local-cleanup-fixtures.jsonl` (`ctl.sh put`). Results go to `Library/Caches/` in the App Group.
+/// - `local-cleanup-state`: selection, loaded base, memory and the last events.
+/// - `local-cleanup-select <haiku|sonnet|local> [q6k|q4_0]`: the Settings pickers, as if tapped (loads or unloads).
+/// - `local-cleanup-unload`: drops the model now (the next call pays a cold load).
+/// - `local-cleanup-files [prune]`: lists `Library/LocalCleanup/`; `prune` deletes all but the two bases and the adapter.
+/// - `local-cleanup-bench [label] [limit]`: the engine alone with phase 1's prompts (token hashes comparable), one JSON line
+///   per fixture in `local-cleanup-bench.jsonl`. Returns at once; `control.done` follows.
+/// - `local-cleanup-run [label] [limit] [cold]`: each fixture through the real path, the pipeline's own router: a line
+///   through `DictationCleanupPipeline` (send style, 6 s, as the iPhone's live units), a take through `DictationTakeCleaner`
+///   (streaming, its timeout), guards included. Logs status, latency and the main thread's longest stall to
+///   `local-cleanup-run.jsonl`. `cold` unloads first. Returns at once; `control.done` follows.
 @MainActor enum LocalCleanupBench {
     struct Fixture: Decodable { var name: String; var language: String; var input: String; var vocabulary: [String]; var mode: String }
 
-    static func engine(_ name: String) throws -> any LocalCleanupEngine {
-        switch name {
-        case "mlx": LocalCleanupModel.shared
-        case "llama": LocalCleanupLlama.shared
-        default: throw DebugBridge.Usage.invalid
-        }
-    }
-
     static func register(_ harness: DevHarness) {
+        harness.register("local-cleanup-state") { _ in LocalPilot.shared.state }
+        harness.register("local-cleanup-select") { command in
+            guard let engine = command.args.first, ["haiku", "sonnet", LocalPilotSetting.engineValue].contains(engine) else {
+                throw DebugBridge.Usage.invalid
+            }
+            AppGroup.defaults.set(engine, forKey: DictationSendSetting.cleanupModelKey)
+            if command.args.count >= 2 {
+                guard let quant = LocalCleanupQuant(rawValue: command.args[1]) else { throw DebugBridge.Usage.invalid }
+                AppGroup.defaults.set(quant.rawValue, forKey: LocalPilotSetting.quantKey)
+            }
+            LocalPilot.shared.settingsChanged()
+            return LocalPilot.shared.state
+        }
+        // `threads=4|5|6 flash=0|1 draft=N prewarm=0|1` (App Group defaults); a load setting reloads when selected.
+        harness.register("local-cleanup-config") { command in
+            for argument in command.args {
+                let parts = argument.split(separator: "=", maxSplits: 1).map(String.init)
+                guard parts.count == 2, let value = Int(parts[1]) else { throw DebugBridge.Usage.invalid }
+                switch parts[0] {
+                case "threads": AppGroup.defaults.set(value, forKey: LocalPilotSetting.threadsKey)
+                case "flash": AppGroup.defaults.set(max(-1, min(1, value)), forKey: LocalPilotSetting.flashKey)
+                case "draft": AppGroup.defaults.set(value, forKey: LocalPilotSetting.draftKey)
+                case "prewarm": AppGroup.defaults.set(value != 0, forKey: LocalPilotSetting.prewarmKey)
+                case "ubatch": AppGroup.defaults.set(max(32, min(512, value)), forKey: LocalPilotSetting.ubatchKey)
+                default: throw DebugBridge.Usage.invalid
+                }
+            }
+            LocalPilot.shared.settingsChanged()
+            return LocalPilot.shared.state
+        }
+        harness.register("local-cleanup-unload") { _ in
+            LocalPilot.shared.unload(reason: "bridge")
+            return LocalPilot.shared.state
+        }
+        harness.register("local-cleanup-files") { command in
+            try files(prune: command.args.first == "prune")
+        }
         harness.register("local-cleanup-bench") { command in
-            guard let first = command.args.first else { throw DebugBridge.Usage.invalid }
-            let engine = try engine(first)
-            let label = command.args.count >= 2 ? command.args[1] : "run"
-            let prefix = command.args.count < 3 || command.args[2] != "noprefix"
-            let limit = command.args.count >= 4 ? Int(command.args[3]) : nil
-            if command.args.count >= 5, let threads = Int32(command.args[4]), !engine.isLoaded { LocalCleanupLlama.shared.threads = threads }
-            if command.args.count >= 6, !engine.isLoaded { LocalCleanupFiles.ggufName = command.args[5] }
+            let label = command.args.first ?? "bench"
+            let limit = command.args.count >= 2 ? Int(command.args[1]) : nil
             return try harness.acceptOperation(command, reserve: {
-                guard harness.pendingOperationCommands.contains("local-cleanup-bench") == false else { throw DebugBridge.Usage.busy }
+                guard !harness.pendingOperationCommands.contains("local-cleanup-bench"),
+                      !harness.pendingOperationCommands.contains("local-cleanup-run") else { throw DebugBridge.Usage.busy }
             }) {
-                try await run(engine: engine, label: label, prefix: prefix, limit: limit)
+                try await bench(label: label, limit: limit)
             }
         }
-        harness.register("local-cleanup-unload") { command in
-            try await engine(command.args.first ?? "").unload()
-            return ProcessMemory.snapshot()
+        harness.register("local-cleanup-run") { command in
+            let label = command.args.first ?? "run"
+            let limit = command.args.count >= 2 ? Int(command.args[1]) : nil
+            let cold = command.args.contains("cold")
+            let gap = command.args.first { $0.hasPrefix("gap=") }.flatMap { Int($0.dropFirst(4)) } ?? 0
+            return try harness.acceptOperation(command, reserve: {
+                guard !harness.pendingOperationCommands.contains("local-cleanup-bench"),
+                      !harness.pendingOperationCommands.contains("local-cleanup-run") else { throw DebugBridge.Usage.busy }
+            }) {
+                try await run(label: label, limit: limit, cold: cold, gapMs: gap)
+            }
         }
     }
 
-    static var output: URL? {
-        AppGroup.containerURL?.appending(path: "Library/Caches/local-cleanup-bench.jsonl")
+    // MARK: Files
+
+    private static func files(prune: Bool) throws -> [String: Any] {
+        let root = LocalCleanupFiles.root.standardizedFileURL
+        let manager = FileManager.default
+        var kept: [[String: Any]] = [], removed: [[String: Any]] = []
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
+        guard let walker = manager.enumerator(at: root, includingPropertiesForKeys: keys) else { return ["root": "missing"] }
+        var directories: [URL] = []
+        for case let url as URL in walker {
+            let values = try url.resourceValues(forKeys: Set(keys))
+            let relative = String(url.standardizedFileURL.path.dropFirst(root.path.count + 1))
+            if values.isDirectory == true { directories.append(url); continue }
+            let row: [String: Any] = ["path": relative, "MB": Double(values.fileSize ?? 0) / 1_000_000]
+            if LocalCleanupFiles.kept.contains(relative) { kept.append(row) } else { removed.append(row) }
+        }
+        if prune {
+            for row in removed { try manager.removeItem(at: root.appending(path: row["path"] as! String)) }
+            // Directories left empty go too (deepest first).
+            for directory in directories.sorted(by: { $0.path.count > $1.path.count })
+            where (try? manager.contentsOfDirectory(atPath: directory.path))?.isEmpty == true {
+                try manager.removeItem(at: directory)
+            }
+        }
+        return ["kept": kept, prune ? "removed" : "removable": removed]
     }
 
-    private static func append(_ row: [String: Any]) {
-        guard let url = output, let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
+    // MARK: Logging
+
+    private static func append(_ row: [String: Any], to name: String) {
+        guard let url = AppGroup.containerURL?.appending(path: "Library/Caches/\(name)"),
+              let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let handle = try? FileHandle(forWritingTo: url) {
             handle.seekToEndOfFile(); handle.write(data + Data("\n".utf8)); try? handle.close()
@@ -65,90 +131,185 @@ import UIKit
         var row: [String: Any] = ["t": ISO8601DateFormatter().string(from: Date()), "appState": state, "thermal": thermal,
                                   "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                   "mic": String(describing: AppController.shared.microphone.status)]
-        let remaining = app.backgroundTimeRemaining
-        row["backgroundTimeRemainingS"] = remaining > 1e6 ? -1 : remaining
         row.merge(ProcessMemory.snapshot()) { a, _ in a }
         return row
     }
 
-    static func run(engine model: any LocalCleanupEngine, label: String, prefix: Bool, limit: Int?) async throws -> [String: Any] {
-        let data = try Data(contentsOf: LocalCleanupFiles.root.appending(path: "bench.jsonl"))
-        var fixtures = try String(decoding: data, as: UTF8.self).split(separator: "\n").map {
+    private static func fixtures(limit: Int?) throws -> [Fixture] {
+        let data = try Data(contentsOf: DebugBridge.root.appending(path: "local-cleanup-fixtures.jsonl"))
+        let all = try String(decoding: data, as: UTF8.self).split(separator: "\n").map {
             try JSONDecoder().decode(Fixture.self, from: Data($0.utf8))
         }
-        if let limit { fixtures = Array(fixtures.prefix(limit)) }
-        model.usePrefixCache = prefix
-        // A foreground run must not end in auto-lock half way; a background run is unaffected.
-        let idle = UIApplication.shared.isIdleTimerDisabled
-        UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = idle }
-        // The compact system text (identical for lines and takes without personalization).
-        let system = try DictationCleanupPrompt.take(.init(takeID: "warm", text: "warm"), context: .init(vocabulary: []), variant: .compact).system
-        var load: [String: Any] = ["event": "load", "label": label, "engine": model.name]
-        if !model.isLoaded {
-            load.merge(context()) { a, _ in a }
-            let report = try await model.load(system: prefix ? system : nil)
-            load.merge(["cold": true, "loadMs": report.loadMs, "adapterMs": report.adapterMs, "castMs": report.castMs,
-                        "prefixMs": report.prefixMs, "prefixTokens": report.prefixTokens, "notes": report.notes]) { _, b in b }
-            load.merge(ProcessMemory.snapshot().mapKeys { "after." + $0 }) { _, b in b }
-        } else {
-            load["cold"] = false
-        }
-        append(load)
+        return limit.map { Array(all.prefix($0)) } ?? all
+    }
+
+    private static func stats(_ values: [Double]) -> [String: Any] {
+        let sorted = values.sorted()
+        guard !sorted.isEmpty else { return [:] }
+        return ["n": sorted.count, "p50": sorted[(sorted.count - 1) / 2], "max": sorted.last!]
+    }
+
+    // MARK: Engine bench (phase 1's prompts)
+
+    static func bench(label: String, limit: Int?) async throws -> [String: Any] {
+        let fixtures = try fixtures(limit: limit)
+        let coldStart = Date()
+        let wasLoaded = LocalCleanupLlama.shared.loadedConfig == LocalPilotSetting.loadConfig
+        try await LocalPilot.shared.ensureLoaded()
+        append(["event": "load", "label": label, "cold": !wasLoaded, "waitMs": Date().timeIntervalSince(coldStart) * 1000]
+            .merging(context()) { a, _ in a }, to: "local-cleanup-bench.jsonl")
         var lines: [Double] = [], takes: [Double] = []
         for (index, fixture) in fixtures.enumerated() {
             let prompt: DictationCleanupPrompt
-            let maxTokens: Int
             if fixture.mode == "take" {
                 let input = DictationTakeInput(takeID: "eval-\(fixture.name)", text: fixture.input, vocabulary: fixture.vocabulary)
                 prompt = try DictationCleanupPrompt.take(input, context: .init(vocabulary: input.vocabulary), variant: .compact).textReply(.compact)
-                maxTokens = DictationTakeLimits.maxTokens(characters: input.text.count)
             } else {
                 let input = SentenceCleanupInput(sentenceID: "eval-\(fixture.name)", sequence: index, text: fixture.input,
                                                  vocabulary: fixture.vocabulary, dictation: .init(style: .line))
                 prompt = try DictationCleanupPrompt.line(input, context: .init(vocabulary: input.vocabulary), variant: .compact).textReply(.compact)
-                maxTokens = DictationTakeLimits.maxTokens(characters: input.text.count)
             }
-            var row: [String: Any] = ["event": "call", "label": label, "fixture": fixture.name, "language": fixture.language,
-                                      "mode": fixture.mode, "prefix": prefix, "engine": model.name]
+            var row: [String: Any] = ["event": "call", "label": label, "fixture": fixture.name, "mode": fixture.mode]
             row.merge(context()) { a, _ in a }
             do {
-                let (text, timing) = try await model.generate(system: prompt.system, user: prompt.user, maxTokens: maxTokens)
+                let (text, timing) = try await LocalCleanupLlama.shared.generate(
+                    system: prompt.system, user: prompt.user, maxTokens: DictationTakeLimits.maxTokens(characters: fixture.input.count),
+                    options: LocalPilotSetting.decodeConfig)
                 let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let accepted = fixture.mode == "take" ? DictationTakeGuard.accepts(raw: fixture.input, cleaned: cleaned)
+                row.merge(timing.fields) { _, b in b }
+                row["output"] = cleaned
+                row["guardAccepted"] = fixture.mode == "take" ? DictationTakeGuard.accepts(raw: fixture.input, cleaned: cleaned)
                     : DictationCleanupGuard.accepts(raw: fixture.input, cleaned: cleaned, style: .line)
-                let prefilled = timing.promptTokens - timing.cachedTokens
-                row.merge([
-                    "promptTokens": timing.promptTokens, "cachedTokens": timing.cachedTokens, "templateMs": timing.templateMs, "prefillMs": timing.prefillMs,
-                    "prefillTokPerS": Double(prefilled) / max(timing.prefillMs, 1) * 1000,
-                    "decodeTokens": timing.decodeTokens, "decodeMs": timing.decodeMs,
-                    "decodeTokPerS": Double(timing.decodeTokens) / max(timing.decodeMs, 1) * 1000,
-                    "totalMs": timing.totalMs, "cpuMs": timing.cpuMs, "cores": timing.cpuMs / max(timing.totalMs, 1),
-                    "stopped": timing.stopped, "tokenHash": timing.tokenHash, "user": prompt.user, "output": cleaned, "guardAccepted": accepted,
-                    "languageKept": DictationCleanupGuard.keepsLanguage(raw: fixture.input, cleaned: cleaned),
-                ]) { _, b in b }
                 if fixture.mode == "take" { takes.append(timing.totalMs) } else { lines.append(timing.totalMs) }
             } catch {
                 row["error"] = String(describing: error)
             }
-            row.merge(ProcessMemory.snapshot().mapKeys { "after." + $0 }) { _, b in b }
-            append(row)
+            append(row, to: "local-cleanup-bench.jsonl")
         }
-        func stats(_ values: [Double]) -> [String: Any] {
-            let sorted = values.sorted()
-            guard !sorted.isEmpty else { return [:] }
-            return ["n": sorted.count, "p50": sorted[(sorted.count - 1) / 2], "max": sorted.last!]
-        }
-        var summary: [String: Any] = ["event": "summary", "label": label, "engine": model.name, "lineMs": stats(lines), "takeMs": stats(takes)]
+        var summary: [String: Any] = ["event": "summary", "label": label, "config": LocalPilotSetting.loadConfig.label,
+                                      "draft": LocalPilotSetting.draft, "lineMs": stats(lines), "takeMs": stats(takes)]
         summary.merge(context()) { a, _ in a }
-        append(summary)
+        append(summary, to: "local-cleanup-bench.jsonl")
         return summary
     }
-}
 
-private extension Dictionary where Key == String {
-    func mapKeys(_ transform: (String) -> String) -> [String: Value] {
-        Dictionary(uniqueKeysWithValues: map { (transform($0.key), $0.value) })
+    // MARK: Real path
+
+    /// The main thread's punctuality while work runs elsewhere: a 16 ms tick, and how late each one fired.
+    @MainActor private final class MainStallProbe {
+        private(set) var maxLateMs = 0.0
+        private(set) var ticks = 0
+        private var task: Task<Void, Never>?
+        func start() {
+            task = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    let due = Date().addingTimeInterval(0.016)
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard let self else { return }
+                    self.ticks += 1
+                    self.maxLateMs = max(self.maxLateMs, Date().timeIntervalSince(due) * 1000)
+                }
+            }
+        }
+        func stop() { task?.cancel() }
+    }
+
+    private final class FirstTime: @unchecked Sendable {
+        private let lock = NSLock()
+        private var first: Date?
+        var at: Date? { lock.withLock { first } }
+        func mark() { lock.withLock { if first == nil { first = Date() } } }
+    }
+
+    /// Routes the shared pipeline's deliveries to the line waiting now.
+    private final class LineSlot: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: Delivered?
+        func set(_ delivered: Delivered) { lock.withLock { current = delivered } }
+        func deliver(_ line: DictationCleanedLine) { lock.withLock { current }?.deliver(line) }
+    }
+
+    private final class Delivered: @unchecked Sendable {
+        private let lock = NSLock()
+        private var line: DictationCleanedLine?
+        private var continuation: CheckedContinuation<DictationCleanedLine, Never>?
+        func deliver(_ line: DictationCleanedLine) {
+            let waiting: CheckedContinuation<DictationCleanedLine, Never>? = lock.withLock {
+                if let continuation { self.continuation = nil; return continuation }
+                self.line = line; return nil
+            }
+            waiting?.resume(returning: line)
+        }
+        func wait() async -> DictationCleanedLine {
+            await withCheckedContinuation { continuation in
+                let ready: DictationCleanedLine? = lock.withLock {
+                    if let line { return line }
+                    self.continuation = continuation; return nil
+                }
+                if let ready { continuation.resume(returning: ready) }
+            }
+        }
+    }
+
+    /// Lines go through one pipeline in order (later lines see the earlier ones as `previousLines`, as within a take),
+    /// `gapMs` apart after each delivery (the speaker's next sentence).
+    static func run(label: String, limit: Int?, cold: Bool, gapMs: Int) async throws -> [String: Any] {
+        guard let router = LocalPilot.shared.router else { throw DebugBridge.Usage.invalid }
+        let fixtures = try fixtures(limit: limit)
+        if cold { LocalPilot.shared.unload(reason: "bridge-cold") }
+        let probe = MainStallProbe()
+        probe.start()
+        defer { probe.stop() }
+        append(["event": "start", "label": label, "cold": cold, "selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
+                "loaded": LocalCleanupLlama.shared.loadedConfig?.label ?? "none"].merging(context()) { a, _ in a }, to: "local-cleanup-run.jsonl")
+        var lines: [Double] = [], takes: [Double] = [], statuses: [String: Int] = [:]
+        let lineSlot = LineSlot()
+        let pipeline = DictationCleanupPipeline(cleaner: router, vocabulary: fixtures.first { $0.mode != "take" }?.vocabulary ?? [],
+                                                style: .send, timeout: .seconds(6)) { lineSlot.deliver($0) }
+        var lineSequence = 0
+        for (index, fixture) in fixtures.enumerated() {
+            if gapMs > 0, index > 0 { try? await Task.sleep(for: .milliseconds(gapMs)) }
+            let callsBefore = LocalPilotLog.count
+            let started = Date()
+            var row: [String: Any] = ["event": "item", "label": label, "fixture": fixture.name, "mode": fixture.mode]
+            row.merge(context()) { a, _ in a }
+            if fixture.mode == "take" {
+                let firstDelta = FirstTime()
+                let input = DictationTakeInput(takeID: "run-\(label)-\(index)", text: fixture.input, vocabulary: fixture.vocabulary)
+                let (result, rejected) = await DictationTakeCleaner(cleaner: router).cleanStreaming(input) { _ in firstDelta.mark() }
+                let status: String
+                switch result {
+                case .cleaned(let text): status = rejected ? "rejected" : "cleaned"; row["output"] = text
+                case .failed(let reason): status = "raw:\(reason)"
+                case .unavailable: status = "raw:unavailable"
+                }
+                row["status"] = status
+                row["firstDeltaMs"] = firstDelta.at.map { $0.timeIntervalSince(started) * 1000 } ?? -1
+                row["latencyMs"] = Date().timeIntervalSince(started) * 1000
+                takes.append(row["latencyMs"] as! Double)
+            } else {
+                let delivered = Delivered()
+                lineSlot.set(delivered)
+                await pipeline.submit(sequence: lineSequence, lineID: "run-\(label)-\(index)", raw: fixture.input, textBefore: "")
+                lineSequence += 1
+                let line = await delivered.wait()
+                row["status"] = line.status == .cleaned ? "cleaned" : "raw:\(line.reason ?? "?")"
+                if let detail = line.detail { row["detail"] = detail }
+                row["output"] = line.text
+                row["latencyMs"] = Date().timeIntervalSince(started) * 1000
+                lines.append(row["latencyMs"] as! Double)
+            }
+            statuses[row["status"] as! String, default: 0] += 1
+            row["engine"] = LocalPilotLog.rows(after: callsBefore).filter { ($0["event"] as? String)?.hasPrefix("call") == true }
+            row["mainMaxLateMs"] = probe.maxLateMs
+            append(row, to: "local-cleanup-run.jsonl")
+        }
+        var summary: [String: Any] = ["event": "summary", "label": label, "cold": cold, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
+                                      "lineMs": stats(lines), "takeMs": stats(takes), "statuses": statuses,
+                                      "mainMaxLateMs": probe.maxLateMs, "mainTicks": probe.ticks]
+        summary.merge(context()) { a, _ in a }
+        append(summary, to: "local-cleanup-run.jsonl")
+        return summary
     }
 }
 #endif

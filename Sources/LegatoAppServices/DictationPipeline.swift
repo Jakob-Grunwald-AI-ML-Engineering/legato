@@ -711,13 +711,17 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// `defaults` holds the send setting: the Mac app's standard defaults, or the App Group on iOS.
     /// `supportsLive`: the iOS keyboard link is there to carry the live mode.
     public convenience init(vocabularyURL: URL, recentTakesURL: URL? = nil, recentTakes: RecentTakesStore? = nil, history: (any HistoryStore)? = nil, defaults: UserDefaults = .standard,
-                            supportsLive: Bool = false, groupsLiveHistory: Bool = false, stagedLive: Bool = false) {
+                            supportsLive: Bool = false, groupsLiveHistory: Bool = false, stagedLive: Bool = false,
+                            wrapCleaner: ((any SentenceCleaning, @escaping @Sendable (String) async -> CleanupPersonalization) -> any SentenceCleaning)? = nil) {
         // `UserDefaults` is thread-safe by contract; the model is read on the cleanup call's thread.
         nonisolated(unsafe) let store = defaults
         let preferences = RequestVocabulary(fileURL: vocabularyURL, settings: EngineSettings(defaults: defaults), history: history)
+        let personalization: @Sendable (String) async -> CleanupPersonalization = { await preferences.cleanup(for: $0) }
+        let claude = SentenceCleanupClient(client: MessagesStream(keyStore: KeychainKeyStore()), model: { DictationSendSetting.cleanupModel(in: store) },
+                                           personalization: personalization)
+        // dev/phone-local-cleanup: a Debug host may put another engine in front of Claude (`wrapCleaner`).
         self.init(recentTakes: recentTakes ?? RecentTakesStore(fileURL: recentTakesURL), history: history,
-                  cleaner: SentenceCleanupClient(client: MessagesStream(keyStore: KeychainKeyStore()), model: { DictationSendSetting.cleanupModel(in: store) },
-                                                 personalization: { await preferences.cleanup(for: $0) }),
+                  cleaner: wrapCleaner?(claude, personalization) ?? claude,
                   sendMode: { DictationSendSetting.mode(in: defaults) }, pauseSeconds: { DictationSendSetting.pause(in: defaults) },
                   supportsLive: supportsLive, liveSend: { DictationSendSetting.liveSend(in: defaults) },
                   groupsLiveHistory: groupsLiveHistory, stagedLive: stagedLive)
