@@ -101,9 +101,20 @@ public enum DictationCleanupGuard {
     }
     /// The drift in `cleaned`, or nil. `instructions`: a staged send's explicit direction, which may ask for a language.
     public static func drift(raw: String, cleaned: String, style: DictationCleanupStyle = .line, instructions: String? = nil) -> Drift? {
-        if addsPreface(raw: raw, cleaned: cleaned) { return .leadIn }
-        if !keepsLanguage(raw: raw, cleaned: cleaned), !(style == .send && requestsLanguage(raw + " " + (instructions ?? ""))) { return .language }
-        return nil
+        // TEMPORARY DIAGNOSTIC (real-deps runner evidence; remove before merging).
+        let started = ContinuousClock.now
+        let result: Drift? = {
+            if addsPreface(raw: raw, cleaned: cleaned) { return .leadIn }
+            if !keepsLanguage(raw: raw, cleaned: cleaned), !(style == .send && requestsLanguage(raw + " " + (instructions ?? ""))) { return .language }
+            return nil
+        }()
+        func hypothesis(_ text: String) -> String {
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(text)
+            return recognizer.languageHypotheses(withMaximum: 1).first.map { "\($0.key.rawValue)=\(String(format: "%.3f", $0.value))" } ?? "none"
+        }
+        print("DIAG-DRIFT up=\(String(format: "%.3f", ProcessInfo.processInfo.systemUptime)) result=\(result.map(\.rawValue) ?? "nil") style=\(style) ms=\(started.duration(to: .now)) main=\(Thread.isMainThread) raw=\(hypothesis(raw)) cleaned=\(hypothesis(cleaned)) raw=\(raw.prefix(50).debugDescription) cleaned=\(cleaned.prefix(50).debugDescription)")
+        return result
     }
 
     /// Words a model's lead-in uses ("Sure, here is the cleaned text:", "Hier ist der bereinigte Text:"), matched as whole words.

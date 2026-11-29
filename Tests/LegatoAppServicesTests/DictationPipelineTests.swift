@@ -389,14 +389,24 @@ extension DictationPipelineTests {
     }
 
     @Test func theStopWaitsForTheFinalOfWordsStillSpokenAndCleansTheTakeWholeWithThem() async throws {
-        let cleaner = FnCleaner { $0.text.replacingOccurrences(of: "we could we could", with: "we could").capitalized }
+        let diag = Diag("stopWaits")
+        let cleaner = FnCleaner { input in
+            diag.log("cleaner.call text=\(input.text.debugDescription)")
+            return input.text.replacingOccurrences(of: "we could we could", with: "we could").capitalized
+        }
         let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: .milliseconds(500))
+        pipeline.diagnostics = { event, fields in diag.log("event \(event) \(fields)") }
+        diag.log("receive0.begin")
         await pipeline.receive(routeLine(0, "the draft is done and reviewed now."))
+        diag.log("receive0.end")
         pipeline.tailChanged("we could we could")
-        let stop = Task { await pipeline.finishTake() }
+        let stop = Task { diag.log("stop.begin"); await pipeline.finishTake(); diag.log("stop.end") }
         try await Task.sleep(for: .milliseconds(100))
+        diag.log("sleep.end")
         await pipeline.receive(routeLine(1, "we could we could send it today"))
+        diag.log("receive1.end")
         await stop.value
+        diag.log("done texts=\(cleaner.inputs.withLock { $0.map(\.text) }) segments=\(pipeline.liveRun?.snapshot.segments.map(\.text) ?? [])")
         let texts = cleaner.inputs.withLock { $0.map(\.text) }
         #expect(texts.contains("the draft is done and reviewed now. we could we could send it today"), "The whole pass has the late final")
         #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == ["The Draft Is Done And Reviewed Now. We Could Send It Today", ""])
@@ -467,24 +477,29 @@ extension DictationPipelineTests {
     /// UAT F1 on the real path: the user stops, presses Enter and starts the next take at once. The next take is a run of
     /// its own: none of its words join the previous take's run while that one still ends (it waits for its cleanup).
     @Test func aTakeStartedWhileThePreviousOneEndsIsARunOfItsOwn() async throws {
+        let diag = Diag("newTake")
         let cleaner = SlowFirstCleaner()
         let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: .milliseconds(500))
+        pipeline.diagnostics = { event, fields in diag.log("event \(event) \(fields)") }
         var published: [LiveDictationSnapshot?] = []
-        pipeline.onLiveChange = { published.append($0) }
+        pipeline.onLiveChange = { published.append($0); diag.log("live \($0.map { "\($0.runID.prefix(8)) complete=\($0.complete) \($0.segments.map(\.text))" } ?? "nil")") }
         pipeline.beginTake()
         pipeline.tailChanged("the meeting")
         await pipeline.receive(routeLine(0, "the meeting is at three"))
         let first = try #require(pipeline.liveRun?.runID)
-        let stop = Task { await pipeline.finishTake() }
+        let stop = Task { diag.log("stop1.begin"); await pipeline.finishTake(); diag.log("stop1.end") }
         try await until { cleaner.inputs.withLock { $0.count } >= 1 }
+        diag.log("cleaner.called")
         // The mic key again, while the stop still waits for the first take's cleanup: the next words are spoken.
         pipeline.beginTake()
         pipeline.tailChanged("bring")
         pipeline.tailChanged("bring the")
         await stop.value
+        diag.log("stop1.awaited")
         pipeline.tailChanged("bring the laptop")
         await pipeline.receive(routeLine(1, "bring the laptop"))
         await pipeline.finishTake()
+        diag.log("done inputs=\(cleaner.inputs.withLock { $0.map(\.text) })")
         let firstRun = published.compactMap { $0 }.filter { $0.runID == first }
         #expect(firstRun.allSatisfy { $0.segments.allSatisfy { !$0.text.lowercased().contains("bring") } }, "The first take holds only its words")
         #expect(firstRun.last?.complete == true && firstRun.last?.segments.map(\.text) == ["THE MEETING IS AT THREE"])
