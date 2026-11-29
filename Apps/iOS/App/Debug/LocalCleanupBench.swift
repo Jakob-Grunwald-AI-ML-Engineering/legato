@@ -15,7 +15,7 @@ import UIKit
 /// - `local-cleanup-files [prune]`: lists `Library/LocalCleanup/`; `prune` deletes all but the two bases and the adapter.
 /// - `local-cleanup-bench [label] [limit]`: the engine alone with phase 1's prompts (token hashes comparable), one JSON line
 ///   per fixture in `local-cleanup-bench.jsonl`. Returns at once; `control.done` follows.
-/// - `local-cleanup-run [label] [limit] [cold]`: each fixture through the real path, the pipeline's own router: a line
+/// - `local-cleanup-run [label] [limit] [cold] [gap=ms] [taketimeout=S]`: each fixture through the real path, the pipeline's own router: a line
 ///   through `DictationCleanupPipeline` (send style, 6 s, as the iPhone's live units), a take through `DictationTakeCleaner`
 ///   (streaming, its timeout), guards included. Logs status, latency and the main thread's longest stall to
 ///   `local-cleanup-run.jsonl`. `cold` unloads first. Returns at once; `control.done` follows.
@@ -36,7 +36,8 @@ import UIKit
             LocalPilot.shared.settingsChanged()
             return LocalPilot.shared.state
         }
-        // `threads=4|5|6 flash=0|1 draft=N prewarm=0|1` (App Group defaults); a load setting reloads when selected.
+        // `threads=N flash=-1|0|1 draft=N prewarm=0|1 ubatch=N taketimeout=S` (App Group defaults); a load setting
+        // reloads when selected.
         harness.register("local-cleanup-config") { command in
             for argument in command.args {
                 let parts = argument.split(separator: "=", maxSplits: 1).map(String.init)
@@ -47,6 +48,7 @@ import UIKit
                 case "draft": AppGroup.defaults.set(value, forKey: LocalPilotSetting.draftKey)
                 case "prewarm": AppGroup.defaults.set(value != 0, forKey: LocalPilotSetting.prewarmKey)
                 case "ubatch": AppGroup.defaults.set(max(32, min(512, value)), forKey: LocalPilotSetting.ubatchKey)
+                case "taketimeout": AppGroup.defaults.set(max(0, min(120, value)), forKey: LocalPilotSetting.takeTimeoutKey)
                 default: throw DebugBridge.Usage.invalid
                 }
             }
@@ -75,11 +77,12 @@ import UIKit
             let limit = command.args.count >= 2 ? Int(command.args[1]) : nil
             let cold = command.args.contains("cold")
             let gap = command.args.first { $0.hasPrefix("gap=") }.flatMap { Int($0.dropFirst(4)) } ?? 0
+            let takeTimeout = command.args.first { $0.hasPrefix("taketimeout=") }.flatMap { Int($0.dropFirst(12)) }
             return try harness.acceptOperation(command, reserve: {
                 guard !harness.pendingOperationCommands.contains("local-cleanup-bench"),
                       !harness.pendingOperationCommands.contains("local-cleanup-run") else { throw DebugBridge.Usage.busy }
             }) {
-                try await run(label: label, limit: limit, cold: cold, gapMs: gap)
+                try await run(label: label, limit: limit, cold: cold, gapMs: gap, takeTimeoutS: takeTimeout)
             }
         }
     }
@@ -252,8 +255,9 @@ import UIKit
     }
 
     /// Lines go through one pipeline in order (later lines see the earlier ones as `previousLines`, as within a take),
-    /// `gapMs` apart after each delivery (the speaker's next sentence).
-    static func run(label: String, limit: Int?, cold: Bool, gapMs: Int) async throws -> [String: Any] {
+    /// `gapMs` apart after each delivery (the speaker's next sentence). Takes get the pipeline's take timeout
+    /// (`LocalPilotSetting.takeTimeout`) unless `takeTimeoutS` overrides it for this run.
+    static func run(label: String, limit: Int?, cold: Bool, gapMs: Int, takeTimeoutS: Int?) async throws -> [String: Any] {
         guard let router = LocalPilot.shared.router else { throw DebugBridge.Usage.invalid }
         let fixtures = try fixtures(limit: limit)
         if cold { LocalPilot.shared.unload(reason: "bridge-cold") }
@@ -261,6 +265,7 @@ import UIKit
         probe.start()
         defer { probe.stop() }
         append(["event": "start", "label": label, "cold": cold, "selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
+                "takeTimeoutS": takeTimeoutS ?? LocalPilotSetting.takeTimeoutSeconds,
                 "loaded": LocalCleanupLlama.shared.loadedConfig?.label ?? "none"].merging(context()) { a, _ in a }, to: "local-cleanup-run.jsonl")
         var lines: [Double] = [], takes: [Double] = [], statuses: [String: Int] = [:]
         let lineSlot = LineSlot()
@@ -276,7 +281,9 @@ import UIKit
             if fixture.mode == "take" {
                 let firstDelta = FirstTime()
                 let input = DictationTakeInput(takeID: "run-\(label)-\(index)", text: fixture.input, vocabulary: fixture.vocabulary)
-                let (result, rejected) = await DictationTakeCleaner(cleaner: router).cleanStreaming(input) { _ in firstDelta.mark() }
+                let timeout: @Sendable (Int) -> Duration
+                if let takeTimeoutS { timeout = { _ in .seconds(takeTimeoutS) } } else { timeout = LocalPilotSetting.takeTimeout(characters:) }
+                let (result, rejected) = await DictationTakeCleaner(cleaner: router, timeout: timeout).cleanStreaming(input) { _ in firstDelta.mark() }
                 let status: String
                 switch result {
                 case .cleaned(let text): status = rejected ? "rejected" : "cleaned"; row["output"] = text
@@ -305,6 +312,7 @@ import UIKit
             append(row, to: "local-cleanup-run.jsonl")
         }
         var summary: [String: Any] = ["event": "summary", "label": label, "cold": cold, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
+                                      "takeTimeoutS": takeTimeoutS ?? LocalPilotSetting.takeTimeoutSeconds,
                                       "lineMs": stats(lines), "takeMs": stats(takes), "statuses": statuses,
                                       "mainMaxLateMs": probe.maxLateMs, "mainTicks": probe.ticks]
         summary.merge(context()) { a, _ in a }

@@ -27,6 +27,14 @@ enum LocalPilotSetting {
     static var prewarm: Bool { AppGroup.defaults.bool(forKey: prewarmKey) }
     static let ubatchKey = "dictation.localCleanup.ubatch"
     static var ubatch: Int { AppGroup.defaults.object(forKey: ubatchKey) as? Int ?? 512 }
+    /// Seconds a whole take may take with Local selected (bridge `taketimeout=S`); 0 keeps the shipping limit
+    /// (`DictationTakeLimits.timeout`). The pipeline applies it to every take-length call while Local is selected,
+    /// including a staged send's instructions, which still go to Claude.
+    static let takeTimeoutKey = "dictation.localCleanup.takeTimeout"
+    static var takeTimeoutSeconds: Int { AppGroup.defaults.integer(forKey: takeTimeoutKey) }
+    @Sendable static func takeTimeout(characters: Int) -> Duration {
+        isSelected && takeTimeoutSeconds > 0 ? .seconds(takeTimeoutSeconds) : DictationTakeLimits.timeout(characters: characters)
+    }
     static var loadConfig: LocalCleanupLoadConfig { .init(quant: quant, threads: threads, flashAttention: flashAttention, ubatch: ubatch) }
     static var decodeConfig: LocalCleanupDecodeConfig { .init(draft: draft) }
     /// The compact system text lines and takes share (no personalization layer): the cached prefix.
@@ -152,7 +160,7 @@ enum LocalPilotSetting {
 
     var state: [String: Any] {
         ["selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft,
-         "prewarm": LocalPilotSetting.prewarm,
+         "prewarm": LocalPilotSetting.prewarm, "takeTimeoutS": LocalPilotSetting.takeTimeoutSeconds,
          "loaded": engine.loadedConfig?.label ?? "none", "loading": loading?.config.label ?? "none",
          "armed": microphone?.isArmed ?? false, "idleUnloadPending": idleUnload != nil, "events": LocalPilotLog.recent(12)]
             .merging(ProcessMemory.snapshot()) { a, _ in a }

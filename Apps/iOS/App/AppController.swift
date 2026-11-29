@@ -64,7 +64,8 @@ final class AppController {
             dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                           recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
                                           supportsLive: true, groupsLiveHistory: true, stagedLive: true,
-                                          wrapCleaner: { LocalPilot.shared.makeRouter(remote: $0, personalization: $1) })
+                                          wrapCleaner: { LocalPilot.shared.makeRouter(remote: $0, personalization: $1) },
+                                          takeTimeout: LocalPilotSetting.takeTimeout(characters:))
             #else
             dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                           recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
