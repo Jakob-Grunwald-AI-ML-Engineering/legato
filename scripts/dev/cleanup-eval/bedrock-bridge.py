@@ -17,8 +17,9 @@ by default). --no-temperature drops the request's temperature for models that re
 
 import argparse
 import json
+import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import boto3
 from botocore.config import Config
@@ -34,6 +35,7 @@ def main() -> None:
     parser.add_argument("--usage-log", default=None)
     args = parser.parse_args()
     extra = json.loads(args.extra) if args.extra else None
+    log_lock = threading.Lock()
     client = boto3.client("bedrock-runtime", region_name=args.region,
                           config=Config(retries={"mode": "adaptive", "max_attempts": 6}, read_timeout=180))
 
@@ -77,7 +79,7 @@ def main() -> None:
             reasoning = any("reasoningContent" in block for block in content)
             usage = response.get("usage", {})
             if args.usage_log:
-                with open(args.usage_log, "a") as log:
+                with log_lock, open(args.usage_log, "a") as log:
                     log.write(json.dumps({"model": args.model, "region": args.region,
                                           "inputTokens": usage.get("inputTokens"), "outputTokens": usage.get("outputTokens"),
                                           "cacheReadInputTokens": usage.get("cacheReadInputTokens"),
@@ -97,7 +99,9 @@ def main() -> None:
                           "prompt_tokens_details": {"cached_tokens": cached}},
             })
 
-    HTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    # One thread per request, so `cleanup-eval run --parallel N` keeps N Bedrock calls in flight (boto3 clients are
+    # thread-safe; the usage log is appended under a lock).
+    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":

@@ -18,13 +18,23 @@ struct CleanupFixture: Codable, Sendable, Equatable {
     var mustNotContain: [String]
     /// A hand-written good cleanup of `input`; nil when the fixture has none.
     var reference: String?
+    /// `line` or `take` when the case runs in that mode only (private sets from `cleanup-train/prepare.py`); nil runs
+    /// it in every requested mode.
+    var mode: String?
 }
 
 enum CleanupFixtures {
     /// The package's `Fixtures` folder (`dev`, `heldout`) and `samples.json` (the `send` split, #316's synthetic samples).
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    static func load(_ split: String) throws -> [CleanupFixture] {
+    /// With `directory` (`--fixtures-dir`), a split named there as `<split>.jsonl` (one fixture per line) is read from
+    /// it: private sets that never enter the repo. Other splits come from the package.
+    static func load(_ split: String, directory: URL? = nil) throws -> [CleanupFixture] {
+        if let file = directory?.appending(path: "\(split).jsonl"), FileManager.default.fileExists(atPath: file.path) {
+            return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map {
+                try JSONDecoder().decode(CleanupFixture.self, from: Data($0.utf8))
+            }
+        }
         if split == "send" {
             struct Sample: Decodable { var id: String; var kind: String; var text: String }
             let samples = try JSONDecoder().decode([Sample].self, from: Data(contentsOf: root.appending(path: "samples.json")))

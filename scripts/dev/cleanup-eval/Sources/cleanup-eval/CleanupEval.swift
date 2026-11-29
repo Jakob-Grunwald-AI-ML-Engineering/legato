@@ -19,6 +19,7 @@ struct CleanupEval {
             switch command {
             case "run": try await run(options)
             case "prompt-size": try await promptSize(options)
+            case "prompts": try prompts(options)
             default: print(usage)
             }
         } catch {
@@ -29,13 +30,17 @@ struct CleanupEval {
 
     static let usage = """
     cleanup-eval run [--engines haiku,sonnet,on-device,chat] [--splits dev,heldout,send] [--modes line,take]
-                     [--prompt full|compact] [--env-file PATH] [--out DIR] [--limit N]
-                     [--chat-url URL --chat-model ID [--name LABEL] [--chat-extra JSON] [--temperature T|none]]
+                     [--prompt full|compact] [--env-file PATH] [--out DIR] [--limit N] [--fixtures-dir DIR]
+                     [--chat-url URL --chat-model ID [--name LABEL] [--chat-extra JSON] [--temperature T|none] [--parallel N]]
     cleanup-eval prompt-size [--prompt full|compact] [--out DIR]
+    cleanup-eval prompts --splits S --fixtures-dir DIR [--modes line,take] [--prompt full|compact] --out FILE.jsonl
 
     --prompt: the system text of lines and takes (`DictationCleanupPrompt.Variant`; Claude always reads the shipped
     full prompt). `chat` posts to an OpenAI-compatible chat-completions URL (serve-local.sh, bedrock-bridge.py);
     --chat-extra is merged into each request body, e.g. '{"chat_template_kwargs":{"enable_thinking":false}}'.
+    --fixtures-dir reads a split from DIR/<split>.jsonl when it is there (private sets; a fixture with `mode` runs in that
+    mode only). --parallel N keeps N chat calls in flight after the cold first call (teacher labelling: latency then
+    is not single-call latency). `prompts` writes the chat arm's exact system and user messages per fixture and mode.
     """
 
     struct Options {
@@ -51,6 +56,8 @@ struct CleanupEval {
         var name: String?
         var chatExtra: [String: JSONValue] = [:]
         var temperature: Double? = 0
+        var fixturesDir: URL?
+        var parallel = 1
         init(_ arguments: [String]) throws {
             var rest = arguments[...]
             func list(_ value: String) -> [String] { value.split(separator: ",").map(String.init) }
@@ -75,6 +82,8 @@ struct CleanupEval {
                     }
                     chatExtra = fields
                 case "--temperature": temperature = value == "none" ? nil : Double(value)
+                case "--fixtures-dir": fixturesDir = URL(fileURLWithPath: value, isDirectory: true)
+                case "--parallel": parallel = max(1, Int(value) ?? 1)
                 default: throw EvalError("unknown option \(flag)")
                 }
             }
@@ -135,7 +144,7 @@ struct CleanupEval {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         var fixtures: [String: [CleanupFixture]] = [:]
         for split in options.splits {
-            let all = try CleanupFixtures.load(split)
+            let all = try CleanupFixtures.load(split, directory: options.fixturesDir)
             fixtures[split] = options.limit.map { Array(all.prefix($0)) } ?? all
         }
         var records: [RunRecord] = []
@@ -150,19 +159,35 @@ struct CleanupEval {
                 // The `send` split is the iPhone's staged send (#316); the others run the Mac's line and take cleanup.
                 let modes = split == "send" ? ["send"] : options.modes
                 for mode in modes {
-                    var results: [CleanupCaseResult] = []
-                    for (index, fixture) in (fixtures[split] ?? []).enumerated() {
-                        var result = await clean(fixture, index: index, mode: mode, with: cleaner, cold: cold)
-                        result.usage = await usage.take("eval-\(fixture.name)")
-                        if cold {
-                            cold = false
-                            // The app warms at the start of a take; the rest of the run is warm.
-                            await cleaner.warmDictation(.line); await cleaner.warmDictation(.send); await cleaner.warmDictationTake()
-                        }
-                        results.append(result)
-                        let mark = result.failure.map { "FAILED(\($0))" } ?? (result.guardAccepted ? "ok" : "REJECTED")
-                        print("\(name) \(mode) \(split) \(fixture.name): \(result.latencyMs) ms \(mark)")
+                    // The index is the fixture's place in its split, whatever runs in this mode (`prompts` uses the same).
+                    let cases = Array((fixtures[split] ?? []).enumerated().filter { $0.element.mode == nil || $0.element.mode == mode })
+                    guard !cases.isEmpty else { continue }
+                    var slots = [CleanupCaseResult?](repeating: nil, count: cases.count)
+                    var next = 0
+                    if cold {
+                        slots[0] = await finish(await clean(cases[0].element, index: cases[0].offset, mode: mode, with: cleaner, cold: true),
+                                                name: name, mode: mode, split: split, usage: usage)
+                        cold = false
+                        // The app warms at the start of a take; the rest of the run is warm.
+                        await cleaner.warmDictation(.line); await cleaner.warmDictation(.send); await cleaner.warmDictationTake()
+                        next = 1
                     }
+                    // Sequential by default (latency is single-call latency); --parallel N keeps N chat calls in flight.
+                    let width = engine == "chat" ? options.parallel : 1
+                    await withTaskGroup(of: (Int, CleanupCaseResult).self) { group in
+                        func launch() {
+                            guard next < cases.count else { return }
+                            let slot = next, item = cases[slot]
+                            next += 1
+                            group.addTask { (slot, await clean(item.element, index: item.offset, mode: mode, with: cleaner, cold: false)) }
+                        }
+                        for _ in 0..<width { launch() }
+                        while let (slot, result) = await group.next() {
+                            slots[slot] = await finish(result, name: name, mode: mode, split: split, usage: usage)
+                            launch()
+                        }
+                    }
+                    let results = slots.compactMap { $0 }
                     let prompt = engine == "haiku" || engine == "sonnet" ? "full" : options.prompt.rawValue
                     records.append(.init(engine: name, mode: mode, split: split, prompt: prompt, results: results))
                 }
@@ -186,12 +211,8 @@ struct CleanupEval {
         let timeout = mode == "take" ? DictationTakeLimits.timeout(characters: fixture.input.count) : .seconds(6)
         do {
             switch mode {
-            case "take":
-                output = try await cleaner.cleanTake(.init(takeID: "eval-\(fixture.name)", text: fixture.input, vocabulary: fixture.vocabulary))
-            default:
-                let style: DictationCleanupStyle = mode == "send" ? .send : .line
-                output = try await cleaner.clean(.init(sentenceID: "eval-\(fixture.name)", sequence: index, text: fixture.input,
-                                                       vocabulary: fixture.vocabulary, dictation: .init(style: style))).text
+            case "take": output = try await cleaner.cleanTake(takeInput(fixture))
+            default: output = try await cleaner.clean(lineInput(fixture, index: index, style: mode == "send" ? .send : .line)).text
             }
         } catch {
             failure = describe(error)
@@ -213,6 +234,46 @@ struct CleanupEval {
         return .init(fixture: fixture.name, language: fixture.language, input: fixture.input, output: output, landed: landed,
                      guardAccepted: accepted, languageKept: languageKept, prefaced: prefaced, failure: failure,
                      latencyMs: ms, cold: cold, overTimeout: ms > timeoutMs, score: CleanupScorer.score(output: landed, fixture: fixture))
+    }
+
+    /// A finished call: its token counts attached and one progress line (fixture names only, never text).
+    static func finish(_ result: CleanupCaseResult, name: String, mode: String, split: String, usage: UsageLog) async -> CleanupCaseResult {
+        var result = result
+        result.usage = await usage.take("eval-\(result.fixture)")
+        let mark = result.failure.map { "FAILED(\($0))" } ?? (result.guardAccepted ? "ok" : "REJECTED")
+        print("\(name) \(mode) \(split) \(result.fixture): \(result.latencyMs) ms \(mark)")
+        return result
+    }
+
+    /// What every engine is asked for a fixture, in line (or send) and take mode.
+    static func lineInput(_ fixture: CleanupFixture, index: Int, style: DictationCleanupStyle) -> SentenceCleanupInput {
+        .init(sentenceID: "eval-\(fixture.name)", sequence: index, text: fixture.input, vocabulary: fixture.vocabulary, dictation: .init(style: style))
+    }
+    static func takeInput(_ fixture: CleanupFixture) -> DictationTakeInput {
+        .init(takeID: "eval-\(fixture.name)", text: fixture.input, vocabulary: fixture.vocabulary)
+    }
+
+    // MARK: Prompts
+
+    /// One JSON line per fixture and mode: the system and user messages the chat arm sends (`ChatCompletionsCleaner`),
+    /// for fine-tuning data that matches inference exactly (`scripts/dev/cleanup-train`).
+    static func prompts(_ options: Options) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var lines: [String] = []
+        for split in options.splits {
+            for (index, fixture) in try CleanupFixtures.load(split, directory: options.fixturesDir).enumerated() {
+                for mode in options.modes where fixture.mode == nil || fixture.mode == mode {
+                    let prompt = mode == "take" ? try ChatCompletionsCleaner.prompt(take: takeInput(fixture), variant: options.prompt)
+                        : try ChatCompletionsCleaner.prompt(line: lineInput(fixture, index: index, style: .line), variant: options.prompt)
+                    let row = ["split": split, "fixture": fixture.name, "mode": mode, "prompt": options.prompt.rawValue,
+                               "system": prompt.system, "user": prompt.user]
+                    lines.append(String(decoding: try encoder.encode(row), as: UTF8.self))
+                }
+            }
+        }
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: URL(fileURLWithPath: options.out))
+        print("\(lines.count) prompts (\(options.prompt.rawValue)) written")
     }
 
     static func describe(_ error: any Error) -> String {

@@ -2,6 +2,8 @@
 
 **Verdict, round 2 (open-weight models):** on this Mac, 4B models reach Haiku's level on lines, 8–9B models beat Haiku, and an open-weight teacher comes close to Sonnet on lines. **Student: Gemma 4 E2B with the compact prompt**: 71 % term recall on lines and takes (Haiku 76 % / 88 %), all 96 outputs accepted by the guards, p50 0.4 s with the cached prompt prefix, 3.1 GiB; the gap to Haiku on takes is what fine-tuning has to close. **Teacher: GLM-5** on Bedrock (MIT; 84.7 % / 88.3 % term recall on lines / takes against Haiku's 76.2 % / 87.5 % and Sonnet's 86.7 % / 90.7 %). The 8–9 B models (Ministral 3 8B, Qwen3.5-9B) already beat Haiku locally, at 1.2–1.3 s p50 and about 6–7 GiB.
 
+**Fine-tuning pilot (2026-11-28):** a LoRA on Gemma 4 E2B, trained on 500–2,000 of Jakob's own dictations cleaned by GLM-5 in eu-north-1, brings the student from 8.5 % to 5.0 % WER against the teacher on 200 real held-out dictations (Haiku 5.2 %), lifts fixture term recall by about 3 points at 1,000 examples, and flattens after 500. Method, learning curve and recommendation: [local-fine-tuning.md](local-fine-tuning.md#lora-pilot-on-real-dictation-228-2026-11-28).
+
 **Verdict, round 1 (Apple's model):** Apple's on-device model was wired end to end and guarded. On the M1 Pro it is too slow and too weak to replace Claude: most lines take longer than the app waits, every take timed out, and its term recall was a quarter of Haiku's. It kept the language: in 77 returned texts the model translated once, English into German, and the guard caught it. It never wrote a lead-in. It does not ship: the apps offer Haiku and Sonnet only, and `LegatoOnDevice` survives as an eval arm (`scripts/dev/cleanup-eval`).
 
 ## Round 2: small open-weight models and open-weight teachers

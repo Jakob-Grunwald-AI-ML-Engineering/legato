@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import LegatoAgent
 @testable import cleanup_eval
@@ -11,6 +12,32 @@ import LegatoAgent
             #expect(DictationCleanupGuard.drift(raw: fixture.input, cleaned: reference) == nil, "\(fixture.name)")
         }
     }
+}
+
+/// A private split (`--fixtures-dir`) is one fixture per JSON line; `mode` is optional, and the package's splits stay.
+@Test func aPrivateSplitLoadsFromJSONLines() throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "cleanup-eval-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lines = [
+        #"{"name":"a","language":"en","length":"short","input":"so we ship friday","vocabulary":[],"mustContain":["Friday"],"mustNotContain":[],"reference":null,"mode":"line"}"#,
+        #"{"name":"b","language":"de","length":"long","input":"also wir machen das morgen","vocabulary":[],"mustContain":[],"mustNotContain":[]}"#,
+    ]
+    try Data(lines.joined(separator: "\n").utf8).write(to: dir.appending(path: "mine.jsonl"))
+    let loaded = try CleanupFixtures.load("mine", directory: dir)
+    #expect(loaded.map(\.name) == ["a", "b"] && loaded[0].mode == "line" && loaded[1].mode == nil && loaded[1].reference == nil)
+    #expect(try CleanupFixtures.load("dev", directory: dir).count == 32)
+}
+
+/// `prompts` exports what the chat arm sends: the compact prompt is the same system text for a line and a take.
+@Test func exportedPromptsMatchTheChatArm() throws {
+    let fixture = CleanupFixture(name: "f", language: "en", length: "short", input: "so we ship friday", vocabulary: [],
+                                 mustContain: [], mustNotContain: [], reference: nil)
+    let line = try ChatCompletionsCleaner.prompt(line: CleanupEval.lineInput(fixture, index: 3, style: .line), variant: .compact)
+    let take = try ChatCompletionsCleaner.prompt(take: CleanupEval.takeInput(fixture), variant: .compact)
+    #expect(line.system == take.system && line.user.contains(#""sequence":3"#) && line.user.contains(#""sentenceID":"eval-f""#))
+    let full = try ChatCompletionsCleaner.prompt(line: CleanupEval.lineInput(fixture, index: 3, style: .line), variant: .full)
+    #expect(full.system.hasSuffix(DictationCleanupPrompt.textReplyRules))
 }
 
 @Test func tokensDropPunctuationAndCaseWhenAsked() {

@@ -9,7 +9,12 @@
 //   .build/release/cleanup-eval run [--engines haiku,sonnet,on-device,chat] [--splits dev,heldout,send] [--modes line,take]
 //                                   [--prompt full|compact] [--env-file PATH-TO/.env] [--out DIR] [--limit N]
 //                                   [--chat-url URL --chat-model ID --name LABEL --chat-extra JSON --temperature T|none]
+//                                   [--fixtures-dir DIR] [--parallel N]
 //   .build/release/cleanup-eval prompt-size [--prompt full|compact] [--out DIR]
+//   .build/release/cleanup-eval prompts --splits S --fixtures-dir DIR [--prompt full|compact] --out FILE.jsonl
+//
+// `--fixtures-dir` reads private splits (`<split>.jsonl`) such as the fine-tuning pilot's eval sets
+// (scripts/dev/cleanup-train); `prompts` exports the chat arm's exact messages as training prompts.
 //
 // Claude engines read ANTHROPIC_API_KEY (environment or --env-file; live calls on that key, a few cents per run).
 // `dev` and `heldout` are the 48 fixtures with must/must-not terms and a reference; `send` is #316's 30 synthetic

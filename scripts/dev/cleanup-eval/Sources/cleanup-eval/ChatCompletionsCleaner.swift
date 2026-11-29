@@ -23,9 +23,18 @@ struct ChatCompletionsCleaner: SentenceCleaning {
     let variant: DictationCleanupPrompt.Variant
     let usage: UsageLog
 
+    /// The messages this arm sends for a line or a take. `cleanup-eval prompts` exports the same text as fine-tuning
+    /// prompts, so a tuned model trains on exactly what it reads here.
+    static func prompt(line input: SentenceCleanupInput, variant: DictationCleanupPrompt.Variant) throws -> DictationCleanupPrompt {
+        try DictationCleanupPrompt.line(input, context: .init(vocabulary: input.vocabulary), variant: variant).textReply(variant)
+    }
+    static func prompt(take input: DictationTakeInput, variant: DictationCleanupPrompt.Variant) throws -> DictationCleanupPrompt {
+        try DictationCleanupPrompt.take(input, context: .init(vocabulary: input.vocabulary), variant: variant).textReply(variant)
+    }
+
     func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
         try DictationCleanupValidation.checkLine(input, wholeDraft: false)
-        let prompt = try DictationCleanupPrompt.line(input, context: .init(vocabulary: input.vocabulary), variant: variant).textReply(variant)
+        let prompt = try Self.prompt(line: input, variant: variant)
         let characters = input.text.count + (input.dictation?.instructions?.count ?? 0)
         let output = try await complete(prompt, maxTokens: DictationTakeLimits.maxTokens(characters: characters), id: input.sentenceID)
         let text = try DictationCleanupValidation.lineText(output, for: input, wholeDraft: false)
@@ -34,7 +43,7 @@ struct ChatCompletionsCleaner: SentenceCleaning {
 
     func cleanTake(_ input: DictationTakeInput) async throws -> String {
         try DictationCleanupValidation.checkTake(input)
-        let prompt = try DictationCleanupPrompt.take(input, context: .init(vocabulary: input.vocabulary), variant: variant).textReply(variant)
+        let prompt = try Self.prompt(take: input, variant: variant)
         return try DictationCleanupValidation.takeText(try await complete(prompt, maxTokens: DictationTakeLimits.maxTokens(characters: input.text.count), id: input.takeID))
     }
 

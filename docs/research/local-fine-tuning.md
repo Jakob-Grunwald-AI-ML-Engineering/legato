@@ -1,8 +1,113 @@
 # Local fine-tuning for Legato
 
-Research date: 2026-10-26. Scope: the research portion of [#20](https://github.com/Jakob-Grunwald-AI-ML-Engineering/legato/issues/20), with [#19](https://github.com/Jakob-Grunwald-AI-ML-Engineering/legato/issues/19) and [#22](https://github.com/Jakob-Grunwald-AI-ML-Engineering/legato/issues/22) as product context. No model conversion, training, inference experiment, or device spike was run. This does not complete #20's experiment criterion.
+Research date: 2026-10-26. Scope: the research portion of [#20](https://github.com/Jakob-Grunwald-AI-ML-Engineering/legato/issues/20), with [#19](https://github.com/Jakob-Grunwald-AI-ML-Engineering/legato/issues/19) and [#22](https://github.com/Jakob-Grunwald-AI-ML-Engineering/legato/issues/22) as product context. No model conversion, training, inference experiment, or device spike was run. This does not complete #20's experiment criterion. The [LoRA pilot](#lora-pilot-on-real-dictation-228-2026-11-28) below (#228) is the first measured training run; the sections after it are the October desk research.
 
-## Decision
+## LoRA pilot on real dictation (#228, 2026-11-28)
+
+**Verdict: the pipeline works and the student learns the teacher's style, but on this data the curve is flat after 500 examples, and the human-approved corrections set does not move.** LoRA on Gemma 4 E2B trains cleanly with mlx-lm 0.32.2 (no fallback to Qwen3.5-2B was needed). 500 teacher-labelled dictations cut the student's distance to GLM-5 on 200 real held-out dictations from 8.5 % to 5.0 % WER, slightly below Haiku (5.2 %); 1,000 and 2,000 examples stay at 5.0–5.1 %. On the committed fixtures the best adapter (1,000 examples) lifts term recall from 71.4 % / 70.2 % (lines / takes) to 74.2 % / 73.0 % and cuts must-not violations from 120 to 101; 2,000 falls back to the base level. On the corrections set every engine, from the base model to Sonnet, lands at 41–44 % term recall, because 68 of its 121 required terms are not in the raw transcript at all (mostly names and words the user typed in), and without a vocabulary no engine supplies more than 2 of them. The adapter never broke the language or the guards: language kept 99.8–100 %, no lead-ins, 398–400 of 400 outputs accepted.
+
+### Method
+
+| | |
+|---|---|
+| Student | Gemma 4 E2B, `mlx-community/gemma-4-e2b-it-4bit` (4-bit base, so QLoRA), compact prompt (`--prompt compact`), thinking off, temperature 0 |
+| Teacher | GLM-5 (`zai.glm-5`) on Bedrock in **eu-north-1** (Stockholm), through `bedrock-bridge.py` (now threaded for `--parallel 8`), with the **full** shipping prompt plus `textReplyRules`; line mode up to 25 words, take mode above |
+| Targets | The teacher's text, kept only when it returned, was accepted by `DictationCleanupGuard` / `DictationTakeGuard` (language and lead-in drift included) and was not cut at `max_tokens`. No Claude or OpenAI output is a target or an input: entries' cleaned `text`, composer entries and the corrections' edited text are never read as training data |
+| Prompts | Each training prompt is the chat arm's own request, exported by `cleanup-eval prompts --prompt compact` (the same `DictationCleanupPrompt` assembly and the same `sentenceID` / `sequence` fields). Gemma 4's chat template renders the training prompt and the server's (`enable_thinking=false`) to identical text, and for all 3,150 examples the prompt is a token prefix of the training sequence |
+| Training | `scripts/dev/cleanup-train/train.sh` → `mlx_lm.lora` 0.32.2: LoRA rank 16, scale 2 (alpha 32), dropout 0.05 on q/k/v/o and the MLP projections of the last 16 of 35 layers (12.7M trainable parameters, 0.28 %), completion-only loss (`mask_prompt`), batch 2, 2 epochs, cosine decay after a 50-step warm-up, gradient checkpointing, max 2,048 tokens (longest example 1,308; mean 554, of which 38 completion), seed 0. `nice -n 19` + `taskpolicy -b`, MLX memory capped at 12 GiB, one job at a time |
+| Tuning | On the 500 set only: learning rate 1e-4 against 2e-4, chosen by validation loss (0.122 against 0.126); 1e-4 for every size |
+| Eval | `scripts/dev/cleanup-train/score.sh`: `mlx_lm.server --adapter-path` (prompt cache on; requests name `default_model`, because naming the repo loads the bare base), `cleanup-eval run` through the chat arm, sequential, normal priority. Every quality number scores the text that would land (the raw input when the guard rejects) |
+| Privacy | Jakob's own dictation; nothing personal is in the repo. Derived data, teacher text, adapters and per-example results stay in `~/Library/Caches/legato/training` (mode 700). The repo holds the scripts and aggregates only (`scripts/dev/cleanup-train/results/`) |
+
+### Data
+
+Sources: 2,971 Mac and 2,225 iPhone history entries, 272 Mac and 60 iPhone correction records (the iPhone's 123 `Terms/` files are term evidence without a transcript and were not used). `spokenEvidence` semantics give 5,076 spoken inputs (Magic, provisional and composer entries excluded). Then:
+
+| step | removed | left |
+|---|---|---|
+| fewer than 3 or more than 350 words | 285 | 4,791 |
+| dictation linked to a correction (by `dictationID`) | 230 | 4,561 |
+| exact duplicates (normalized text) | 95 | 4,466 |
+| near duplicates (word-bigram Jaccard ≥ 0.8) | 3 | 4,463 |
+| close to a correction input (Jaccard ≥ 0.6) | 3 | 4,460 |
+| close to a committed fixture | 0 | 4,460 |
+| real held-out set (b) | 200 | **4,260 training pool** |
+
+`prepare.py selfcheck` asserts that the pool, (a), (b) and (c) share no dictation, no normalized text and no near duplicate; it passed after every build.
+
+| set | de line / take | en line / take | mixed line / take | total |
+|---|---|---|---|---|
+| (a) corrections (human yardstick) | 1 / 0 | 60 / 42 | 1 / 0 | 104 cases, 121 must-contain and 48 must-not terms |
+| (b) real held-out, GLM-5 as reference | 10 / 10 | 98 / 68 | 10 / 4 | 200 (small strata get at least 10, at most half of the stratum) |
+| (c) committed fixtures (`dev` + `heldout`) | 21 | 20 | 7 | 48 short and long fixtures, each run as a line and as a take (96 calls) |
+| training pool | 137 / 17 | 2,400 / 1,686 | 15 / 5 | 4,260 |
+
+Jakob dictates mostly English: 96 % of the pool is English by function words, 4 % German, under 1 % mixed. Language is tagged by German and English function-word counts (both present → mixed), for stratification only; the guards judge drift. A correction case is the raw transcript with the user's replacement spans (1–4 words) as must-contain and the removed spans as must-not, kept only when the user's final text satisfies them. The raw transcript alone already holds 53 of the 121 must-contain terms and 32 of the 48 must-not terms.
+
+GLM-5 labelled the pool and (b): 13 of 4,460 outputs (0.3 %) were rejected by the guards (all English or mixed; none for language), 4,247 were usable. Training subsets are nested and stratified by language and mode (500 ⊂ 1,000 ⊂ 2,000 ⊂ 3,000), with one shared validation split of 150.
+
+### Learning curve
+
+Gemma 4 E2B with the compact prompt; tuned rows are the base plus the unfused adapter. (a) 104 corrections; (b) 200 real held-out dictations, WER against GLM-5's text; (c) the 48 committed fixtures as lines and as takes. Full numbers, including per-mode and per-language rows: [`scripts/dev/cleanup-train/results/learning-curve.md`](../../scripts/dev/cleanup-train/results/learning-curve.md) and `.json`.
+
+| student | train n | val loss | (a) term recall | (a) must-not viol. | (b) WER / cased | (c) term recall line / take | (c) must-not viol. | (c) WER line / take | language kept | guard accepted | p50 ms (c) line / take | p95 ms (c) line / take | load 1 min |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| base | – | 1.697 | 41.3 % | 31 | 8.5 % / 10.1 % | 71.4 % / 70.2 % | 120 | 6.8 % / 6.9 % | 99.5 % | 397/400 | 415 / 430 | 1969 / 2018 | 3.5 → 1.8 |
+| tuned | 500 | 0.122 | 42.1 % | 31 | 5.0 % / 6.4 % | 72.2 % / 72.2 % | 103 | 6.3 % / 6.3 % | 100 % | 399/400 | 557 / 563 | 2488 / 3314 | 4.4 → 7.8 |
+| tuned | 1,000 | 0.118 | 41.3 % | 31 | 5.1 % / 6.5 % | **74.2 % / 73.0 %** | **101** | **5.5 % / 5.8 %** | 100 % | 399/400 | 565 / 549 | 3567 / 2564 | 3.9 → 4.4 |
+| tuned | 2,000 | 0.110 | 43.0 % | 32 | **5.0 % / 6.2 %** | 71.4 % / 70.2 % | 116 | 6.3 % / 6.5 % | 99.8 % | 398/400 | 519 / 548 | 2433 / 2517 | 1.9 → 2.1 |
+| 1,000, fused into 4-bit | 1,000 | – | 41.3 % | 32 | 7.9 % / 9.3 % | 71.8 % / 71.4 % | 116 | 6.7 % / 6.7 % | 99.8 % | 398/400 | 422 / 445 | 1985 / 2069 | 2.3 → 2.0 |
+| 500 at lr 2e-4 (tuning) | 500 | 0.126 | 43.0 % | 29 | 5.1 % / 6.3 % | 71.0 % / 69.0 % | 113 | 6.6 % / 7.0 % | 100 % | 400/400 | 557 / 569 | 2501 / 2568 | 7.7 → 5.9 |
+
+No run wrote a lead-in. 3,000 was not trained: from 500 to 2,000 the teacher-referenced WER stays at 5.0–5.1 % and the fixtures peak at 1,000, so the curve is not rising (validation loss, which measures imitation of the teacher on the pool's distribution, still falls slowly: 0.122 → 0.118 → 0.110).
+
+What the numbers say:
+- **Most of the gain comes from the first 500 examples**, and it is a gain in matching the teacher on Jakob's own dictation: (b) WER 8.5 % → 5.0 %, cased WER 10.1 % → 6.4 %. Haiku sits at 5.2 % / 6.7 % and Sonnet at 4.0 % / 4.9 % on the same set (GLM-5 against its own earlier text: 1.3 %, the run-to-run floor). By language the tuned model improves German (13.3 % → 6.8–8.1 %) and English (7.3 % → 4.2–4.5 %); mixed is noisy at 14 cases (15.7 % → 8.0–13.2 %).
+- **On the committed fixtures the gain is small and not monotonic**: +2.8 / +2.8 points of term recall and 19 fewer violations at 1,000, back to the base at 2,000. In round 2 the fixtures' misses were mostly spoken numbers left as words; Jakob's dictation, and so the teacher's targets, rarely shows them, so more of the same data is unlikely to teach them (not measured per term here). German fixture recall stays at 59–62 % in every run; the pool holds only 154 German examples.
+- **Fusing into the 4-bit base erases the gain.** `mlx_lm.fuse` re-quantizes the fused weights to 4 bits; (b) WER goes back to 7.9 % and fixture recall to the base level. The unfused adapter costs about 100–150 ms at p50 (415 → 519–565 ms, at a similar load), while the fused model runs at the base's speed.
+- **Nothing regressed on safety**: the language was kept in 99.8–100 % of the tuned outputs (base 99.5 %), no lead-ins, and the guards accepted 398–400 of 400.
+
+Each tuned run used 6.6–7.1 GiB of MLX memory while training (12 GiB cap) and 3.25 GiB while serving (base 3.2). Latency is warm with the cached prompt prefix (82.5 % of prompt tokens from the cache for every run, adapter or not), sequential, normal priority; the 1-minute load average is shown because Jakob's Mac was in use (the first base run, at load 14–19, measured 866 / 930 ms).
+
+### Base, tuned, teacher and Claude on the corrections set (a)
+
+"Kept" counts required terms that were already in the raw transcript and are still in the landed text; "fixed" counts required terms that were not in the transcript and appear; "dropped" counts removed terms that were in the transcript and are gone. Claude and GLM-5 read the full prompt (Claude through its `submit_sentence` tool), the students the compact prompt.
+
+| engine | term recall | kept | fixed | dropped | must-not viol. | pass | guard accepted | p50 ms |
+|---|---|---|---|---|---|---|---|---|
+| raw transcript (no cleanup) | 43.8 % | 53/53 | 0/68 | 0/32 | 32 | – | – | – |
+| Gemma 4 E2B base | 41.3 % | 49/53 | 1/68 | 3/32 | 31 | 46/104 | 102/104 | 412 |
+| tuned, 1,000 | 41.3 % | 49/53 | 1/68 | 4/32 | 31 | 47/104 | 103/104 | 519 |
+| tuned, 2,000 | 43.0 % | 51/53 | 1/68 | 2/32 | 32 | 48/104 | 103/104 | 508 |
+| GLM-5 (teacher, eu-north-1) | 43.0 % | 50/53 | 2/68 | 6/32 | 28 | 49/104 | 104/104 | 2719 |
+| Haiku | 43.8 % | 52/53 | 1/68 | 2/32 | 33 | 47/104 | 103/104 | 1182 |
+| Sonnet | 43.0 % | 50/53 | 2/68 | 4/32 | 31 | 48/104 | 104/104 | 1910 |
+
+The corrections set separates nobody: every engine keeps what the transcript had and supplies at most 2 of the 68 terms that are not in it. Those are mostly names, product terms and words the user typed in afterwards; no prompt here carries the user's vocabulary (the app's would), so the set measures how much a cleanup damages, not how much it fixes. Haiku rejected 9 of its 304 outputs on (a) and (b) at the take guard (none for language or lead-ins); Sonnet and GLM-5 none.
+
+### Cost and time
+
+| item | amount |
+|---|---|
+| Bedrock, GLM-5 eu-north-1 (all calls: smoke, labelling 4,460 inputs, a re-run of one chunk after the bridge was stopped, GLM-5 on (a) and (b)) | 5,162 calls, 7.40M input and 0.19M output tokens, no cache reads; **about US$9.59** at the public on-demand rate (US$1.20 / 3.84 per million input / output tokens, price list published 2026-11-25). Estimate, not a bill |
+| Anthropic API (Haiku and Sonnet on (a) and (b), 304 calls each) | not metered by the eval; outside the Bedrock budget |
+| Teacher labelling time | about an hour for the pool at 8 calls in flight (p50 2.4 s per call); the held-out set took 8 minutes before the bridge was threaded |
+| Training (background priority, M1 Pro 32 GB in use) | 500: 1.12 h · 1,000: 1.89 h · 2,000: 3.25 h, plus 1.12 h for the 2e-4 tuning run; 6.6–7.1 GiB MLX peak; 5.8–8.1 s per step of two examples on average (faster at night, when the Mac was idle), including three full validation passes per run of 3–4 minutes each |
+| Background priority cost | a 10-step probe ran about 45 % slower under `taskpolicy -b` than at `nice` alone (62 s against 90 s wall) |
+| Scoring | about 5 minutes per student (400 calls) |
+
+### Recommendation for the full round
+
+- **Data: 1,000 teacher-labelled dictations are enough for the style; spend the next effort on coverage, not volume.** The pool is 96 % English and number-poor. Add German and mixed dictation (oversample the 154 German and 20 mixed examples, or wait for more), and a few hundred synthetic DE/EN/mixed inputs with numbers, dates, times, spoken punctuation and self-corrections, labelled by the same teacher and guards. Put the user's vocabulary into training and eval prompts (as the app sends it): without it the corrections set cannot reward a fix, and the student never sees a non-empty `vocabulary` field.
+- **A fairer yardstick.** Keep (a) as a damage check, and add a human-reviewed set of 100–200 real dictations with an approved target text (reviewed by Jakob, not written by Claude), so a result does not rest on the teacher alone.
+- **Bigger student: Qwen3.5-4B.** It already matches Haiku's line recall untuned (77.0 % compact) at p50 about 0.7 s and 3.5 GiB. At this pilot's settings a 4B run should take roughly twice the 2B time, about 4 h for 1,000 examples at background priority (**estimate**), and needs the training memory cap raised if peak passes 12 GiB (not measured). Run 500 and 1,000 only; this pilot says the curve flattens early.
+- **How a tuned model would ship.** Keep the adapter separate from the 4-bit base: fusing and re-quantizing to 4 bits lost the gain. Options, in order: (1) the base plus the LoRA adapter at runtime: mlx-swift-lm (pinned 3.32.3) loads Python `adapters.safetensors` through `LoRAContainer`, but whether its Gemma 4 model conforms to `LoRAModel` is **unverified**; (2) fuse into an 8-bit or bf16 base and re-measure quality and memory (not tried); (3) Core AI export of a fused model on OS 27 (future). The adapter costs about 100–150 ms at p50 on the Mac; on an iPhone, prefill of the compact prompt still needs the cached prefix.
+- **Licence.** Google's `google/gemma-4-E2B-it` card says Apache-2.0; the `mlx-community/gemma-4-e2b-it-4bit` conversion's card metadata says `license: gemma`. Convert from Google's weights with `mlx_lm.convert` ourselves (or confirm the community tag is a template leftover) before shipping anything derived. GLM-5 (MIT) outputs may be used as targets. An adapter trained on Jakob's dictation memorizes personal text and must stay private; a shipped model needs targets from public or synthetic inputs, or an opt-in on-device personal adapter.
+- **Not worth repeating:** the corrections set as the main metric, sizes above 2,000 for this student, and LoRA learning rates above 1e-4.
+
+**Not run or untested:** 3,000 examples (the curve was flat); a fused 8-bit or bf16 model; loading the adapter in mlx-swift-lm or on an iPhone; per-term analysis of which fixture terms the adapter gained; Anthropic token cost for the Claude baseline (not metered). The first attempt to score the adapters named the repo in the request and silently served the bare base (identical numbers to the base); `score.sh` now requests `default_model`, and every tuned number above comes from the corrected runs.
+
+## Decision (desk research, 2026-10-26)
 
 **Go for a later, bounded cleanup-LLM experiment; defer speech-model training; avoid building a new dependency on Apple's current custom-adapter toolkit.** MLX QLoRA on Qwen3 0.6B is the strongest first candidate because Legato already supports that model family on both platforms. Mac-local training and private adapter transfer remain the established first route. CPU-based on-phone cleanup/personalization also remains open; see the [background execution follow-up](ios-background-cleanup.md). Keep current prompting as the default; use prompting with explicitly supplied vocabulary as the no-training comparison before claiming an adaptation advantage.
 
