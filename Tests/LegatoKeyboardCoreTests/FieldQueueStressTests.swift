@@ -76,24 +76,28 @@ import Testing
         if let failure = session.run() ?? list.run().map({ "list session: \($0)" }) { Issue.record("seed \(seed): \(failure)") }
     }
 
-    @Test func seededSessionsKeepTheInvariants() {
-        let runs = Self.environment["LEGATO_STRESS_RUNS"].flatMap(Int.init) ?? 48
-        // `LEGATO_STRESS_FIRST` starts a long run elsewhere (parallel shards).
-        let first = (Self.environment["LEGATO_STRESS_SEED"] ?? Self.environment["LEGATO_STRESS_FIRST"]).flatMap(UInt64.init) ?? 1
-        var failures = 0
-        for i in 0..<(Self.environment["LEGATO_STRESS_SEED"] == nil ? runs : 1) {
-            let seed = first &+ UInt64(i)
-            // Names each seed before it runs, so a crash says which one to replay.
-            if Self.environment["LEGATO_STRESS_PROGRESS"] == "1" { print("stress seed \(seed)") }
-            var session = StressSession(seed: seed, fieldSwitches: Self.environment["LEGATO_STRESS_NO_SWITCH"] == nil)
-            var list = ListSession(seed: seed)
-            let lists = Self.environment["LEGATO_STRESS_NO_LIST"] == nil
-            if let failure = session.run() ?? (lists ? list.run().map({ "list session: \($0)" }) : nil) {
-                Issue.record("seed \(seed) (replay: LEGATO_STRESS_SEED=\(seed)): \(failure)")
-                failures += 1
-                if failures >= 5 { break }
+    /// On its own thread (`onStressThread`): the loop runs for seconds.
+    @Test func seededSessionsKeepTheInvariants() async {
+        let failures = await onStressThread {
+            let runs = Self.environment["LEGATO_STRESS_RUNS"].flatMap(Int.init) ?? 48
+            // `LEGATO_STRESS_FIRST` starts a long run elsewhere (parallel shards).
+            let first = (Self.environment["LEGATO_STRESS_SEED"] ?? Self.environment["LEGATO_STRESS_FIRST"]).flatMap(UInt64.init) ?? 1
+            var failures: [String] = []
+            for i in 0..<(Self.environment["LEGATO_STRESS_SEED"] == nil ? runs : 1) {
+                let seed = first &+ UInt64(i)
+                // Names each seed before it runs, so a crash says which one to replay.
+                if Self.environment["LEGATO_STRESS_PROGRESS"] == "1" { print("stress seed \(seed)") }
+                var session = StressSession(seed: seed, fieldSwitches: Self.environment["LEGATO_STRESS_NO_SWITCH"] == nil)
+                var list = ListSession(seed: seed)
+                let lists = Self.environment["LEGATO_STRESS_NO_LIST"] == nil
+                if let failure = session.run() ?? (lists ? list.run().map({ "list session: \($0)" }) : nil) {
+                    failures.append("seed \(seed) (replay: LEGATO_STRESS_SEED=\(seed)): \(failure)")
+                    if failures.count >= 5 { break }
+                }
             }
+            return failures
         }
+        for failure in failures { Issue.record("\(failure)") }
     }
 }
 
