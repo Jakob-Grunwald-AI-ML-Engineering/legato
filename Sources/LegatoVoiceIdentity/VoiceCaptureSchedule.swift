@@ -155,7 +155,9 @@ public struct VoiceCaptureSchedule: Sendable {
         case .manual:
             if spoke, activity.silenceSeconds < Self.manualPauseSeconds { return nil }
         }
-        return spoke || matchedWords > 0 ? .finishWithPause : .readAloud
+        // Following along, only the sentence's own words show it was read: a TV's loudness is not reading.
+        let read = pacing == .following ? matchedWords > 0 : spoke
+        return read ? .finishWithPause : .readAloud
     }
     /// 1-based numbers of the sentences labelled as read.
     public var readSentences: [Int] {

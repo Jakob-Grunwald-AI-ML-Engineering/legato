@@ -241,7 +241,8 @@ import Testing
         #expect(schedule.stepIndex == 0)
         #expect((schedule.wordProgress ?? 1) < VoiceCaptureSchedule.readShare)
         for _ in 0..<30 { schedule.consume(silence(1)); #expect(schedule.stepIndex == 0) }
-        #expect(schedule.intervals.isEmpty && schedule.hint != nil)
+        // Nothing of the sentence was heard, so the hint asks to read it, not to finish it.
+        #expect(schedule.intervals.isEmpty && schedule.hint == .readAloud)
     }
 
     /// A TV's common words count only where they fit the sentence in order, so they barely move its bar.
