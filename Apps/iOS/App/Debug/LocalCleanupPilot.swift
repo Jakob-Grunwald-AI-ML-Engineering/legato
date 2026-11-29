@@ -17,14 +17,19 @@ enum LocalPilotSetting {
         AppGroup.defaults.string(forKey: quantKey).flatMap(LocalCleanupQuant.init(rawValue:)) ?? .default
     }
     /// Experiment switches (bridge `local-cleanup-config`): threads and flash attention apply at load; prompt-lookup
-    /// draft length and the per-take pre-warm per call.
+    /// draft lengths and the next-line pre-warm per call. Defaults are the phone measurements of 2026-11-29: 4 threads
+    /// match 6 at less heat; prompt lookup saves takes about 1.5 s on Q6_K but costs lines 60–250 ms, so it drafts for
+    /// takes only; the pre-warm saves lines about 150 ms of prefill.
     static let threadsKey = "dictation.localCleanup.threads", flashKey = "dictation.localCleanup.flashAttention"
-    static let draftKey = "dictation.localCleanup.draft", prewarmKey = "dictation.localCleanup.prewarm"
-    static var threads: Int32 { Int32(AppGroup.defaults.object(forKey: threadsKey) as? Int ?? 6) }
+    static let draftKey = "dictation.localCleanup.draft", lineDraftKey = "dictation.localCleanup.lineDraft"
+    static let prewarmKey = "dictation.localCleanup.prewarm"
+    static var threads: Int32 { Int32(AppGroup.defaults.object(forKey: threadsKey) as? Int ?? 4) }
     /// -1 auto (llama.cpp decides; phase 1 ran this way), 0 off, 1 on.
     static var flashAttention: Int { AppGroup.defaults.object(forKey: flashKey) as? Int ?? -1 }
-    static var draft: Int { AppGroup.defaults.object(forKey: draftKey) as? Int ?? 0 }
-    static var prewarm: Bool { AppGroup.defaults.bool(forKey: prewarmKey) }
+    /// Draft tokens for takes (`draft`) and for lines (`lineDraft`).
+    static var draft: Int { AppGroup.defaults.object(forKey: draftKey) as? Int ?? 4 }
+    static var lineDraft: Int { AppGroup.defaults.object(forKey: lineDraftKey) as? Int ?? 0 }
+    static var prewarm: Bool { AppGroup.defaults.object(forKey: prewarmKey) as? Bool ?? true }
     static let ubatchKey = "dictation.localCleanup.ubatch"
     static var ubatch: Int { AppGroup.defaults.object(forKey: ubatchKey) as? Int ?? 512 }
     /// Seconds a whole take may take with Local selected (bridge `taketimeout=S`); 0 keeps the shipping limit
@@ -36,7 +41,7 @@ enum LocalPilotSetting {
         isSelected && takeTimeoutSeconds > 0 ? .seconds(takeTimeoutSeconds) : DictationTakeLimits.timeout(characters: characters)
     }
     static var loadConfig: LocalCleanupLoadConfig { .init(quant: quant, threads: threads, flashAttention: flashAttention, ubatch: ubatch) }
-    static var decodeConfig: LocalCleanupDecodeConfig { .init(draft: draft) }
+    static func decodeConfig(take: Bool) -> LocalCleanupDecodeConfig { .init(draft: take ? draft : lineDraft) }
     /// The compact system text lines and takes share (no personalization layer): the cached prefix.
     static let system: String = (try? DictationCleanupPrompt.take(.init(takeID: "warm", text: "warm"), context: .init(vocabulary: []),
                                                                   variant: .compact).system) ?? ""
@@ -160,6 +165,7 @@ enum LocalPilotSetting {
 
     var state: [String: Any] {
         ["selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft,
+         "lineDraft": LocalPilotSetting.lineDraft,
          "prewarm": LocalPilotSetting.prewarm, "takeTimeoutS": LocalPilotSetting.takeTimeoutSeconds,
          "loaded": engine.loadedConfig?.label ?? "none", "loading": loading?.config.label ?? "none",
          "armed": microphone?.isArmed ?? false, "idleUnloadPending": idleUnload != nil, "events": LocalPilotLog.recent(12)]
@@ -318,7 +324,7 @@ struct LocalPilotCleaner: SentenceCleaning {
             try await LocalPilot.shared.ensureLoaded()
             let result = try await LocalCleanupLlama.shared.generate(system: prompt.system, user: prompt.user,
                                                                      maxTokens: DictationTakeLimits.maxTokens(characters: characters),
-                                                                     options: LocalPilotSetting.decodeConfig, onText: onText)
+                                                                     options: LocalPilotSetting.decodeConfig(take: kind == "take"), onText: onText)
             var row = result.timing.fields
             row["kind"] = kind; row["characters"] = characters; row["callMs"] = Date().timeIntervalSince(started) * 1000
             LocalPilotLog.record("call", row)

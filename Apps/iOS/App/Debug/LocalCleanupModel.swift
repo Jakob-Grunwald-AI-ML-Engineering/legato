@@ -9,8 +9,10 @@ import Synchronization
 /// The two GGUF bases Jakob can switch between (Settings → Dictation, below the cleanup model).
 enum LocalCleanupQuant: String, CaseIterable, Sendable {
     case q6k, q5km, q4km, q4_0
-    /// Q6_K keeps the adapter's quality gain; Q4_0 is quicker but loses most of it.
-    static let `default` = LocalCleanupQuant.q6k
+    /// Q6_K keeps the adapter's quality gain best but its takes run past the take timeout; Q5_K_M stays within about
+    /// 1.5 points of it (Mac term recall) at about 200 MB less and faster takes. Q4_K_M and Q4_0 are quicker still but
+    /// lose 4–5 points on takes.
+    static let `default` = LocalCleanupQuant.q5km
     var fileName: String {
         switch self { case .q6k: "model-q6k.gguf"; case .q5km: "model-q5km.gguf"; case .q4km: "model-q4km.gguf"; case .q4_0: "model.gguf" }
     }

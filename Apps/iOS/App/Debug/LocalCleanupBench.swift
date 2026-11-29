@@ -36,7 +36,7 @@ import UIKit
             LocalPilot.shared.settingsChanged()
             return LocalPilot.shared.state
         }
-        // `threads=N flash=-1|0|1 draft=N prewarm=0|1 ubatch=N taketimeout=S` (App Group defaults); a load setting
+        // `threads=N flash=-1|0|1 draft=N linedraft=N prewarm=0|1 ubatch=N taketimeout=S` (App Group defaults); a load setting
         // reloads when selected.
         harness.register("local-cleanup-config") { command in
             for argument in command.args {
@@ -46,6 +46,7 @@ import UIKit
                 case "threads": AppGroup.defaults.set(value, forKey: LocalPilotSetting.threadsKey)
                 case "flash": AppGroup.defaults.set(max(-1, min(1, value)), forKey: LocalPilotSetting.flashKey)
                 case "draft": AppGroup.defaults.set(value, forKey: LocalPilotSetting.draftKey)
+                case "linedraft": AppGroup.defaults.set(value, forKey: LocalPilotSetting.lineDraftKey)
                 case "prewarm": AppGroup.defaults.set(value != 0, forKey: LocalPilotSetting.prewarmKey)
                 case "ubatch": AppGroup.defaults.set(max(32, min(512, value)), forKey: LocalPilotSetting.ubatchKey)
                 case "taketimeout": AppGroup.defaults.set(max(0, min(120, value)), forKey: LocalPilotSetting.takeTimeoutKey)
@@ -177,7 +178,7 @@ import UIKit
             do {
                 let (text, timing) = try await LocalCleanupLlama.shared.generate(
                     system: prompt.system, user: prompt.user, maxTokens: DictationTakeLimits.maxTokens(characters: fixture.input.count),
-                    options: LocalPilotSetting.decodeConfig)
+                    options: LocalPilotSetting.decodeConfig(take: fixture.mode == "take"))
                 let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 row.merge(timing.fields) { _, b in b }
                 row["output"] = cleaned
@@ -190,7 +191,7 @@ import UIKit
             append(row, to: "local-cleanup-bench.jsonl")
         }
         var summary: [String: Any] = ["event": "summary", "label": label, "config": LocalPilotSetting.loadConfig.label,
-                                      "draft": LocalPilotSetting.draft, "lineMs": stats(lines), "takeMs": stats(takes)]
+                                      "draft": LocalPilotSetting.draft, "lineDraft": LocalPilotSetting.lineDraft, "lineMs": stats(lines), "takeMs": stats(takes)]
         summary.merge(context()) { a, _ in a }
         append(summary, to: "local-cleanup-bench.jsonl")
         return summary
@@ -264,7 +265,7 @@ import UIKit
         let probe = MainStallProbe()
         probe.start()
         defer { probe.stop() }
-        append(["event": "start", "label": label, "cold": cold, "selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
+        append(["event": "start", "label": label, "cold": cold, "selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "lineDraft": LocalPilotSetting.lineDraft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
                 "takeTimeoutS": takeTimeoutS ?? LocalPilotSetting.takeTimeoutSeconds,
                 "loaded": LocalCleanupLlama.shared.loadedConfig?.label ?? "none"].merging(context()) { a, _ in a }, to: "local-cleanup-run.jsonl")
         var lines: [Double] = [], takes: [Double] = [], statuses: [String: Int] = [:]
@@ -311,7 +312,7 @@ import UIKit
             row["mainMaxLateMs"] = probe.maxLateMs
             append(row, to: "local-cleanup-run.jsonl")
         }
-        var summary: [String: Any] = ["event": "summary", "label": label, "cold": cold, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
+        var summary: [String: Any] = ["event": "summary", "label": label, "cold": cold, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft, "lineDraft": LocalPilotSetting.lineDraft, "prewarm": LocalPilotSetting.prewarm, "gapMs": gapMs,
                                       "takeTimeoutS": takeTimeoutS ?? LocalPilotSetting.takeTimeoutSeconds,
                                       "lineMs": stats(lines), "takeMs": stats(takes), "statuses": statuses,
                                       "mainMaxLateMs": probe.maxLateMs, "mainTicks": probe.ticks]
