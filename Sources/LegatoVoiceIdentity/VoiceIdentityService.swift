@@ -125,7 +125,7 @@ public actor VoiceIdentityService {
     public func enroll(reading segments: [[Float]], situation: VoiceSituation, route: VoiceInputRoute,
                        keeping recording: VoiceKeptRecording? = nil,
                        date: Date = Date()) throws -> VoiceProfile {
-        try save(embedding: readingEmbedding(segments), situation: situation, route: route, keeping: recording, date: date)
+        try save(embedding: readingEmbedding(segments), situation: situation, route: route, reading: segments, keeping: recording, date: date)
     }
     /// Reading a profile needs at least, in seconds of the reading parts together.
     public static let minimumReadingSeconds = 8.0
@@ -142,14 +142,19 @@ public actor VoiceIdentityService {
         return embedding
     }
     /// Saves a ``readingEmbedding(_:)`` as the profile of `situation` on `route`, as ``enroll(reading:situation:route:keeping:date:)`` does.
+    /// `reading` (the same reading parts) measures the profile's ``VoiceProfile/crossFloor`` against the other profiles.
     @discardableResult
-    public func save(embedding: [Float], situation: VoiceSituation, route: VoiceInputRoute,
+    public func save(embedding: [Float], situation: VoiceSituation, route: VoiceInputRoute, reading segments: [[Float]] = [],
                      keeping recording: VoiceKeptRecording? = nil,
                      date: Date = Date()) throws -> VoiceProfile {
         try Task.checkCancellation()
-        let profile = VoiceProfile(situationID: situation.id, situationName: situation.name, route: route, embedding: embedding,
-                                   date: date, revision: Self.modelRevision, recordingID: recording?.sidecar.id)
         var set = try profileSet()
+        var others = set
+        others.profiles.removeAll { $0.situationID == situation.id && $0.route.key == route.key }
+        let floor = try crossFloor(reading: segments, against: others.matchable(revision: Self.modelRevision))
+        try Task.checkCancellation()
+        let profile = VoiceProfile(situationID: situation.id, situationName: situation.name, route: route, embedding: embedding,
+                                   date: date, revision: Self.modelRevision, recordingID: recording?.sidecar.id, crossFloor: floor)
         set.upsert(profile)
         let kept = try recording.map { try recordings.save(samples: $0.samples, sidecar: $0.sidecar, tokens: $0.tokens) }
         do { try save(set) } catch {
@@ -158,6 +163,24 @@ public actor VoiceIdentityService {
         }
         return profile
     }
+    /// The window the background filter scores at most.
+    static let filterWindowSamples = 2 * 16000
+    /// How `segments` score against `others` in the filter's two-second windows (one per second): the 5th percentile,
+    /// so the voice of a setting without its own profile. Nil with nothing to compare or fewer than ten windows.
+    public func crossFloor(reading segments: [[Float]], against others: [[Float]]) throws -> Float? {
+        guard !others.isEmpty else { return nil }
+        var scores: [Float] = []
+        for segment in segments where segment.count >= Self.filterWindowSamples {
+            for start in stride(from: 0, through: segment.count - Self.filterWindowSamples, by: 16000) {
+                try Task.checkCancellation()
+                scores.append(try bestScore(samples: Array(segment[start..<(start + Self.filterWindowSamples)]), against: others))
+            }
+        }
+        guard scores.count >= 10 else { return nil }
+        return scores.sorted()[Int(Double(scores.count - 1) * 0.05)]
+    }
+    /// The filter thresholds for the saved voice (``VoiceProfileSet/filterPolicy(revision:)``).
+    public func filterPolicy() throws -> VoiceFilterPolicy { try profileSet().filterPolicy(revision: Self.modelRevision) }
     /// One quiet-room recording as the Alone setting, route unknown (the pre-setup entry point).
     public func enroll(samples: [Float]) async throws {
         try enroll(reading: [samples], situation: .alone, route: .unknown)

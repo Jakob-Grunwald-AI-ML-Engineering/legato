@@ -425,7 +425,7 @@ public struct VoiceSetupMicrophone {
                 guide?.phase = .saving
                 setStatus(VoiceSetupCopy.saving(firstSetup: firstSetup, name: situation.name))
             }
-            try await service.save(embedding: embedding, situation: situation, route: route, keeping: kept)
+            try await service.save(embedding: embedding, situation: situation, route: route, reading: segments, keeping: kept)
             try check(token)
             hasProfile = VoiceIsolationSettings.hasProfile
             if firstSetup { VoiceIsolationSettings.enabled = true }

@@ -49,10 +49,14 @@ public struct VoiceProfile: Codable, Sendable, Equatable {
     public var revision: String
     /// The kept recording this profile was computed from, if recordings were kept.
     public var recordingID: String?
+    /// How this setting's voice scored against the profiles saved before it (``VoiceIdentityService/crossFloor(reading:against:)``):
+    /// what the filter can expect where a setting is not recorded. Nil for the first profile and profiles saved before it existed.
+    public var crossFloor: Float?
     public init(situationID: String, situationName: String, route: VoiceInputRoute, embedding: [Float], date: Date,
-                revision: String, recordingID: String? = nil) {
+                revision: String, recordingID: String? = nil, crossFloor: Float? = nil) {
         self.situationID = situationID; self.situationName = situationName; self.route = route
         self.embedding = embedding; self.date = date; self.revision = revision; self.recordingID = recordingID
+        self.crossFloor = crossFloor
     }
 }
 
@@ -105,6 +109,11 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
             .max()
     }
 
+    /// The filter's thresholds for this voice: personal once settings have measured cross floors, standard before.
+    public func filterPolicy(revision: String) -> VoiceFilterPolicy {
+        VoiceFilterPolicy.personal(crossFloors: profiles.filter { $0.revision == revision }.compactMap(\.crossFloor))
+    }
+
     /// Below this best cosine to the saved profiles, a new setting recording asks whether someone else was reading.
     /// An estimate, set low on purpose: the check only asks and never rejects, and the user's own voice on another
     /// microphone has scored 0.22–0.29 against a profile from a different one, so a stricter value would ask real users.
@@ -113,8 +122,10 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
     /// Calibrate it once kept recordings of real users on several microphones exist.
     public static let differentVoiceScore: Float = 0.2
     /// The same check against profiles recorded on the same microphone route, where the cross-microphone drift above
-    /// does not apply: the same `say` voice scored 0.96–0.99, different voices a median of 0.39. An estimate; it only asks.
-    public static let differentVoiceScoreSameRoute: Float = 0.5
+    /// does not apply. Measured: one real user's settings on the iPhone microphone (alone, TV, bathroom echo, whispering)
+    /// scored 0.48–0.76 against each other, so 0.5 would have asked about the user's own whispering; different `say`
+    /// voices scored a median of 0.39. It only asks.
+    public static let differentVoiceScoreSameRoute: Float = 0.4
 
     /// Whether a new recording's `embedding` on `route` sounds like someone other than the saved voice: its best match
     /// among comparable profiles of the same route is below ``differentVoiceScoreSameRoute``, or, with none on that
