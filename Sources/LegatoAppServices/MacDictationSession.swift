@@ -99,7 +99,7 @@ import LegatoKeyboardCore
 
     public init(pipeline: DictationPipeline, instruction: InstructionSession? = nil, microphone: any AudioSource, vocabularyURL: URL,
                 composer: MacComposerDraft? = nil,
-                sonioxKey: @escaping @MainActor () -> String = { (try? KeychainKeyStore(service: "de.gruenwald.legato.soniox").apiKey()) ?? "" },
+                sonioxKey: @escaping @MainActor () -> String = { SonioxKey.current() },
                 claudeKey: @escaping @MainActor () -> Bool = { ((try? KeychainKeyStore().apiKey()) ?? nil)?.isEmpty == false },
                 makeSocket: @escaping @Sendable () -> any SonioxSocket = { URLSessionSonioxSocket() },
                 warmConnection: @escaping @Sendable () async -> Void = { await KeyboardSession.warmClaudeConnection() },

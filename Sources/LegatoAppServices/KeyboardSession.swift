@@ -94,7 +94,7 @@ import LegatoVocabulary
 
     public convenience init(microphone: MicrophoneHost, sink: any DictationRouteSink = DiscardingDictationSink(), instruction: InstructionSession? = nil) {
         self.init(microphone: microphone, sink: sink, instruction: instruction ?? InstructionSession(vocabularyURL: microphone.vocabularyURL),
-                  sonioxKey: { (try? KeychainKeyStore(service: "de.gruenwald.legato.soniox").apiKey()) ?? "" },
+                  sonioxKey: { SonioxKey.current() },
                   makeSocket: { URLSessionSonioxSocket() }, warmConnection: { await Self.warmClaudeConnection() })
     }
     #if DEBUG || LEGATO_INTERNAL

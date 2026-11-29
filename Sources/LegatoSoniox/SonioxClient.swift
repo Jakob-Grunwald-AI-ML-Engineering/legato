@@ -105,17 +105,20 @@ public actor SonioxClient {
     private let quietFailure: SonioxQuietFailure
     private let speakerPrefix: String
     private let onDrop: (@Sendable () async -> Void)?
-    /// `onDrop` runs after a quiet failure (never after `cancel` or `close`); the Room then sees only `asr.dropped`.
+    private let onResponse: (@Sendable (_ tokens: [SonioxToken], _ finished: Bool) async -> Void)?
+    /// `onResponse` sees every provider answer as it arrives, before filtering or segmenting (the voice setup's word
+    /// check and its token record). `onDrop` runs after a quiet failure (never after `cancel` or `close`); the Room then sees only `asr.dropped`.
     /// `speakerPrefix` is put in front of every diarized speaker label, so a meeting that reconnects can tell the
     /// new stream's "1" from the old one's.
     public init(room: Room, config: SonioxConfig = SonioxConfig(), socket: any SonioxSocket = URLSessionSonioxSocket(),
                 keepaliveInterval: Duration = .seconds(10), finishTimeout: Duration = .seconds(20), audioOrigin: Double? = nil,
                 quietFailure: SonioxQuietFailure = .never, speakerPrefix: String = "",
-                voiceIsolationEnabled: Bool? = nil, voiceMatcher: (@Sendable ([Float]) async throws -> Float)? = nil, onDrop: (@Sendable () async -> Void)? = nil) {
+                voiceIsolationEnabled: Bool? = nil, voiceMatcher: (@Sendable ([Float]) async throws -> Float)? = nil, onDrop: (@Sendable () async -> Void)? = nil,
+                onResponse: (@Sendable (_ tokens: [SonioxToken], _ finished: Bool) async -> Void)? = nil) {
         self.room = room; self.config = config; self.socket = socket
         self.keepaliveInterval = keepaliveInterval; self.finishTimeout = finishTimeout; self.audioOrigin = audioOrigin
         self.voiceIsolationOverride = voiceIsolationEnabled; self.voiceMatcher = voiceMatcher
-        self.quietFailure = quietFailure; self.speakerPrefix = speakerPrefix; self.onDrop = onDrop
+        self.quietFailure = quietFailure; self.speakerPrefix = speakerPrefix; self.onDrop = onDrop; self.onResponse = onResponse
     }
     /// Why the stream failed, once it has; nil until then (and after a clean finish or `close`).
     public var lastFailure: SonioxError? { failure }
@@ -324,6 +327,7 @@ public actor SonioxClient {
         do { response = try JSONDecoder().decode(Response.self, from: data) }
         catch { await fail(.invalidResponse); throw SonioxError.invalidResponse }
         if let code = response.error_code { await fail(.provider(code)); throw SonioxError.provider(code) }
+        await onResponse?(response.tokens ?? [], response.finished == true)
         var tokens = response.tokens ?? []
         if let filter = voiceFilter {
             let filtered = await filter.filter(tokens, force: response.finished == true || tokens.contains { $0.text == "<fin>" || $0.text == "<end>" })

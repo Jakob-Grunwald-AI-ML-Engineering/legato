@@ -11,9 +11,9 @@ public enum DebugCredentialImport {
             let keys = try JSONDecoder().decode(Keys.self, from: Data(contentsOf: file))
             guard !keys.anthropic.isEmpty, !keys.soniox.isEmpty else { throw DebugControlError.usage }
             try KeychainKeyStore().save(apiKey: keys.anthropic)
-            try KeychainKeyStore(service: "de.gruenwald.legato.soniox").save(apiKey: keys.soniox)
+            try SonioxKey.store.save(apiKey: keys.soniox)
             guard try KeychainKeyStore().apiKey() == keys.anthropic,
-                  try KeychainKeyStore(service: "de.gruenwald.legato.soniox").apiKey() == keys.soniox else { throw DebugControlError.usage }
+                  try SonioxKey.store.apiKey() == keys.soniox else { throw DebugControlError.usage }
             return ["claudeStored": true, "sonioxStored": true]
         } catch let failure as KeychainKeyStore.KeychainError {
             throw DebugControlError.session("Credential import keychain status \(failure.status); private handoff file removed.")
