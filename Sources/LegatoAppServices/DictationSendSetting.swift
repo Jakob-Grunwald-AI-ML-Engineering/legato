@@ -15,6 +15,11 @@ public enum DictationSendSetting {
     public enum LiveSend: String, CaseIterable, Sendable { case manual, sentence }
     public static let liveSendKey = "dictation.liveSend"
     public static let defaultLiveSend = LiveSend.manual
+    /// Whether the mic key's Stop ends an "As you speak" take on the iPhone and sends what is left to the field (`true`), or
+    /// pauses it (`false`, the default): the words stay in the preview, only its gestures (tap, swipe right, hold) send them, and
+    /// the next start continues the take. Either `LiveSend`. Read when the take pauses.
+    public static let pauseSendsKey = "dictation.pauseSends"
+    public static let defaultPauseSends = false
     /// Which model cleans each finished sentence in `live` (`haiku`, `sonnet`).
     public static let cleanupModelKey = "dictation.cleanupModel"
     public static let pauseKey = "dictation.pause"
@@ -35,6 +40,9 @@ public enum DictationSendSetting {
     }
     public static func liveSend(in defaults: UserDefaults = .standard) -> LiveSend {
         LiveSend(rawValue: defaults.string(forKey: liveSendKey) ?? "") ?? defaultLiveSend
+    }
+    public static func pauseSends(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: pauseSendsKey) as? Bool ?? defaultPauseSends
     }
     /// Haiku or Sonnet; anything else (a stale or unknown value) is the default.
     public static func cleanupModel(in defaults: UserDefaults = .standard) -> ModelChoice {

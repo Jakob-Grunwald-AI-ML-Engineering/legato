@@ -49,9 +49,10 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: timeout, stagedLive: true)
     }
 
-    private func manual(_ cleaner: any SentenceCleaning, clock: any Clock<Duration> = ContinuousClock()) -> DictationPipeline {
+    private func manual(_ cleaner: any SentenceCleaning, clock: any Clock<Duration> = ContinuousClock(),
+                        pauseSends: Bool = false) -> DictationPipeline {
         DictationPipeline(cleaner: cleaner, sendMode: { .live }, clock: clock, supportsLive: true, liveSend: { .manual },
-                          liveTimeout: .milliseconds(200), stagedLive: true)
+                          pauseSends: { pauseSends }, liveTimeout: .milliseconds(200), stagedLive: true)
     }
 
     @Test func aManualRunIgnoresPausesAndSentenceEndsUntilSendNowFlushesAfterTheFinalizeBoundary() async throws {
@@ -256,9 +257,9 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
 
     // MARK: Chunk mode (clean as I speak, send when I tap)
 
-    private func chunked(_ cleaner: any SentenceCleaning) -> DictationPipeline {
+    private func chunked(_ cleaner: any SentenceCleaning, pauseSends: Bool = false) -> DictationPipeline {
         let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveSend: { .sentence },
-                                         liveTimeout: .milliseconds(500), stagedLive: true)
+                                         pauseSends: { pauseSends }, liveTimeout: .milliseconds(500), stagedLive: true)
         pipeline.cutRecognizer = { false }
         return pipeline
     }
@@ -489,7 +490,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    @Test func aPauseWithNothingPendingEndsTheTakeLikeAStopAndSentenceModeStopsAsBefore() async throws {
+    @Test func aPauseWithNothingPendingEndsTheTakeLikeAStop() async throws {
         let cleaner = Upper()
         let pipeline = manual(cleaner)
         pipeline.cutRecognizer = { false }
@@ -500,13 +501,45 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.pauseTake()
         #expect(pipeline.liveRun?.complete == true && !pipeline.isPaused, "Everything was sent: nothing to hold")
         await pipeline.reset()
+    }
 
-        let sentence = staged(Upper())
-        sentence.beginTake()
-        await sentence.receive(line(0, "ship it friday"))
-        await sentence.pauseTake()
-        #expect(sentence.liveRun?.complete == true && !sentence.isPaused && sentence.liveRun?.snapshot.paused == nil)
-        await sentence.reset()
+    /// "Pause sends to field" on: Stop ends the take and delivers what is left, in tap mode and in chunk mode.
+    @Test(arguments: [true, false]) func withPauseSendsAStopEndsTheTakeAndDelivers(manual: Bool) async throws {
+        let cleaner = Punct()
+        let pipeline = manual ? self.manual(cleaner, pauseSends: true) : chunked(cleaner, pauseSends: true)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "ship it friday"))
+        await pipeline.pauseTake()
+        let snapshot = try #require(pipeline.liveRun?.snapshot)
+        #expect(snapshot.complete && snapshot.paused == nil && !pipeline.isPaused)
+        #expect(snapshot.segments.map(\.text) == ["Ship it friday."] && snapshot.segments.allSatisfy { $0.ready == true })
+        await pipeline.reset()
+    }
+
+    /// Chunk mode, "Pause sends to field" off (the default): Stop pauses like tap mode. Nothing goes to the field, a pass over
+    /// the words no pass saw shows them cleaned in the preview, and the next start continues the same run.
+    @Test func aChunkModeStopPausesKeepsTheCleanedPreviewAndTheNextStartContinues() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. bring the charts"))
+        let runID = try #require(pipeline.liveRun?.runID)
+        await pipeline.pauseTake()
+        #expect(pipeline.isPaused && pipeline.liveRun?.snapshot.paused == true && pipeline.liveRun?.complete == false)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts." }
+        var segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.map(\.ready) == [false] && segments.map(\.closed) == [false], "Nothing is sent by the pause")
+        #expect(cleaner.count == 1)
+        pipeline.beginTake()
+        #expect(!pipeline.isPaused && pipeline.liveRun?.runID == runID && pipeline.liveRun?.snapshot.paused == nil)
+        await pipeline.receive(line(1, "please"))
+        segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.count == 1 && segments.first?.text == "We leave at five. Bring the charts. please", "The words join the unit")
+        await pipeline.sendNow()
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == ["We leave at five. Bring the charts please."])
+        #expect(pipeline.liveRun?.runID == runID)
+        await pipeline.reset()
     }
 
     @Test func aSpeculativeCleanupStartedAtThePauseIsReusedAfterTheResume() async throws {

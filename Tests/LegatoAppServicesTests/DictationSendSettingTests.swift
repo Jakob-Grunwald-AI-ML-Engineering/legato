@@ -27,6 +27,15 @@ import LegatoAgent
         #expect(DictationSendSetting.liveSend(in: store) == .manual)
     }
 
+    @Test func pauseSendsToFieldDefaultsOffAndReadsTheStoredValue() {
+        let store = defaults()
+        #expect(DictationSendSetting.pauseSends(in: store) == false)
+        store.set(true, forKey: DictationSendSetting.pauseSendsKey)
+        #expect(DictationSendSetting.pauseSends(in: store) == true)
+        store.set(false, forKey: DictationSendSetting.pauseSendsKey)
+        #expect(DictationSendSetting.pauseSends(in: store) == false)
+    }
+
     @Test func theCleanupModelIsHaikuOrSonnet() {
         let store = defaults()
         store.set("sonnet", forKey: DictationSendSetting.cleanupModelKey)

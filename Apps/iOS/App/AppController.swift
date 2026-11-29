@@ -55,7 +55,9 @@ final class AppController {
             dictation = DictationPipeline(recentTakes: recentTakes,
                                           history: history, cleaner: DebugStreamingCleaner(chunkMilliseconds: 0),
                                           sendMode: { DictationSendSetting.mode(in: AppGroup.defaults) }, supportsLive: true,
-                                          liveSend: { DictationSendSetting.liveSend(in: AppGroup.defaults) }, groupsLiveHistory: true, stagedLive: true)
+                                          liveSend: { DictationSendSetting.liveSend(in: AppGroup.defaults) },
+                                          pauseSends: { DictationSendSetting.pauseSends(in: AppGroup.defaults) },
+                                          groupsLiveHistory: true, stagedLive: true)
             keyboardSession = KeyboardSession.offlineFixture(microphone: microphone, sink: dictation,
                                                              instruction: InstructionSession(runner: IOSOfflineInstructionRunner(), history: history))
         } else {

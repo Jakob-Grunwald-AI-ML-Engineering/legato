@@ -35,7 +35,7 @@ public struct DictationRouteLine: Sendable, Equatable {
     /// The take ended (stop): whatever was buffered is cleaned and written now.
     func finishTake() async
     /// The mic key's Stop while the keyboard stays: like `finishTake`, except a sink may keep the take's words pending for
-    /// the next start (iPhone manual send, #313). Defaults to `finishTake`.
+    /// the next start (iPhone staged takes, #313; `DictationSendSetting.pauseSends`). Defaults to `finishTake`.
     func pauseTake() async
     /// The keyboard hid mid-take: the take survives the hide where the sink can keep it for the keyboard's return (iPhone staged
     /// takes, #343). Defaults to `pauseTake`.

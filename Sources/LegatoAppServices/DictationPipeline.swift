@@ -144,6 +144,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     @ObservationIgnored private let sendMode: @MainActor () -> DictationSendSetting.Mode
     /// What sends a staged run's words (#313), read when the run starts: its unit rules stay fixed for the run.
     @ObservationIgnored private let liveSend: @MainActor () -> DictationSendSetting.LiveSend
+    /// `DictationSendSetting.pauseSends`: the mic key's Stop ends a staged take instead of pausing it. Read at each Stop.
+    @ObservationIgnored private let pauseSends: @MainActor () -> Bool
     @ObservationIgnored private let pauseSeconds: @MainActor () -> Double
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let takeTimeout: (@Sendable (Int) -> Duration)?
@@ -666,7 +668,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         }
     }
 
-    /// The run a manual Stop (#313) or a hidden keyboard (#343) left open: its words wait in the keyboard's preview. Words after the
+    /// The run a Stop (#313; unless `pauseSends`) or a hidden keyboard (#343) left open: its words wait in the keyboard's preview. Words after the
     /// next start append to its open unit. It ends at a send that empties it, when the keyboard stops following it, when an
     /// instruction needs the field or when no keyboard came back in time (`KeyboardSession.keyboardHoldLimit`).
     @ObservationIgnored private var pausedRunID: String?
@@ -683,14 +685,15 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// A run is paused with words pending (`pauseTake()`, `suspendTake()`).
     public var isPaused: Bool { pausedRunID != nil && liveRun?.runID == pausedRunID && liveRun?.complete == false }
 
-    /// The mic key's Stop. A manual staged run with words waiting does not end: nothing is cleaned or sent, the words stay
-    /// pending in the preview and the next `beginTake()` continues the same run. Any other take ends as `finishTake()` does:
-    /// sentence-end mode, nothing pending, a held run, another mode.
+    /// The mic key's Stop. A staged run with words waiting does not end, in either send mode (tap or chunk): nothing is sent,
+    /// the words stay in the preview (chunk mode: cleaned, by a pass over the words no pass saw) and the next `beginTake()`
+    /// continues the same run; only the preview's gestures send. Any other take ends as `finishTake()` does: the "Pause sends
+    /// to field" setting is on (`DictationSendSetting.pauseSends`), nothing pending, a held run, another mode.
     public func pauseTake() async { await pause(hiding: false) }
 
     /// The keyboard hid mid-take (#343): the take survives the hide. A staged run with anything not in the field yet is paused
-    /// as Stop pauses a manual one, in either send mode, so the keyboard's preview holds it again when it comes back and the next
-    /// start continues it. Any other take ends as `finishTake()` does.
+    /// as Stop pauses it, in either send mode and whatever `pauseSends` says, so the keyboard's preview holds it again when it
+    /// comes back and the next start continues it. Nothing is sent. Any other take ends as `finishTake()` does.
     public func suspendTake() async { await pause(hiding: true) }
 
     /// The staged run still has words the keyboard has not typed (paused, or ended with units not in the field): closing the
@@ -707,7 +710,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
 
     private func pause(hiding: Bool) async {
-        guard stagedLive, mode == .live, held == nil, let run = liveRun, run.manual || hiding, !run.complete, !liveTakeEnding,
+        guard stagedLive, mode == .live, held == nil, let run = liveRun, hiding || !pauseSends(), !run.complete, !liveTakeEnding,
               run.runID != unfollowedRunID,
               run.peekOpen() != nil || run.isSpeaking || run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough)
                 || (hiding && hasUndelivered(run)) else { return await finishTake() }
@@ -718,8 +721,10 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         publishLive(paused)
         setVoiceActive(false)
         diagnostics?("live2.run.pause", ["run": String(run.runID.prefix(8)), "hidden": hiding])
-        // Cleaned while paused, so a tap later finds the result (the pause may be long; an unchanged text is reused).
+        // Cleaned while paused, so a tap later finds the result (the pause may be long; an unchanged text is reused). Chunk
+        // mode: a pass over the words no pass saw shows them cleaned in the preview.
         speculateOpenUnit()
+        chunkAtPause()
     }
     private var liveTakeEnding: Bool { liveFinishing != nil }
 
@@ -845,7 +850,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
                   cleaner: wrapCleaner?(claude, personalization) ?? claude,
                   sendMode: { DictationSendSetting.mode(in: defaults) }, pauseSeconds: { DictationSendSetting.pause(in: defaults) },
                   takeTimeout: takeTimeout, supportsLive: supportsLive, liveSend: { DictationSendSetting.liveSend(in: defaults) },
-                  groupsLiveHistory: groupsLiveHistory, stagedLive: stagedLive)
+                  pauseSends: { DictationSendSetting.pauseSends(in: defaults) }, groupsLiveHistory: groupsLiveHistory, stagedLive: stagedLive)
         if stagedLive { connectionWarmer = { await KeyboardSession.warmClaudeConnection() } }
     }
     public init(recentTakes: RecentTakesStore = RecentTakesStore(), history: (any HistoryStore)? = nil, cleaner: any SentenceCleaning, vocabulary: @escaping @Sendable () async -> [String] = { [] },
@@ -856,9 +861,11 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
                 takeTimeout: (@Sendable (Int) -> Duration)? = nil,
                 supportsLive: Bool = false,
                 liveSend: @escaping @MainActor () -> DictationSendSetting.LiveSend = { .sentence },
+                pauseSends: @escaping @MainActor () -> Bool = { DictationSendSetting.defaultPauseSends },
                 liveTimeout: Duration = .seconds(6), speakingGrace: Duration = .milliseconds(1500),
                 groupsLiveHistory: Bool = false, stagedLive: Bool = false) {
         self.liveSend = liveSend
+        self.pauseSends = pauseSends
         self.groupsLiveHistory = groupsLiveHistory
         self.stagedLive = stagedLive
         self.supportsLive = supportsLive; self.liveTimeout = liveTimeout; self.speakingGrace = speakingGrace
