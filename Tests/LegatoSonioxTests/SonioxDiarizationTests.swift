@@ -8,9 +8,10 @@ import LegatoRoom
         String(decoding: try config.message(), as: UTF8.self)
     }
 
+    /// Dictation's start message, which asks for endpoints within `SonioxConfig.maxEndpointDelayMs` of the end of speech.
     @Test func theDictationStartMessageIsUnchanged() throws {
         let config = SonioxConfig(mode: "Dictation", personalPrompt: "p", terms: ["Legato"])
-        #expect(try message(config) == #"{"audio_format":"pcm_s16le","context":{"general":[{"key":"composer","value":"Mode: Dictation\np"}],"terms":["Legato"]},"enable_endpoint_detection":true,"enable_language_identification":true,"language_hints":["de","en"],"model":"stt-rt-v6","num_channels":1,"sample_rate":16000}"#)
+        #expect(try message(config) == #"{"audio_format":"pcm_s16le","context":{"general":[{"key":"composer","value":"Mode: Dictation\np"}],"terms":["Legato"]},"enable_endpoint_detection":true,"enable_language_identification":true,"language_hints":["de","en"],"max_endpoint_delay_ms":1000,"model":"stt-rt-v6","num_channels":1,"sample_rate":16000}"#)
     }
 
     @Test func diarizationIsOptInAndOnlyDropsEndpointDetection() throws {
@@ -22,12 +23,14 @@ import LegatoRoom
         #expect(on["enable_speaker_diarization"] == .bool(true))
         #expect(off["enable_endpoint_detection"] == .bool(true))
         #expect(on["enable_endpoint_detection"] == .bool(false))
+        #expect(off["max_endpoint_delay_ms"] == .number(1000) && on["max_endpoint_delay_ms"] == nil)
         guard case .object(var fields) = on else {
             Issue.record("not an object")
             return
         }
         fields["enable_speaker_diarization"] = nil
         fields["enable_endpoint_detection"] = .bool(true)
+        fields["max_endpoint_delay_ms"] = .number(1000)
         on = .object(fields)
         #expect(on == off)
     }

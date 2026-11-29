@@ -19,6 +19,23 @@ public enum LiveChunking {
     /// A held sentence shorter than this keeps the unsent sentence before it in the window: it is likely a fragment.
     public static let shortSentenceWords = 6
 
+    /// A pass starts on its own, without a pause, once this many final raw words came after the last pass's end (an estimate,
+    /// to be tuned on the phone).
+    public static let triggerWords = 10
+
+    /// What started a pass: an admitted pause, or final words that ended a sentence or reached `triggerWords` since the last pass.
+    public enum Trigger: String, Sendable { case endpoint, sentence, words }
+
+    /// Whether final words start a pass while the person speaks on: `text` is the open unit's raw words (finals only, starting at
+    /// run word `start`), `since` the run word where the last pass (running or landed) ended. `.sentence` when the words after it
+    /// end a sentence, `.words` when there are `triggerWords` of them, else nil.
+    public static func trigger(text: String, start: Int, since: Int) -> Trigger? {
+        let new = words(from: max(0, since - start), of: text)
+        guard !new.isEmpty else { return nil }
+        if DictationSections.endsWithSentenceEnd(new) || DictationSections.sentenceWords(new).count > 1 { return .sentence }
+        return new.split(whereSeparator: \.isWhitespace).count >= triggerWords ? .words : nil
+    }
+
     /// A sentence of a pass's cleaned text and the raw words it came from.
     public struct Sentence: Sendable, Equatable {
         public var text: String

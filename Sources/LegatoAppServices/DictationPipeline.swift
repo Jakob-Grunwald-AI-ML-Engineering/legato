@@ -335,7 +335,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         if cleanupDuringPauses { fieldCleanup?.request() }
         if cleanupSentences { scheduleWholePause() }
         closeUnitAtPause()
-        chunkAtPause()
+        chunkAtPause(.endpoint)
         speculateOpenUnit()
     }
 
@@ -411,11 +411,35 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         return ChunkState(runID: run.runID, unit: .init(start: start))
     }
 
-    /// An admitted pause of a chunk run: the valve freezes sentences so the window stays within the cap, then a pass cleans the
-    /// open unit's raw words after the frozen ones and, when it lands, the preview shows it (`chunkLanded`). One pass at a time.
-    private func chunkAtPause() {
+    /// The run word where the chunk state's last pass ended: the one running, else the last that landed, else the frozen end.
+    private static func passEnd(_ state: ChunkState) -> Int { state.running?.end ?? state.unit.last?.end ?? state.unit.frozenEnd }
+
+    /// Final words arrived in a chunk run: a pass starts without waiting for a pause once the final words since the last pass
+    /// end a sentence or reach `LiveChunking.triggerWords` (`LiveChunking.trigger`). Words still being recognised (the head,
+    /// cut-short parts) are not in the open unit's raw words, so the pass window ends at the last final word.
+    private func chunkOnFinals() {
+        guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete, let open = run.openWords else { return }
+        let since = Self.passEnd(chunkState(for: run, start: open.start))
+        guard let trigger = LiveChunking.trigger(text: open.text, start: open.start, since: since) else { return }
+        chunkAtPause(trigger)
+    }
+
+    /// A pass of a chunk run (an admitted pause, final words piling up, or a Stop: `trigger` nil, as for the follow-up a pass's
+    /// landing starts): the valve freezes sentences so the window stays within the cap, then a pass cleans the open unit's raw
+    /// words after the frozen ones and, when it lands, the preview shows it (`chunkLanded`). One pass at a time: a trigger
+    /// while one runs queues one follow-up (`again`).
+    private func chunkAtPause(_ trigger: LiveChunking.Trigger? = nil) {
         guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete else { return }
-        // Counts only: why an admitted pause started no pass.
+        if let trigger {
+            // Counts only: what started a pass, how many final words it found since the last pass, and whether one was running.
+            var fields: [String: Any] = ["run": String(run.runID.prefix(8)), "reason": trigger.rawValue,
+                                         "running": chunk?.runID == run.runID && chunk?.running != nil]
+            if let open = run.openWords {
+                fields["words"] = open.start + Self.wordCount(open.text) - Self.passEnd(chunkState(for: run, start: open.start))
+            }
+            diagnostics?("live2.chunk.trigger", fields)
+        }
+        // Counts only: why a pause or a trigger started no pass.
         func skip(_ reason: String) { diagnostics?("live2.chunk.skip", ["run": String(run.runID.prefix(8)), "guard": reason]) }
         if sendCut != nil { return skip("sendCut") }
         if previewHoldRunID != nil { return skip("previewHold") }
@@ -1159,6 +1183,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         if let remainingTail { run.setHead(remainingTail) }
         let pieces = run.drainSplitUnits()
         publishLive(run)
+        chunkOnFinals()
         if let cleanup = fieldCleanup, cleanupFieldAvailable() {
             if run.complete { cleanup.request(final: true) }
             // A sentence ended: it is cleaned now, not only at the stop. The field holds it (the queue types speech

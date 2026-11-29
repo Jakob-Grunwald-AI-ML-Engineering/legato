@@ -2,6 +2,10 @@ import Foundation
 
 public struct SonioxConfig: Sendable {
     public static let endpoint = URL(string: "wss://stt-rt.soniox.com/transcribe-websocket")!
+    /// The longest Soniox may wait after speech ends before it sends `<end>` (`max_endpoint_delay_ms`; allowed 500-3000,
+    /// Soniox's default 2000). 1000 lets the phone's chunk mode clean at shorter pauses. It applies to every endpoint-detecting
+    /// take, so the Mac and tap mode also see their endpoints sooner. Meetings (diarization) detect no endpoints and leave it out.
+    public static let maxEndpointDelayMs = 1000
     public let general: String
     public let terms: [String]
     /// Ask Soniox to tell speakers apart (a meeting); dictation leaves it off and its start message unchanged.
@@ -46,7 +50,7 @@ public struct SonioxConfig: Sendable {
             "language_hints": ["de", "en"], "enable_language_identification": true,
             "enable_endpoint_detection": !diarization, "context": context
         ]
-        if diarization { message["enable_speaker_diarization"] = true }
+        if diarization { message["enable_speaker_diarization"] = true } else { message["max_endpoint_delay_ms"] = Self.maxEndpointDelayMs }
         return try JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])
     }
 }
