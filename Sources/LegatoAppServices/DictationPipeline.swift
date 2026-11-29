@@ -136,6 +136,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// How long a live sentence's cleanup may take before its raw words stand: the sentence lands as a small
     /// edit whenever it is ready, so it may take longer than a line of the other modes waits.
     @ObservationIgnored private let liveTimeout: Duration
+    /// How long the stop waits for the final segment of words still being spoken.
+    @ObservationIgnored private let speakingGrace: Duration
     @ObservationIgnored private var pipeline: DictationCleanupPipeline?
     @ObservationIgnored private var terms: [String]?
     @ObservationIgnored private var lastWarm: Date?
@@ -729,11 +731,12 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
                 takeTimeout: (@Sendable (Int) -> Duration)? = nil,
                 supportsLive: Bool = false,
                 liveSend: @escaping @MainActor () -> DictationSendSetting.LiveSend = { .sentence },
-                liveTimeout: Duration = .seconds(6), groupsLiveHistory: Bool = false, stagedLive: Bool = false) {
+                liveTimeout: Duration = .seconds(6), speakingGrace: Duration = .milliseconds(1500),
+                groupsLiveHistory: Bool = false, stagedLive: Bool = false) {
         self.liveSend = liveSend
         self.groupsLiveHistory = groupsLiveHistory
         self.stagedLive = stagedLive
-        self.supportsLive = supportsLive; self.liveTimeout = liveTimeout
+        self.supportsLive = supportsLive; self.liveTimeout = liveTimeout; self.speakingGrace = speakingGrace
         self.recentTakes = recentTakes; self.history = history
         self.cleaner = cleaner; self.vocabulary = vocabulary; self.timeout = timeout
         self.sendMode = sendMode; self.pauseSeconds = pauseSeconds; self.clock = clock; self.takeTimeout = takeTimeout
@@ -1100,9 +1103,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// ("…to Tuesday." / "Uh, no sorry, Wednesday.") can replace what it corrects; the units' results are the fallback.
     public static let wholeTakeWords = 80
 
-    /// How long the stop waits for the final segment of words still being spoken.
-    private static let speakingGrace = Duration.milliseconds(1500)
-
     /// One end at a time: a stop while an instruction ends the run (or the other way round) waits for that end.
     @ObservationIgnored private var liveFinishing: Task<Void, Never>?
 
@@ -1123,7 +1123,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         // The keyboard holds the user's keys until the take is complete (its final words, still on their way, first).
         if var run = liveRun, run.stop() { publishLive(run) }
         // Words still in the head: their final segment is on its way. It belongs in the units and the whole pass.
-        let speakingDeadline = stoppedAt + Self.speakingGrace
+        let speakingDeadline = stoppedAt + speakingGrace
         while let run = liveRun, !run.complete, run.isSpeaking, ContinuousClock.now < speakingDeadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
