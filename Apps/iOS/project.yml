@@ -36,6 +36,16 @@ settings:
 packages:
   LegatoKit:
     path: ../..
+  # dev/phone-local-cleanup only (never merged): the pilot LoRA cleanup model on the phone's CPU, Debug builds only.
+  MLXSwift:
+    url: https://github.com/ml-explore/mlx-swift
+    exactVersion: 0.33.0
+  MLXSwiftLM:
+    url: https://github.com/ml-explore/mlx-swift-lm
+    exactVersion: 3.33.0
+  SwiftTransformers:
+    url: https://github.com/huggingface/swift-transformers
+    exactVersion: 1.4.0
 targets:
   Legato:
     type: application
@@ -71,6 +81,18 @@ targets:
         product: LegatoMeetings
       - package: LegatoKit
         product: LegatoSoniox
+      # Local pilot cleanup (dev/phone-local-cleanup): the app only.
+      - package: MLXSwift
+        product: MLX
+      - package: MLXSwiftLM
+        product: MLXLLM
+      - package: MLXSwiftLM
+        product: MLXLMCommon
+      - package: SwiftTransformers
+        product: Tokenizers
+      # llama.cpp b12843 built for the A19 CPU (build-xcframework.sh ios-device with GGML_CPU_ARM_ARCH=armv8.6-a+dotprod+i8mm), outside the repo.
+      - framework: /Users/work/Library/Caches/legato/vendor/llama-b12843-a19/llama.xcframework
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.gruenwald.legato
