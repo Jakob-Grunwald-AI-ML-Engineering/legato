@@ -143,7 +143,7 @@ def spoken_evidence(entry: dict) -> str | None:
 def load_history() -> list:
     rows = []
     for source, (history, _) in SOURCES.items():
-        with open(history) as f:
+        with open(require(history, f"{source} history copy")) as f:
             for line in f:
                 if line.strip():
                     entry = json.loads(line)
@@ -239,7 +239,19 @@ def write_jsonl(path: str, rows: list) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+LAYOUT = ("LEGATO_TRAINING_DIR={private} holds source/mac/history.jsonl, source/mac/Corrections/, iphone/history.jsonl, "
+          "data/, teacher/, runs/ (see scripts/dev/cleanup-train/README.md)")
+
+
+def require(path: str, hint: str = "") -> str:
+    """The path when it exists; else a one-line error naming it and the folder layout, no traceback."""
+    if not os.path.exists(path):
+        sys.exit(f"error: missing {path}" + (f" ({hint})" if hint else "") + "; " + LAYOUT.format(private=PRIVATE))
+    return path
+
+
 def read_jsonl(path: str) -> list:
+    require(path, "run the earlier `prepare.py` step that writes it")
     with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
 
@@ -349,7 +361,10 @@ def command_data(args) -> None:
 def teacher_results(pattern: str) -> dict:
     """fixture name → the teacher's result (from `cleanup-eval run` results.json files)."""
     found = {}
-    for path in sorted(glob.glob(pattern)):
+    paths = sorted(glob.glob(pattern))
+    if not paths:
+        require(pattern, "label first: `cleanup-eval run` with the teacher, --out there")
+    for path in paths:
         with open(path) as f:
             for record in json.load(f):
                 for result in record["results"]:

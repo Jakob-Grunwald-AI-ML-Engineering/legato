@@ -11,6 +11,10 @@ set -euo pipefail
 MLX_LM_VERSION=0.32.2
 config=${1:?usage: train.sh CONFIG.yaml STATS.json}
 stats=${2:?usage: train.sh CONFIG.yaml STATS.json}
+[[ -f "$config" ]] || {
+  echo "error: missing $config; configs are written by 'prepare.py sft' to \$LEGATO_TRAINING_DIR/runs/ (default ~/Library/Caches/legato/training/runs; see scripts/dev/cleanup-train/README.md)" >&2
+  exit 1
+}
 exec nice -n 19 taskpolicy -b uv run --quiet --with "mlx-lm==${MLX_LM_VERSION}" python -c '
 import atexit, json, os, sys, time
 import mlx.core as mx

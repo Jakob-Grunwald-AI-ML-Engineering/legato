@@ -49,7 +49,9 @@ struct SettingsView: View {
                     LabeledContent("Personal instructions", value: personalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Optional" : "Added")
                 }.accessibilityIdentifier("settings.personalInstructionsLink")
             } header: { Text("Instructions") } footer: {
-                Text("The model that follows your spoken instructions: the magic key on the keyboard. Dictation cleanup has its own model below. Changes apply to your next session.")
+                Text("The model that follows your spoken instructions: the magic key on the keyboard. "
+                     + (dictationSend == DictationSendSetting.Mode.live.rawValue ? "Dictation cleanup has its own model below. " : "")
+                     + "Changes apply to your next session.")
             }
             Section {
                 Picker("Send dictation", selection: $dictationSend) {
@@ -74,7 +76,8 @@ struct SettingsView: View {
                     }.accessibilityIdentifier("settings.dictationCleanupModel")
                 }
             } header: { Text("Dictation") } footer: {
-                Text("As you speak keeps your words in the preview above the keys; tapping it (or Stop) sends them to the field, cleaned, or each finished sentence is sent automatically. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause. Haiku is quicker, Sonnet more careful.")
+                Text("As you speak keeps your words in the preview above the keys; tapping it (or Stop) sends them to the field, cleaned, or each finished sentence is sent automatically. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause."
+                     + (dictationSend == DictationSendSetting.Mode.live.rawValue ? " Haiku is quicker, Sonnet more careful." : ""))
             }
             Section {
                 ProviderKeyRow(name: "Claude", service: "de.gruenwald.legato.claude")

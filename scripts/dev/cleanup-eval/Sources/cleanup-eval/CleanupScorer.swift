@@ -71,6 +71,8 @@ struct CleanupScore: Codable, Sendable, Equatable {
     var referenceTokens: Int
     /// Every required term present and no forbidden term.
     var passed: Bool
+    /// The required terms missing from the output (absent in results written before this field).
+    var missed: [String]? = nil
 }
 
 enum CleanupScorer {
@@ -107,7 +109,8 @@ enum CleanupScorer {
 
     /// Scores `output`, the text that would land in the field.
     static func score(output: String, fixture: CleanupFixture) -> CleanupScore {
-        let hits = fixture.mustContain.filter { output.contains($0) }.count
+        let missed = fixture.mustContain.filter { !output.contains($0) }
+        let hits = fixture.mustContain.count - missed.count
         let violations = fixture.mustNotContain.filter { output.contains($0) }
         var distance: Int?, cased: Int?, referenceTokens = 0
         if let reference = fixture.reference {
@@ -118,7 +121,7 @@ enum CleanupScorer {
         }
         return CleanupScore(mustContainHits: hits, mustContainTotal: fixture.mustContain.count, violations: violations,
                             editDistance: distance, casedEditDistance: cased, referenceTokens: referenceTokens,
-                            passed: hits == fixture.mustContain.count && violations.isEmpty)
+                            passed: missed.isEmpty && violations.isEmpty, missed: missed)
     }
 }
 

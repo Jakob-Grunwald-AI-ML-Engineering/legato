@@ -13,6 +13,10 @@ struct CleanupEval {
     static func main() async {
         setvbuf(stdout, nil, _IOLBF, 0)
         var arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments.contains(where: { ["--help", "-h", "help"].contains($0) }) {
+            print(usage)
+            exit(0)
+        }
         let command = arguments.isEmpty ? "help" : arguments.removeFirst()
         do {
             let options = try Options(arguments)
@@ -69,11 +73,15 @@ struct CleanupEval {
                 case "--modes": modes = list(value)
                 case "--env-file": envFile = value
                 case "--out": out = value
-                case "--limit": limit = Int(value)
+                case "--limit":
+                    guard let n = Int(value), n > 0 else { throw EvalError("--limit needs a positive whole number, got \"\(value)\"") }
+                    limit = n
                 case "--prompt":
                     guard let variant = DictationCleanupPrompt.Variant(rawValue: value) else { throw EvalError("--prompt is full or compact") }
                     prompt = variant
-                case "--chat-url": chatURL = URL(string: value)
+                case "--chat-url":
+                    guard let url = URL(string: value), url.scheme != nil, url.host != nil else { throw EvalError("--chat-url needs a full URL, got \"\(value)\"") }
+                    chatURL = url
                 case "--chat-model": chatModel = value
                 case "--name": name = value
                 case "--chat-extra":
@@ -81,9 +89,15 @@ struct CleanupEval {
                         throw EvalError("--chat-extra must be a JSON object")
                     }
                     chatExtra = fields
-                case "--temperature": temperature = value == "none" ? nil : Double(value)
+                case "--temperature":
+                    if value == "none" { temperature = nil } else {
+                        guard let t = Double(value), t.isFinite, t >= 0 else { throw EvalError("--temperature needs a number >= 0 or none, got \"\(value)\"") }
+                        temperature = t
+                    }
                 case "--fixtures-dir": fixturesDir = URL(fileURLWithPath: value, isDirectory: true)
-                case "--parallel": parallel = max(1, Int(value) ?? 1)
+                case "--parallel":
+                    guard let n = Int(value), n > 0 else { throw EvalError("--parallel needs a positive whole number, got \"\(value)\"") }
+                    parallel = n
                 default: throw EvalError("unknown option \(flag)")
                 }
             }
@@ -331,6 +345,21 @@ struct CleanupEval {
                     + "| \(s.prefaced) | \(s.guardRejections) | \(s.failures) |")
             }
         }
+        // Failed cases: the required terms missed and the forbidden terms present, per engine (fixture terms).
+        var failedLines: [String] = []
+        for engine in engines {
+            for record in records where record.engine == engine {
+                for result in record.results where !result.score.passed {
+                    let missed = result.score.missed ?? [], hit = result.score.violations
+                    guard !missed.isEmpty || !hit.isEmpty else { continue }
+                    var parts: [String] = []
+                    if !missed.isEmpty { parts.append("missed " + missed.map { "`\($0)`" }.joined(separator: ", ")) }
+                    if !hit.isEmpty { parts.append("violated " + hit.map { "`\($0)`" }.joined(separator: ", ")) }
+                    failedLines.append("- \(engine) \(record.split)/\(record.mode) `\(result.fixture)`: " + parts.joined(separator: "; "))
+                }
+            }
+        }
+        if !failedLines.isEmpty { lines += ["", "Failed terms (missed must-contain, violated must-not):"] + failedLines }
         // Chat-completions arms: the server's token counts (Bedrock bills these; prices are in the research doc).
         let counted = records.filter { $0.results.contains { $0.usage != nil } }
         if !counted.isEmpty {

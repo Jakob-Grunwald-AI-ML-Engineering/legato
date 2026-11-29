@@ -4,7 +4,7 @@ The iPhone's staged sends (the preview tap in manual mode, and each sentence-end
 
 - **Old:** line prompt, Haiku 5.5, the app default.
 - **New:** send prompt, Haiku 5.5 and Sonnet 5.5 (Jakob's setting).
-- Samples and script: `scripts/dev/cleanup-eval/` (`samples.json`, `eval.py`). Run on 2026-11-19 with the prompt as committed in `a6b54e6`.
+- Samples and script: `scripts/dev/cleanup-eval/` (`samples.json`; the old `eval.py` was replaced by the Swift package `scripts/dev/cleanup-eval`). Run on 2026-11-19 with the prompt as committed in `a6b54e6`.
 
 ## Summary
 

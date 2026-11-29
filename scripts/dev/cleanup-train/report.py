@@ -21,7 +21,7 @@ import os
 import re
 
 SETS = {"a": ["corrections"], "b": ["realref"], "c": ["dev", "heldout"]}
-PRIVATE = os.environ.get("LEGATO_TRAINING_DIR", os.path.expanduser("~/Library/Caches/legato/training"))
+from prepare import PRIVATE, require  # same folder; one owner of the private layout and the missing-input error
 
 
 def percentile(values: list, p: float) -> int | None:
@@ -88,7 +88,7 @@ def correction_terms(results: list) -> dict:
 def load_run(spec: str) -> dict:
     """`DIR` or `DIR@ENGINE` (a run of several engines, e.g. haiku and sonnet)."""
     directory, _, engine = spec.partition("@")
-    with open(os.path.join(directory, "results.json")) as f:
+    with open(require(os.path.join(directory, "results.json"), "a `cleanup-eval run --out` folder")) as f:
         records = [r for r in json.load(f) if not engine or r["engine"] == engine]
     run = {"engine": records[0]["engine"] if records else None, "sets": {}}
     for key, splits in SETS.items():
@@ -122,7 +122,7 @@ def load_run(spec: str) -> dict:
 def load_training(stats_path: str) -> dict:
     """`train.sh`'s stats, the run's size and iterations from its config, and the validation losses from its log
     (`<stats>.log` beside `<stats>.json`, mlx_lm.lora's console output)."""
-    with open(stats_path) as f:
+    with open(require(stats_path, "written by train.sh")) as f:
         stats = json.load(f)
     config_path = os.path.join(os.path.dirname(os.path.abspath(stats_path)), stats.get("config") or "")
     config = open(config_path).read() if stats.get("config") and os.path.exists(config_path) else ""

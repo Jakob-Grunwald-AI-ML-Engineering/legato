@@ -14,7 +14,16 @@ out=${2:?usage: score.sh LABEL OUT_DIR [ADAPTER_DIR]}
 adapter=${3:-}
 model=${MODEL:-mlx-community/gemma-4-e2b-it-4bit}
 port=${PORT:-8080}
-fixtures=${LEGATO_TRAINING_DIR:-$HOME/Library/Caches/legato/training}/data/sets
+private=${LEGATO_TRAINING_DIR:-$HOME/Library/Caches/legato/training}
+fixtures=$private/data/sets
+for set in corrections realref; do
+  [[ -f "$fixtures/$set.jsonl" ]] || {
+    echo "error: missing $fixtures/$set.jsonl; LEGATO_TRAINING_DIR=$private needs data/sets/{corrections,realref}.jsonl (run prepare.py data, then reference; see scripts/dev/cleanup-train/README.md)" >&2
+    exit 1
+  }
+done
+[[ -x "$here/../cleanup-eval/.build/release/cleanup-eval" ]] || { echo "error: build it first: swift build -c release in scripts/dev/cleanup-eval" >&2; exit 1; }
+[[ -z "$adapter" || -d "$adapter" ]] || { echo "error: adapter folder $adapter not found" >&2; exit 1; }
 mkdir -p "$out"
 extra=()
 [[ -n "$adapter" ]] && extra=(--adapter-path "$adapter")
