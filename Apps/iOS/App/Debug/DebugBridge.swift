@@ -106,7 +106,7 @@ import UIKit
             AppGroup.defaults.set(mode.rawValue, forKey: DictationSendSetting.modeKey)
             return AppController.shared.dictation.takeState
         }
-        // The "Send to field" setting of "As you speak" (App Group): `manual` or `sentence`.
+        // The "Send to field" setting of "As you speak" (App Group): `manual` (tap) or `sentence` (chunk mode, a sentence behind).
         harness.register("dictation-debug-live-send") { command in
             guard command.args.count == 1, let send = DictationSendSetting.LiveSend(rawValue: command.args[0]) else { throw Usage.invalid }
             AppGroup.defaults.set(send.rawValue, forKey: DictationSendSetting.liveSendKey)

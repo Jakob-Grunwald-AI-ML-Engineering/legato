@@ -62,6 +62,25 @@ public enum DictationSections {
         }
     }
 
+    /// The text's sentences as ranges of its whitespace-separated words, in order: each ends at a sentence end
+    /// (`endsSentence`) or at the text's last word. Live chunk mode splits a cleaned pass with it.
+    public static func sentenceWords(_ text: String) -> [Range<Int>] {
+        let words = Self.words(text)
+        var ranges: [Range<Int>] = []
+        var start = 0
+        for i in words.indices where endsSentence(words, at: i) || i == words.count - 1 {
+            ranges.append(start..<(i + 1))
+            start = i + 1
+        }
+        return ranges
+    }
+
+    /// Whether the text's last word ends a sentence (`endsSentence`).
+    public static func endsWithSentenceEnd(_ text: String) -> Bool {
+        let words = Self.words(text)
+        return !words.isEmpty && endsSentence(words, at: words.count - 1)
+    }
+
     struct Word { let range: Range<String.Index>; let text: Substring }
     static func words(_ text: String) -> [Word] {
         var result: [Word] = []

@@ -333,6 +333,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         if cleanupDuringPauses { fieldCleanup?.request() }
         if cleanupSentences { scheduleWholePause() }
         closeUnitAtPause()
+        chunkAtPause()
         speculateOpenUnit()
     }
 
@@ -341,28 +342,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The text of the speculative request started for the open unit, and the start in progress (`submitLive` waits for it,
     /// so a tap right after the pause finds the request registered).
     @ObservationIgnored private var liveSpeculation: (runID: String, text: String)?
-    /// dev/phone-local-cleanup: true while the Debug-only local pilot cleans. A staged unit of several segments is then cut
-    /// at the segment boundaries that are also boundaries of its sections (`DictationSections`), so each part is cleaned
-    /// and typed as it lands, and a part's sections are the ones a speculative pass over the open unit cleaned ahead
-    /// (`LiveDictationRun.sectionUnit`). Always false otherwise.
-    @ObservationIgnored public var sectionsLiveUnits: @MainActor () -> Bool = { false }
-
-    /// The segments (indices into `finals`, after the first) where a unit of these segment texts may be cut so that every
-    /// part holds whole sections of the joined text. Empty when the joined text's words do not line up with the segments.
-    nonisolated static func sectionCuts(_ finals: [String]) -> [Int] {
-        let counts = finals.map { $0.split(whereSeparator: \.isWhitespace).count }
-        let sections = DictationSections.split(LiveSegment.joined(finals)).map { $0.text.split(whereSeparator: \.isWhitespace).count }
-        guard counts.reduce(0, +) == sections.reduce(0, +) else { return [] }
-        var ends = Set<Int>(), words = 0
-        for count in sections { words += count; ends.insert(words) }
-        var cuts: [Int] = []
-        words = 0
-        for (index, count) in counts.enumerated().dropLast() {
-            words += count
-            if ends.contains(words) { cuts.append(index + 1) }
-        }
-        return cuts
-    }
     @ObservationIgnored private var speculationStart: Task<Void, Never>?
 
     /// Speculative cleanup (#313, the voice agents' "speculative turn"): at an admitted pause of a manual run the open unit's
@@ -393,11 +372,129 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// (`endLive`). The unit is not cut short by a forced split: those words wait in the head until their sentence ends.
     /// A manual run (#313) has no pauses to close at: only `sendNow()` and the stop close its unit.
     private func closeUnitAtPause() {
-        guard stagedLive, var run = liveRun, !run.complete, !run.manual,
+        guard stagedLive, var run = liveRun, !run.complete, !run.manual, !run.chunked,
               previewHoldRunID == nil,
               !run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough), let open = run.flush() else { return }
         liveRun = run
         Task { [weak self] in await self?.submitLive(open.text, key: open.key, run: run) }
+    }
+
+    // MARK: Chunk mode (`LiveChunking`)
+
+    /// The chunk passes of the run in progress: the last that landed, without the sentences that went to the field (it applies
+    /// while the open unit starts at its `start`), and the one running over the raw words `start..<end`. `again`: a pause came
+    /// while one ran; the next pass starts when it lands.
+    private struct ChunkState {
+        let runID: String
+        var last: LiveChunking.Pass?
+        var running: (start: Int, end: Int, task: Task<LiveChunking.Pass?, Never>)?
+        var again = false
+    }
+    @ObservationIgnored private var chunk: ChunkState?
+
+    private static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+
+    /// The last pass, when it still covers the start of the open unit.
+    private func chunkPass(for run: LiveDictationRun) -> LiveChunking.Pass? {
+        guard let state = chunk, state.runID == run.runID, let last = state.last, let open = run.openWords,
+              last.start == open.start, last.end <= open.start + Self.wordCount(open.text) else { return nil }
+        return last
+    }
+
+    /// An admitted pause of a chunk run: the valve keeps the window within the cap, then a pass cleans the open unit's raw words
+    /// (everything not in the field yet) and, when it lands, sends the sentences it settled (`chunkLanded`). One pass at a time.
+    private func chunkAtPause() {
+        guard stagedLive, mode == .live, var run = liveRun, run.chunked, !run.complete, sendCut == nil, previewHoldRunID == nil,
+              !run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough), let open = run.openWords else { return }
+        if chunk?.runID != run.runID { chunk = ChunkState(runID: run.runID) }
+        guard chunk?.running == nil else { chunk?.again = true; return }
+        let end = open.start + Self.wordCount(open.text)
+        if let last = chunkPass(for: run) {
+            // Nothing was said since the last pass.
+            guard last.end < end else { return }
+            let send = LiveChunking.valve(unsent: last.sentences.map(\.words), newWords: end - last.end)
+            if send > 0 {
+                let sent = settleChunk(Array(last.sentences.prefix(send)), run: &run)
+                chunk?.last = last.dropping(sent)
+                showChunk(&run)
+                publishLive(run)
+                diagnostics?("live2.chunk.valve", ["run": String(run.runID.prefix(8)), "sent": sent, "words": end - last.start])
+            }
+        }
+        guard let window = run.openWords, let key = run.peekOpen()?.key else { return }
+        let windowEnd = window.start + Self.wordCount(window.text)
+        let before = textBeforeUnit(key: key, run: run)
+        let sequence = liveCleanupSequence, runID = run.runID, lineID = "\(sessionID)-chunk-\(window.start)"
+        let task = Task { [weak self] () -> LiveChunking.Pass? in
+            guard let self else { return nil }
+            let started = ContinuousClock.now
+            let line = await self.current().cleanAhead(lineID: lineID, sequence: sequence, raw: window.text, textBefore: before)
+            var pass = LiveChunking.pass(start: window.start, raw: window.text, cleaned: line.text)
+            pass.cleaned = line.status == .cleaned
+            let parts = started.duration(to: .now).components
+            self.diagnostics?("live2.chunk.pass", ["run": String(runID.prefix(8)), "words": windowEnd - window.start,
+                                                   "sentences": pass.sentences.count, "landed": pass.cleaned, "reason": line.reason ?? "",
+                                                   "ms": Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)])
+            return pass
+        }
+        chunk?.running = (window.start, windowEnd, task)
+        Task { [weak self] in
+            let pass = await task.value
+            self?.chunkLanded(pass, runID: runID, task: task)
+        }
+    }
+
+    /// A pass landed: the sentences it settled (`LiveChunking.settled`, against the pass before) go to the field, and the
+    /// preview shows the rest of it cleaned. A pass the run moved past (a send, a stop, a hold) changes nothing.
+    private func chunkLanded(_ pass: LiveChunking.Pass?, runID: String, task: Task<LiveChunking.Pass?, Never>) {
+        guard chunk?.runID == runID, chunk?.running?.task == task else { return }
+        chunk?.running = nil
+        defer {
+            if chunk?.again == true { chunk?.again = false; chunkAtPause() }
+        }
+        guard let pass, var run = liveRun, run.runID == runID, !run.complete, sendCut == nil, previewHoldRunID == nil,
+              let open = run.openWords, open.start == pass.start, pass.end <= open.start + Self.wordCount(open.text) else { return }
+        let settled = LiveChunking.settled(previous: chunkPass(for: run), latest: pass)
+        let sent = settleChunk(Array(pass.sentences.prefix(settled)), run: &run)
+        chunk?.last = pass.dropping(sent)
+        showChunk(&run)
+        publishLive(run)
+        if sent > 0 {
+            diagnostics?("live2.chunk.send", ["run": String(runID.prefix(8)), "sent": sent,
+                                              "words": pass.sentences.prefix(sent).reduce(0) { $0 + $1.words },
+                                              "held": pass.sentences.count - sent])
+        }
+    }
+
+    /// The sentences go to the field in order, each as a unit of its own; returns how many did.
+    private func settleChunk(_ sentences: [LiveChunking.Sentence], run: inout LiveDictationRun) -> Int {
+        var sent = 0
+        for sentence in sentences {
+            guard let key = run.peekOpen()?.key else { break }
+            let before = [liveAnchor, run.text(before: key)].filter { !$0.isEmpty }.joined(separator: " ")
+            guard run.settleOpen(throughWord: sentence.raw.upperBound, text: SentenceStart.capitalized(sentence.text, after: before)) else { break }
+            sent += 1
+        }
+        return sent
+    }
+
+    /// The preview shows the last pass's held sentences cleaned, then the raw words said since.
+    private func showChunk(_ run: inout LiveDictationRun) {
+        guard let last = chunk?.last else { return }
+        run.setOpenPreview(start: last.start, end: last.end, text: last.text)
+    }
+
+    /// A chunk run's unit closed by a send or the stop (`unit`: its raw words) is exactly what the last pass (or the one
+    /// running) cleaned: its cleaned text, so the field gets it without another call. Nil otherwise.
+    private func chunkText(for unit: String, key: Int, run: LiveDictationRun) async -> String? {
+        guard let state = chunk, state.runID == run.runID, let start = run.wordStart(key: key) else { return nil }
+        let end = start + Self.wordCount(unit)
+        if let running = state.running, running.start == start, running.end == end {
+            if let pass = await running.task.value, pass.cleaned { return pass.text }
+            return nil
+        }
+        if let last = state.last, last.cleaned, last.start == start, last.end == end { return last.text }
+        return nil
     }
 
     /// How long `sendNow()` waits for the recognizer's `finalize` boundary before it sends what it has. An estimate: the
@@ -1088,13 +1185,13 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
 
     /// Sends a closed unit (`key`: its last segment) to cleanup, against the text before the run and the units so far.
     private func submitLive(_ unit: String, key sequence: Int, run: LiveDictationRun,
-                            instructions: String? = nil, includePreviousLines: Bool = true, sectioned: Bool = false) async {
-        if !sectioned, instructions == nil, includePreviousLines, sectionsLiveUnits(), var current = liveRun, current.runID == run.runID,
-           !current.isMarkedForPreview(key: sequence), let finals = current.unitFinals(key: sequence),
-           let parts = current.sectionUnit(key: sequence, cutBefore: Self.sectionCuts(finals)) {
-            publishLive(current)
-            diagnostics?("live2.sections", ["run": String(run.runID.prefix(8)), "parts": parts.count, "rawChars": unit.count])
-            for part in parts { await submitLive(part.text, key: part.key, run: current, sectioned: true) }
+                            instructions: String? = nil, includePreviousLines: Bool = true) async {
+        // Chunk mode: the last pass already cleaned exactly these words; the field gets that text without another call.
+        if run.chunked, instructions == nil, includePreviousLines, let text = await chunkText(for: unit, key: sequence, run: run) {
+            guard var current = liveRun, current.runID == run.runID else { return }
+            let before = [liveAnchor, current.text(before: sequence)].filter { !$0.isEmpty }.joined(separator: " ")
+            if current.setCleaned(key: sequence, text: SentenceStart.capitalized(text, after: before)) { publishLive(current) } else { liveRun = current }
+            diagnostics?("live2.chunk.reuse", ["run": String(run.runID.prefix(8)), "rawChars": unit.count, "chars": text.count])
             return
         }
         let id = liveCleanupSequence
@@ -1322,7 +1419,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         fieldCleanup?.reset()
         liveHistoryFallbacks = []
         liveRecognitionHints = []
-        let run = LiveDictationRun(staged: stagedLive, manual: stagedLive && liveSend() == .manual)
+        let send = liveSend()
+        let run = LiveDictationRun(staged: stagedLive, manual: stagedLive && send == .manual, chunked: stagedLive && send == .sentence)
         liveDeliveryAck = nil
         liveRun = run
         liveAnchor = String(contextBefore().suffix(600))
@@ -1381,6 +1479,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         }
         wholePause?.cancel(); wholePause = nil
         discardTimer?.cancel(); discardTimer = nil
+        chunk?.running?.task.cancel(); chunk = nil
         previewHoldRunID = nil
         liveSubmitted = [:]; liveKeys = [:]; rawSent = []; liveFinishedAt = nil
         styleRequests.removeAll()

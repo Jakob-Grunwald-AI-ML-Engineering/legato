@@ -331,9 +331,12 @@ public struct LiveDictationRun: Sendable, Equatable {
 
     /// Only `flush()` closes a unit: `addFinal` never does (not at a sentence end, not at `maxUnitWords`). Fixed for the run.
     public let manual: Bool
+    /// Chunk mode (`DictationSendSetting.LiveSend.sentence`, staged runs): `addFinal` never closes a unit either; the pipeline's
+    /// passes close the open unit sentence by sentence (`settleOpen`) and show its cleaned text ahead (`setOpenPreview`).
+    public let chunked: Bool
 
-    public init(runID: String = UUID().uuidString, staged: Bool = false, manual: Bool = false) {
-        self.runID = runID; self.staged = staged; self.manual = manual
+    public init(runID: String = UUID().uuidString, staged: Bool = false, manual: Bool = false, chunked: Bool = false) {
+        self.runID = runID; self.staged = staged; self.manual = manual; self.chunked = chunked && !manual
     }
 
     /// The cleanup pass waiting for the field's text (`LiveDictationSnapshot.shadowAsk`).
@@ -386,6 +389,10 @@ public struct LiveDictationRun: Sendable, Equatable {
                                editPreview: editing ? true : nil, previewSource: preview?.source,
                                previewReleased: releasedPreviews.contains(id) ? true : nil, previewOperationID: preview?.operationID)
         }
+        if openUnit, let preview = openPreview, let openRaw = openWords, preview.start == openRaw.start, let last = segments.indices.last,
+           !discarded.contains(units.count - 1), previewCompositions[units[units.count - 1].lowerBound] == nil {
+            segments[last].text = LiveSegment.joined([preview.text, Self.dropWords(preview.end - openRaw.start, from: openRaw.text)])
+        }
         let speaking = LiveSegment.joined(open + [head])
         if !speaking.isEmpty { segments.append(.init(id: finals.count, text: speaking, final: false)) }
         return .init(runID: runID, version: version, segments: segments, complete: complete, stopped: stopped && !complete ? true : nil,
@@ -420,7 +427,7 @@ public struct LiveDictationRun: Sendable, Equatable {
         if openUnit, let last = units.last { units[units.count - 1] = last.lowerBound..<finals.count }
         else { units.append((finals.count - 1)..<finals.count); openUnit = true }
         let unit = rawText(units.count - 1)
-        guard complete || (!manual && !holdsForPreview && Self.endsUnit(unit)) else { return nil }
+        guard complete || (!manual && !chunked && !holdsForPreview && Self.endsUnit(unit)) else { return nil }
         openUnit = false
         return unit
     }
@@ -430,6 +437,7 @@ public struct LiveDictationRun: Sendable, Equatable {
     public mutating func flush() -> (key: Int, text: String)? {
         guard openUnit else { return nil }
         openUnit = false
+        openPreview = nil
         return peekOpenUnit()
     }
 
@@ -563,31 +571,104 @@ public struct LiveDictationRun: Sendable, Equatable {
         return true
     }
 
-    /// The segment texts of the unit `key` belongs to, in order.
-    public func unitFinals(key: Int) -> [String]? { unitIndex(ofKey: key).map { finals[units[$0]].map(\.text) } }
+    // MARK: Chunk mode
 
-    /// Debug-only local cleanup pilot (`DictationPipeline.sectionsLiveUnits`): cuts the closed unit `key` belongs to, not yet
-    /// cleaned, ready, discarded or in a preview, before the given segments (positions within the unit, as `unitFinals`
-    /// lists them), so each part is cleaned and typed as it lands, in order. Returns the parts as (key of its last segment,
-    /// raw text), or nil when the unit stays as it is. Nothing is shown differently by the cut.
-    public mutating func sectionUnit(key: Int, cutBefore positions: [Int]) -> [(key: Int, text: String)]? {
-        guard staged, let unit = unitIndex(ofKey: key), !(openUnit && unit == units.count - 1),
-              cleaned[unit] == nil, !ready.contains(unit), !discarded.contains(unit), previewCompositions[units[unit].lowerBound] == nil
-        else { return nil }
-        let range = units[unit]
-        let cuts = Set(positions).map { range.lowerBound + $0 }.filter { $0 > range.lowerBound && $0 < range.upperBound }.sorted()
-        guard !cuts.isEmpty else { return nil }
-        let bounds = [range.lowerBound] + cuts + [range.upperBound]
-        let groups = zip(bounds, bounds.dropFirst()).map { $0..<$1 }
-        let parts = groups.map { group in (keys.filter { $0.value == group.upperBound - 1 }.map(\.key).max(), group) }
-        guard parts.allSatisfy({ $0.0 != nil }) else { return nil }
-        let added = groups.count - 1
-        units.replaceSubrange(unit...unit, with: groups)
-        cleaned = Dictionary(uniqueKeysWithValues: cleaned.map { ($0.key > unit ? $0.key + added : $0.key, $0.value) })
-        ready = Set(ready.map { $0 > unit ? $0 + added : $0 })
-        discarded = Set(discarded.map { $0 > unit ? $0 + added : $0 })
+    /// The open unit's raw words: where they start among the run's raw words (whitespace-separated words of the finals, in
+    /// order) and their text. Nil when no unit is open.
+    public var openWords: (start: Int, text: String)? {
+        guard openUnit, let range = units.last else { return nil }
+        return (finals[..<range.lowerBound].reduce(0) { $0 + Self.wordCount($1.text) }, rawText(units.count - 1))
+    }
+
+    /// Where the raw words of the unit `key` belongs to start among the run's raw words.
+    public func wordStart(key: Int) -> Int? {
+        unitIndex(ofKey: key).map { unit in finals[..<units[unit].lowerBound].reduce(0) { $0 + Self.wordCount($1.text) } }
+    }
+
+    /// What the open unit shows instead of its raw words (chunk mode): `text` stands for the raw words `start..<end`, and the
+    /// raw words after `end` follow it. It applies only while the open unit starts at `start`; `flush()` drops it.
+    private struct OpenPreview: Sendable, Equatable { var start: Int; var end: Int; var text: String }
+    private var openPreview: OpenPreview?
+
+    /// Chunk mode: the cleaned text of the open unit's first raw words (`start..<end`, run positions) shows in their place.
+    /// Nil shows the raw words. True when the target changed.
+    @discardableResult
+    public mutating func setOpenPreview(start: Int, end: Int, text: String?) -> Bool {
+        let next = text.map { OpenPreview(start: start, end: end, text: $0.trimmingCharacters(in: .whitespaces)) }
+        guard staged, next != openPreview else { return false }
+        openPreview = next
         version += 1
-        return parts.map { ($0.0!, LiveSegment.joined(finals[$0.1].map(\.text))) }
+        return true
+    }
+
+    /// Chunk mode: the open unit's raw words before run position `end` become a closed unit whose text is `text` and which is
+    /// ready (typed now); the words from `end` on stay the open unit. A segment that holds words on both sides is cut in two
+    /// there (the later part keeps its key; the earlier one gets a key of its own). False when `end` is not inside the open
+    /// unit (some words on each side).
+    @discardableResult
+    public mutating func settleOpen(throughWord end: Int, text: String) -> Bool {
+        guard staged, openUnit, let range = units.last, let openRaw = openWords, end > openRaw.start else { return false }
+        var word = openRaw.start
+        var boundary: Int?
+        for index in range {
+            if word == end { boundary = index; break }
+            let count = Self.wordCount(finals[index].text)
+            if word + count > end { splitFinal(index, afterWords: end - word); boundary = index + 1; break }
+            word += count
+        }
+        let unit = units.count - 1
+        guard let boundary, boundary > units[unit].lowerBound, boundary < finals.count else { return false }
+        units[unit] = units[unit].lowerBound..<boundary
+        units.append(boundary..<finals.count)
+        cleaned[unit] = text.trimmingCharacters(in: .whitespaces)
+        ready.insert(unit)
+        version += 1
+        return true
+    }
+
+    /// Keys for the earlier part of a segment `splitFinal` cut: below any recognizer sequence.
+    private var nextSplitKey = -1_000_000
+
+    /// Cuts final `index` after its first `count` words into two finals; everything that names a final by index moves with it.
+    private mutating func splitFinal(_ index: Int, afterWords count: Int) {
+        let (first, rest) = Self.splitWords(finals[index].text, after: count)
+        finals[index].text = first
+        finals.insert(LiveSegment(id: index + 1, text: rest, final: true), at: index + 1)
+        for i in (index + 1)..<finals.count { finals[i].id = i }
+        func moved(_ i: Int) -> Int { i > index ? i + 1 : i }
+        keys = keys.mapValues { $0 >= index ? $0 + 1 : $0 }
+        nextSplitKey -= 1
+        keys[nextSplitKey] = index
+        units = units.map { moved($0.lowerBound)..<($0.upperBound > index ? $0.upperBound + 1 : $0.upperBound) }
+        pieceStarts = Set(pieceStarts.map(moved))
+        discardedFinals = Set(discardedFinals.map(moved)).union(discardedFinals.contains(index) ? [index + 1] : [])
+        previewCompositions = Dictionary(uniqueKeysWithValues: previewCompositions.map { (moved($0.key), $0.value) })
+        releasedPreviews = Set(releasedPreviews.map(moved))
+        if let whole, whole.end > index { self.whole?.end = whole.end + 1 }
+    }
+
+    static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+
+    /// `text` without its first `count` words (and the whitespace after them).
+    static func dropWords(_ count: Int, from text: String) -> String { splitWords(text, after: count).rest }
+
+    /// `text` cut before its word `count`: the words before (trimmed) and the rest (trimmed).
+    static func splitWords(_ text: String, after count: Int) -> (first: String, rest: String) {
+        guard count > 0 else { return ("", text.trimmingCharacters(in: .whitespaces)) }
+        var seen = 0
+        var index = text.startIndex
+        var inWord = false
+        while index < text.endIndex {
+            let blank = text[index].isWhitespace
+            if !blank, !inWord {
+                if seen == count { break }
+                seen += 1
+            }
+            inWord = !blank
+            index = text.index(after: index)
+        }
+        return (String(text[..<index]).trimmingCharacters(in: .whitespacesAndNewlines),
+                String(text[index...]).trimmingCharacters(in: .whitespaces))
     }
 
     /// The segments (by index) of the unit `key` belongs to, nil for none: a cleanup sent for another range is stale.

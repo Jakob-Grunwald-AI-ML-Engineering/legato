@@ -47,6 +47,21 @@ public enum WordAlignment {
         return blocks
     }
 
+    /// The words one longest common subsequence pairs between `raw` and `cleaned`, ascending, each by its index among its
+    /// text's whitespace-separated words. Words compare case- and punctuation-folded; a word of punctuation alone pairs
+    /// with nothing. Live chunk mode maps cleaned sentences back to the raw words they came from with it.
+    public static func matchedWords(from raw: String, to cleaned: String) -> [(raw: Int, cleaned: Int)] {
+        func folded(_ text: String) -> [(index: Int, folded: String)] {
+            text.split(whereSeparator: \.isWhitespace).enumerated().compactMap { index, word in
+                let folded = String(word.lowercased().filter { $0.isLetter || $0.isNumber })
+                return folded.isEmpty ? nil : (index, folded)
+            }
+        }
+        let a = folded(raw), b = folded(cleaned)
+        guard !a.isEmpty, !b.isEmpty else { return [] }
+        return commonPairs(a.map(\.folded), b.map(\.folded)).map { (a[$0.0].index, b[$0.1].index) }
+    }
+
     private struct Token {
         var surface: String
         var folded: String

@@ -327,9 +327,8 @@ public actor DictationCleanupPipeline {
         }
     }
 
-    private func complete(_ line: Pending, outcome: Outcome, generation token: UUID, queueWaitMs: Int? = nil, speculation: String? = nil) async {
-        guard token == generation else { return }
-        tasks[line.sequence] = nil; inFlight.remove(line.sequence)
+    /// What a line's call came to: its cleaned text when the guard accepts it, else its raw words and why.
+    private func cleanedLine(_ line: Pending, outcome: Outcome) -> DictationCleanedLine {
         var result = DictationCleanedLine(sequence: line.sequence, lineID: line.lineID, raw: line.raw, text: line.raw, status: .raw, reason: nil)
         switch outcome {
         case .cleaned(let text, _) where !line.allowsEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !text.contains(where: \.isNewline):
@@ -342,6 +341,25 @@ public actor DictationCleanupPipeline {
         case .failed(let detail): result = .init(sequence: line.sequence, lineID: line.lineID, raw: line.raw, text: line.raw, status: .raw, reason: "failed", detail: detail)
         }
         if case .cleaned(_, let metrics) = outcome { result.metrics = metrics }
+        return result
+    }
+
+    /// A chunk pass (live chunk mode, `LiveChunking`): cleans `raw` now, outside the speaking order and without delivering it,
+    /// as a line with this `sequence` would be (its previous lines, the guard, the timeout) and returns the result: its raw
+    /// words when the call failed, was rejected or ran out of time. A speculative request is left alone.
+    public func cleanAhead(lineID: String, sequence: Int, raw: String, textBefore: String) async -> DictationCleanedLine {
+        let line = Pending(sequence: sequence, lineID: lineID, raw: raw, textBefore: String(textBefore.suffix(600)), allowsEmpty: true,
+                           instructions: nil, includePreviousLines: true, enqueued: .now)
+        let previous = known.filter { $0.key < sequence }.sorted { $0.key < $1.key }.map(\.value).filter { !$0.isEmpty }.suffix(2).map { $0 }
+        let input = SentenceCleanupInput(sentenceID: lineID, sequence: sequence, text: raw, vocabulary: vocabulary,
+                                         dictation: .init(previousLines: previous, textBeforeCursor: line.textBefore, style: style))
+        return cleanedLine(line, outcome: await Self.race(cleaner: cleaner, timeout: timeout, input: input))
+    }
+
+    private func complete(_ line: Pending, outcome: Outcome, generation token: UUID, queueWaitMs: Int? = nil, speculation: String? = nil) async {
+        guard token == generation else { return }
+        tasks[line.sequence] = nil; inFlight.remove(line.sequence)
+        var result = cleanedLine(line, outcome: outcome)
         result.queueWaitMs = queueWaitMs; result.speculation = speculation
         known[line.sequence] = result.text
         finished[line.sequence] = result

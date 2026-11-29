@@ -72,7 +72,7 @@ struct SettingsView: View {
                 if dictationSend == DictationSendSetting.Mode.live.rawValue {
                     Picker("Send to field", selection: $liveSend) {
                         Text("When I tap the preview").tag(DictationSendSetting.LiveSend.manual.rawValue)
-                        Text("At each sentence end").tag(DictationSendSetting.LiveSend.sentence.rawValue)
+                        Text("Automatically, a sentence behind").tag(DictationSendSetting.LiveSend.sentence.rawValue)
                     }.accessibilityIdentifier("settings.liveSend")
                     Picker("Dictation cleanup model", selection: $cleanupModel) {
                         ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.label).tag($0.settingValue) }
@@ -91,7 +91,7 @@ struct SettingsView: View {
                     #endif
                 }
             } header: { Text("Dictation") } footer: {
-                Text("As you speak keeps your words in the preview above the keys; tapping it (or Stop) sends them to the field, cleaned, or each finished sentence is sent automatically. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause."
+                Text("As you speak keeps your words in the preview above the keys; tapping it (or Stop) sends them to the field, cleaned. Automatically cleans at your pauses and sends each sentence once you have moved on to the next. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause."
                      + (dictationSend == DictationSendSetting.Mode.live.rawValue ? " Haiku is quicker, Sonnet more careful." : ""))
             }
             Section {
