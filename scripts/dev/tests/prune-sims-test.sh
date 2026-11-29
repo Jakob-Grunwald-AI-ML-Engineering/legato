@@ -25,13 +25,15 @@ STUB
 chmod +x "$T/bin/xcrun"
 export PATH="$T/bin:$PATH" STUB_SIMS="$T/sims.tsv" STUB_LOG="$T/xcrun.log"
 printf '%s\t%s\t%s\n' U-E2E legato-e2e Booted U-KB legato-e2e-kb Shutdown U-AF legato-autofill Shutdown U-58 legato58-production Shutdown \
-  U-BOOT legato-live Booted U-PIN legato-pinned Shutdown U-OTHER 'iPhone 17' Shutdown > "$STUB_SIMS"
-for u in U-E2E U-KB U-AF U-58 U-BOOT U-PIN U-OTHER; do mkdir "$T/devices/$u"; head -c 1048576 /dev/zero > "$T/devices/$u/blob"; done
+  U-UAT 'Legato Keyboard UAT' Shutdown U-BOOT 'Legato Live UAT' Booted U-PIN 'Legato Pinned UAT' Shutdown \
+  U-OTHER 'iPhone 17' Shutdown > "$STUB_SIMS"
+for u in U-E2E U-KB U-AF U-58 U-UAT U-BOOT U-PIN U-OTHER; do mkdir "$T/devices/$u"; head -c 1048576 /dev/zero > "$T/devices/$u/blob"; done
 : > "$STUB_LOG"
 P="$ROOT/scripts/dev/prune-build-caches.sh"
 
 "$P" --report > "$T/report.log"
-grep -q 'simulator legato-e2e-kb (Shutdown) U-KB' "$T/report.log" && grep -q 'simulator legato-live (Booted) U-BOOT' "$T/report.log" \
+grep -q 'simulator legato-e2e-kb (Shutdown) U-KB' "$T/report.log" && grep -q 'simulator Legato Live UAT (Booted) U-BOOT' "$T/report.log" \
+  && grep -q 'simulator Legato Keyboard UAT (Shutdown) U-UAT' "$T/report.log" \
   && check 'report lists stale legato-* simulators with state' ok || check 'report lists stale legato-* simulators' "$(cat "$T/report.log")"
 ! grep -q 'U-OTHER' "$T/report.log" && [ "$(grep -c 'U-E2E' "$T/report.log")" = 1 ] && grep -q "legato-e2e (Booted) U-E2E (ios-sim.sh's" "$T/report.log" \
   && check 'report shows legato-e2e once as kept, omits non-legato simulators' ok || check 'report shows legato-e2e once as kept, omits non-legato simulators' "$(cat "$T/report.log")"
@@ -39,12 +41,12 @@ grep -q 'shared spike cache' "$T/report.log" && check 'report shows the spike ca
 
 LEGATO_E2E_UDID=U-PIN "$P" > "$T/dry.log"
 [ ! -s "$STUB_LOG" ] && check 'dry run deletes nothing' ok || check 'dry run deletes nothing' "$(cat "$STUB_LOG")"
-grep -q 'stale simulator: .* legato-e2e-kb U-KB' "$T/dry.log" && ! grep -q 'U-E2E' "$T/dry.log" \
+grep -q 'stale simulator: .* legato-e2e-kb U-KB' "$T/dry.log" && grep -q 'stale simulator: .* Legato Keyboard UAT U-UAT' "$T/dry.log" && ! grep -q 'U-E2E' "$T/dry.log" \
   && check 'dry run names stale sims, never legato-e2e' ok || check 'dry run names stale sims, never legato-e2e' "$(cat "$T/dry.log")"
 
 LEGATO_E2E_UDID=U-PIN "$P" --delete > "$T/delete.log"
-[ "$(sort "$STUB_LOG" | tr '\n' ' ')" = 'U-58 U-AF U-KB ' ] && check 'delete removes only shut-down stale sims' ok || check 'delete removes only shut-down stale sims' "$(cat "$STUB_LOG")"
-grep -q 'KEEP Booted simulator: legato-live U-BOOT' "$T/delete.log" && grep -q 'KEEP LEGATO_E2E_UDID simulator: legato-pinned U-PIN' "$T/delete.log" \
+[ "$(sort "$STUB_LOG" | tr '\n' ' ')" = 'U-58 U-AF U-KB U-UAT ' ] && check 'delete removes only shut-down stale sims' ok || check 'delete removes only shut-down stale sims' "$(cat "$STUB_LOG")"
+grep -q 'KEEP Booted simulator: Legato Live UAT U-BOOT' "$T/delete.log" && grep -q 'KEEP LEGATO_E2E_UDID simulator: Legato Pinned UAT U-PIN' "$T/delete.log" \
   && check 'booted and LEGATO_E2E_UDID sims are kept with KEEP lines' ok || check 'KEEP lines' "$(cat "$T/delete.log")"
 
 : > "$STUB_LOG"

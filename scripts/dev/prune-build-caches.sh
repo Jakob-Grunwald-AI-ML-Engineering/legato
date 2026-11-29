@@ -12,7 +12,7 @@
 #   - stale $TMPDIR/legato-* dirs (CI-style gate/mac work dirs) and dead $TMPDIR/legato-e2e.* work dirs;
 #     the legato-xcodegen-* tool cache and legato-device-ctl (ctl.sh state) are kept
 #   - ~/Library/Developer/Xcode/DerivedData/Legato* (the IDE's per-checkout copies)
-#   - shut-down CoreSimulator devices named legato* (test leftovers, 2.5-6 GB each) via `simctl delete`. Kept
+#   - shut-down CoreSimulator devices with a case-insensitive legato prefix via `simctl delete`. Kept
 #     with a KEEP line: legato-e2e (ios-sim.sh's reusable simulator), any UDID in LEGATO_E2E_UDID, booted ones.
 #     LEGATO_PRUNE_SIMULATORS=0 skips simulators entirely (for fixture tests); no xcrun means none.
 # Skipped, with a KEEP line: anything locked (.lock owner dir or kernel-held .guard claim), anything
@@ -111,7 +111,8 @@ except Exception:
     sys.exit(0)
 for devices in runtimes:
     for d in devices:
-        if d["name"].startswith("legato") and (d["name"] == "legato-e2e") == (sys.argv[1] == "e2e"):
+        name = d["name"]
+        if name.casefold().startswith("legato") and (name == "legato-e2e") == (sys.argv[1] == "e2e"):
             print("%s\t%s\t%s" % (d["udid"], d["name"], d["state"]))
 ' "${1:-stale}"
 }

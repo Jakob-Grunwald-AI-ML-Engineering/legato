@@ -17,6 +17,8 @@ bash "$ctl" --target mac wait "$id" 10
 
 Use the same target and identity environment for every command. State is isolated by target, device/simulator or Mac root, and bundle identity, even when `LEGATO_STATE` points at one shared scratch parent. IDs include the sending process to avoid collisions between simultaneous clients.
 
+After UAT, shut down simulators you started for the run and stop any test-owned [Mac guest](mac-vm.md#stage-the-candidate-and-hand-off). The [pruning guide](../dev/build-caches.md#pruning) describes when the nightly sweep reclaims shut-down simulators.
+
 | Configuration | Meaning |
 | --- | --- |
 | `LEGATO_DEVICE` | Physical identifier; existing project iPhone by default. |
