@@ -1,11 +1,13 @@
 // Spike (ane-gemma4): Gemma 4 E2B cleanup on Core ML (stateful 3-chunk bundle from CoreML-LLM's converter, built by
 // spikes/ane-gemma4/tools/build_bundle.py). Platform-neutral: Foundation + Core ML only, token IDs in and out, so the
-// same file runs in the Mac CLI (spikes/ane-gemma4/mac-cli) and the iOS Debug bench (LocalCleanupCoreML.swift).
+// same file runs in the Mac CLI (spikes/ane-gemma4/mac-cli) and the iOS Debug bench (LocalCleanupCoreML.swift). The iOS
+// app compiles it only in the pilot's Debug device builds (dev/phone-local-cleanup, never merged).
 //
 // Contract (CoreML-LLM Gemma4StatefulEngine I/O): chunk_1 and chunk_2 own MLState KV caches, chunk_3 is stateless and
 // returns the argmax `token_id`. Each chunk carries an `infer` (T=1) and a `prefill_b<T>` function sharing weights.
 // Two changes for cleanup: the system-prompt prefix is prefilled once and its KV states are copied into fresh states per
 // request (prefix snapshot), and prefill windows start at multiples of T so no window wraps the sliding ring.
+#if os(macOS) || (DEBUG && canImport(llama))
 import CoreML
 import Foundation
 
@@ -31,20 +33,23 @@ public final class Gemma4CoreMLEngine {
         /// MLComputePlan's preferred device per compute op, summed over the three `infer` functions: an estimate of
         /// placement, not observed dispatch.
         public var plannedOps: [String: Int] = [:]
+        /// Per chunk and function: load milliseconds, or the error (a refused `prefill_b<T>` shows why here).
+        public var steps: [String: String] = [:]
         public var fields: [String: Any] {
             ["loadMs": loadMs, "prefixMs": prefixMs, "prefixTokens": prefixTokens, "prefillT": prefillT,
-             "plannedOps": plannedOps]
+             "plannedOps": plannedOps, "steps": steps]
         }
     }
 
     public enum Failure: Error, CustomStringConvertible {
-        case missing(String), shape(String), notLoaded, tooLong(Int)
+        case missing(String), shape(String), notLoaded, tooLong(Int), load(String)
         public var description: String {
             switch self {
             case .missing(let what): "missing \(what)"
             case .shape(let what): "unexpected shape: \(what)"
             case .notLoaded: "not loaded"
             case .tooLong(let n): "\(n) tokens do not fit the context"
+            case .load(let what): "load failed: \(what)"
             }
         }
     }
@@ -72,22 +77,46 @@ public final class Gemma4CoreMLEngine {
 
     /// Loads the three chunks (both functions) with `units`. Call in the foreground: the first load on a device
     /// compiles for the Neural Engine and can take minutes.
-    public func load(directory: URL, units: MLComputeUnits = .cpuAndNeuralEngine, prefillT wanted: Int = 8) throws -> LoadReport {
+    /// `headUnits` overrides the units of chunk_3 (the stateless head with the LM head).
+    public func load(directory: URL, units: MLComputeUnits = .cpuAndNeuralEngine, headUnits: MLComputeUnits? = nil,
+                     prefillT wanted: Int = 8) throws -> LoadReport {
         let started = Date()
         let data = try Data(contentsOf: directory.appending(path: "model_config.json"))
         cfg = try JSONDecoder().decode(Config.self, from: data)
+        var report = LoadReport()
         func model(_ i: Int, _ function: String) throws -> MLModel {
             let url = directory.appending(path: "chunk_\(i).mlmodelc")
             guard FileManager.default.fileExists(atPath: url.path) else { throw Failure.missing(url.lastPathComponent) }
             let configuration = MLModelConfiguration()
-            configuration.computeUnits = units
+            configuration.computeUnits = i == 3 ? headUnits ?? units : units
             configuration.functionName = function
-            return try MLModel(contentsOf: url, configuration: configuration)
+            let key = "chunk_\(i)/\(function)", t0 = Date()
+            do {
+                let loaded = try MLModel(contentsOf: url, configuration: configuration)
+                report.steps[key] = "ok \(Int(Date().timeIntervalSince(t0) * 1000)) ms"
+                return loaded
+            } catch {
+                report.steps[key] = "\(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(error.localizedDescription)"
+                // iOS 26 refused chunk_3's `infer` by name ("functionName must be nil unless ML Program"); `infer` is
+                // the default function, so load it unnamed.
+                guard function == "infer" else { throw Failure.load("\(key): \(error.localizedDescription)") }
+                configuration.functionName = nil
+                let t1 = Date()
+                do {
+                    let loaded = try MLModel(contentsOf: url, configuration: configuration)
+                    report.steps[key + "(default)"] = "ok \(Int(Date().timeIntervalSince(t1) * 1000)) ms"
+                    return loaded
+                } catch {
+                    report.steps[key + "(default)"] = "\(Int(Date().timeIntervalSince(t1) * 1000)) ms: \(error.localizedDescription)"
+                    throw Failure.load("\(key): \(error.localizedDescription)")
+                }
+            }
         }
         infer = try (1...3).map { try model($0, "infer") }
         prefill = []
         prefillT = 1
-        if wanted > 1, let models = try? (1...3).map({ try model($0, "prefill_b\(wanted)") }) {
+        // chunk_3 holds no state: prefill needs only chunks 1–2 (chunk_3 runs for the last prompt token, at T = 1).
+        if wanted > 1, let models = try? (1...2).map({ try model($0, "prefill_b\(wanted)") }) {
             prefill = models
             prefillT = wanted
         }
@@ -101,7 +130,6 @@ public final class Gemma4CoreMLEngine {
         cosS = try mapped("cos_sliding.npy"); sinS = try mapped("sin_sliding.npy")
         cosF = try mapped("cos_full.npy"); sinF = try mapped("sin_full.npy")
         snapshotIDs = []; snapshot = []
-        var report = LoadReport()
         report.loadMs = Date().timeIntervalSince(started) * 1000
         report.prefillT = prefillT
         return report
@@ -153,7 +181,7 @@ public final class Gemma4CoreMLEngine {
         let started = Date()
         let aligned = Array(prefix.prefix((prefix.count / prefillT) * prefillT))
         let states = newStates()
-        _ = try run(aligned, from: 0, states: states)
+        _ = try run(aligned, from: 0, states: states, head: false)
         snapshot = states.map { state in
             var saved: [String: Data] = [:]
             for name in Self.stateNames {
@@ -225,17 +253,20 @@ public final class Gemma4CoreMLEngine {
     }
 
     /// Prefills ids[from...] at positions from...; returns the prediction after the last token.
-    private func run(_ ids: [Int32], from: Int, states: [MLState], shouldStop: () -> Bool = { false }) throws -> Int32 {
+    /// Windows of T stop before the last token, which always runs at T = 1 with chunk_3 (`head`); earlier positions only
+    /// fill the KV states (chunks 1–2).
+    private func run(_ ids: [Int32], from: Int, states: [MLState], head: Bool = true,
+                     shouldStop: () -> Bool = { false }) throws -> Int32 {
         var position = from
         var predicted: Int32 = 0
-        while prefillT > 1, position % prefillT == 0, position + prefillT <= ids.count {
+        while prefillT > 1, position % prefillT == 0, position + prefillT < ids.count + (head ? 0 : 1) {
             if shouldStop() { throw CancellationError() }
-            predicted = try step(Array(ids[position..<(position + prefillT)]), at: position, states: states)
+            _ = try step(Array(ids[position..<(position + prefillT)]), at: position, states: states, head: false)
             position += prefillT
         }
         while position < ids.count {
             if shouldStop() { throw CancellationError() }
-            predicted = try step([ids[position]], at: position, states: states)
+            predicted = try step([ids[position]], at: position, states: states, head: head && position == ids.count - 1)
             position += 1
         }
         return predicted
@@ -243,7 +274,7 @@ public final class Gemma4CoreMLEngine {
 
     // MARK: One forward pass (T = 1 or prefillT)
 
-    private func step(_ tokens: [Int32], at start: Int, states: [MLState]) throws -> Int32 {
+    private func step(_ tokens: [Int32], at start: Int, states: [MLState], head: Bool = true) throws -> Int32 {
         let T = tokens.count
         let models = T == 1 ? infer : prefill
         let H = cfg.hidden_size, PL = cfg.num_layers * cfg.per_layer_dim, ctx = cfg.context_length, W = cfg.sliding_window
@@ -289,11 +320,12 @@ public final class Gemma4CoreMLEngine {
         in2["current_pos"] = .init(multiArray: position)
         in2["ring_pos"] = .init(multiArray: ring)
         let out2 = try models[1].prediction(from: MLDictionaryFeatureProvider(dictionary: in2), using: states[1])
+        guard head else { return 0 }
         var in3 = common
         in3["hidden_states"] = out2.featureValue(for: "hidden_states_out")
         in3["per_layer_combined"] = plc
         for name in ["kv13_k", "kv13_v", "kv14_k", "kv14_v"] { in3[name] = out2.featureValue(for: name) }
-        let out3 = try models[2].prediction(from: MLDictionaryFeatureProvider(dictionary: in3))
+        let out3 = try infer[2].prediction(from: MLDictionaryFeatureProvider(dictionary: in3))
         guard let id = out3.featureValue(for: "token_id")?.multiArrayValue else { throw Failure.shape("token_id") }
         return id[0].int32Value
     }
@@ -322,3 +354,4 @@ public final class Gemma4CoreMLEngine {
         return array
     }
 }
+#endif

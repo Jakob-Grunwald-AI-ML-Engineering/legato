@@ -43,24 +43,27 @@ and accepts palettized (LUT) ones, so the Mac numbers use `lut8u`.
   records greedy continuations; `tools/coreml_runner.py parity` compares teacher-forced top-1 and greedy exact match.
 - Quality: `tools/coreml_runner.py serve --bundle B --log L` is an OpenAI-compatible endpoint; run cleanup-eval's `chat`
   engine against it with `--prompt compact`.
-- Latency through the phone's Swift code: `mac-cli/main.swift` + `phone/Gemma4CoreMLEngine.swift`
-  (`xcrun swiftc -O -o $S/bin/ane-gemma4-bench phone/Gemma4CoreMLEngine.swift mac-cli/main.swift`), fed by
-  `tools/make_requests.py`.
+- Latency through the phone's Swift code: `mac-cli/main.swift` + `Apps/iOS/App/Debug/Gemma4CoreMLEngine.swift`
+  (`xcrun swiftc -O -o $S/bin/ane-gemma4-bench ../../Apps/iOS/App/Debug/Gemma4CoreMLEngine.swift mac-cli/main.swift`),
+  fed by `tools/make_requests.py`.
 
-## Phone measurement (prepared, not run)
+## Phone measurement
 
-`phone/Gemma4CoreMLEngine.swift` and `phone/LocalCleanupCoreML.swift` drop into `Apps/iOS/App/Debug/` of the
-`dev/phone-local-cleanup` composition (the llama.cpp pilot's Debug bridge), with `LocalCleanupCoreML.register(harness)`
-beside `LocalCleanupBench.register(harness)`. Tokenization uses the pilot GGUF's vocabulary (`vocab_only`).
+`Apps/iOS/App/Debug/Gemma4CoreMLEngine.swift` (the engine) and `LocalCleanupCoreML.swift` (bridge commands, registered
+beside `LocalCleanupBench` in `DebugBridge.swift`) compile into the `dev/phone-local-cleanup` Debug device build only
+(`DEBUG && canImport(llama)`). Tokenization uses the pilot GGUF's vocabulary (`vocab_only`).
 
 1. Copy the bundle to the app's data container (about 5 GB):
    `xcrun devicectl device copy to --device <udid> --domain-type appDataContainer --domain-identifier de.gruenwald.legato --source $S/bundles/gemma4-e2b-n1000-lut8u --destination Library/LocalCleanup/coreml/gemma4-e2b-n1000-lut8u`.
-   The bundle's sidecars are symlinks only if built with `SIDECARS`; copy a resolved tree (`rsync -aL`).
-2. Foreground load: with Legato in front, `id=$(ctl.sh send ane-cleanup-load)`, `ctl.sh wait $id 600`
-   (first load compiles for the ANE; logs `loadMs`, prefix prime, `plannedOps`, memory).
+   The bundle's sidecars are symlinks only if built with `SIDECARS`; copy a resolved tree (`rsync -aL`). Copying entry
+   by entry (chunks, then sidecars) lets a dropped copy retry one entry; `hf_model/` is not needed on the phone.
+2. Foreground load: with Legato in front, `id=$(ctl.sh send ane-cleanup-load gemma4-e2b-n1000-lut8u 8 cpu)`,
+   `ctl.sh wait $id 900` (first load compiles for the ANE; logs `loadMs`, per-chunk `steps`, prefix prime,
+   `plannedOps`, memory). The last argument puts chunk_3 on the CPU: the A19 ANE refuses it. Unload the llama.cpp
+   model first (`local-cleanup-unload`): the two do not fit in the app at once.
 3. Keyboard condition (the one that counts): arm the microphone (`ctl.sh send microphone-arm`), open a text field in
    Safari, switch to the Legato keyboard (`native-control.sh keyboard`), so Legato is in the background and its keyboard
-   in a foreground host. Then `ctl.sh send ane-cleanup-bench keyboard 10` and `ctl.sh wait <id> 600`. Every row records
+   in a foreground host. Then `ctl.sh send ane-cleanup-bench keyboard 12 gap=1500` and `ctl.sh wait <id> 600`. Every row records
    `before.appState` / `after.appState` (expect `background`), thermal state, footprint and peak.
 4. Secondary: Legato alone in the background (Home screen, microphone armed): `ane-cleanup-bench app-bg 10`.
 5. Pull `Library/Caches/ane-cleanup-bench.jsonl` from the App Group (`ctl.sh pull --group Library/Caches/ane-cleanup-bench.jsonl`).

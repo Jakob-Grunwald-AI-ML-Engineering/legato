@@ -1,17 +1,16 @@
 #if DEBUG && canImport(llama)
 // Spike (ane-gemma4), for the dev/phone-local-cleanup composition only (never merged): the same Gemma 4 E2B + n1000
-// cleanup model as the llama.cpp pilot, fused and converted to Core ML, on the Neural Engine. Drop this file and
-// Gemma4CoreMLEngine.swift into Apps/iOS/App/Debug/ and call `LocalCleanupCoreML.register(harness)` next to
-// `LocalCleanupBench.register(harness)` in DebugBridge.swift.
+// cleanup model as the llama.cpp pilot, fused and converted to Core ML, on the Neural Engine (engine:
+// Gemma4CoreMLEngine.swift, registered beside `LocalCleanupBench` in DebugBridge.swift).
 //
 // Files (copied by hand, nothing downloads): the bundle from spikes/ane-gemma4/tools/build_bundle.py in
 // `Library/LocalCleanup/coreml/<variant>/` of the app's data container. Tokenization uses llama.cpp's vocabulary of the
 // pilot's GGUF (`vocab_only`, no weights), which gives the Hugging Face token IDs (checked by the pilot).
 //
 // Bridge commands (results in the App Group's Library/Caches/ane-cleanup-bench.jsonl, numbers and fixture outputs only):
-// - `ane-cleanup-load [variant] [T]`: load (first time: on-device ANE compile) and prefill the system prefix. Run it with
+// - `ane-cleanup-load [variant] [T] [ane|cpu|gpu|all]` (the last: chunk_3's units): load (first time: on-device ANE compile) and prefill the system prefix. Run it with
 //   Legato in the FOREGROUND. Returns at once; `control.done` follows.
-// - `ane-cleanup-bench [label] [limit] [repeat=N]`: the engine alone over `local-cleanup-fixtures.jsonl` (the pilot's
+// - `ane-cleanup-bench [label] [limit] [repeat=N] [gap=ms]`: the engine alone over `local-cleanup-fixtures.jsonl` (the pilot's
 //   fixtures), each call logged with app state, thermal state and memory. Never loads: a bench without a loaded model
 //   fails (cold background loads are out of scope). Returns at once; `control.done` follows.
 // - `ane-cleanup-unload`, `ane-cleanup-state`.
@@ -43,9 +42,9 @@ final class CoreMLCleanupEngine: @unchecked Sendable {
 
     var isLoaded: Bool { queue.sync { engine.isLoaded } }
 
-    func load(variant: String, prefillT: Int, system: String) async throws -> [String: Any] {
+    func load(variant: String, prefillT: Int, headUnits: MLComputeUnits?, system: String) async throws -> [String: Any] {
         let directory = Self.directory(variant)
-        var fields: [String: Any] = try await run { [self] in
+        let loaded = try await run { [self] in
             engine.unload()
             if vocab == nil {
                 // Any pilot GGUF carries the same vocabulary; vocab_only reads no weights.
@@ -58,15 +57,16 @@ final class CoreMLCleanupEngine: @unchecked Sendable {
                 vocabModel = model
                 vocab = llama_model_get_vocab(model)
             }
-            var report = try engine.load(directory: directory, units: .cpuAndNeuralEngine, prefillT: prefillT)
+            var report = try engine.load(directory: directory, units: .cpuAndNeuralEngine, headUnits: headUnits, prefillT: prefillT)
             let prefix = sharedPrefix(GemmaChat.render(system: system, user: "A"), GemmaChat.render(system: system, user: "B"))
             let primed = try engine.prime(prefix: prefix)
             report.prefixTokens = primed.tokens
             report.prefixMs = primed.ms
             self.report = report
             self.variant = variant
-            return report.fields
+            return report
         }
+        var fields = loaded.fields
         fields["plannedOps"] = await Gemma4CoreMLEngine.plannedOps(directory: directory)
         return fields
     }
@@ -127,22 +127,30 @@ final class CoreMLCleanupEngine: @unchecked Sendable {
         harness.register("ane-cleanup-load") { command in
             let variant = command.args.first ?? defaultVariant
             let prefillT = command.args.count >= 2 ? Int(command.args[1]) ?? 8 : 8
+            // Third argument: chunk_3's units, `ane` (default, with the CPU), `cpu` or `gpu` (with the CPU).
+            let head: MLComputeUnits? = switch command.args.count >= 3 ? command.args[2] : "ane" {
+            case "cpu": .cpuOnly
+            case "gpu": .cpuAndGPU
+            case "all": .all
+            default: nil
+            }
             return try harness.acceptOperation(command, reserve: {
                 guard !harness.pendingOperationCommands.contains("ane-cleanup-load"),
                       !harness.pendingOperationCommands.contains("ane-cleanup-bench") else { throw DebugBridge.Usage.busy }
             }) {
-                try await load(variant: variant, prefillT: prefillT)
+                try await load(variant: variant, prefillT: prefillT, headUnits: head)
             }
         }
         harness.register("ane-cleanup-bench") { command in
             let label = command.args.first ?? "bench"
             let limit = command.args.count >= 2 ? Int(command.args[1]) : nil
             let repeats = command.args.first { $0.hasPrefix("repeat=") }.flatMap { Int($0.dropFirst(7)) } ?? 1
+            let gap = command.args.first { $0.hasPrefix("gap=") }.flatMap { Int($0.dropFirst(4)) } ?? 0
             return try harness.acceptOperation(command, reserve: {
                 guard !harness.pendingOperationCommands.contains("ane-cleanup-load"),
                       !harness.pendingOperationCommands.contains("ane-cleanup-bench") else { throw DebugBridge.Usage.busy }
             }) {
-                try await bench(label: label, limit: limit, repeats: max(1, repeats))
+                try await bench(label: label, limit: limit, repeats: max(1, repeats), gapMs: gap)
             }
         }
     }
@@ -153,12 +161,13 @@ final class CoreMLCleanupEngine: @unchecked Sendable {
         return try DictationCleanupPrompt.line(input, context: .init(vocabulary: []), variant: .compact).textReply(.compact).system
     }
 
-    static func load(variant: String, prefillT: Int) async throws -> [String: Any] {
-        var row: [String: Any] = ["event": "load", "variant": variant]
+    static func load(variant: String, prefillT: Int, headUnits: MLComputeUnits?) async throws -> [String: Any] {
+        var row: [String: Any] = ["event": "load", "variant": variant, "prefillTWanted": prefillT,
+                                  "headUnits": headUnits.map { ["cpu", "gpu", "all", "ane"][min(3, $0.rawValue)] } ?? "ane"]
         row.merge(context()) { a, _ in a }
         let started = Date()
         do {
-            let fields = try await CoreMLCleanupEngine.shared.load(variant: variant, prefillT: prefillT, system: try system())
+            let fields = try await CoreMLCleanupEngine.shared.load(variant: variant, prefillT: prefillT, headUnits: headUnits, system: try system())
             row.merge(fields) { _, b in b }
             row["wallMs"] = Date().timeIntervalSince(started) * 1000
         } catch {
@@ -170,7 +179,7 @@ final class CoreMLCleanupEngine: @unchecked Sendable {
         return row
     }
 
-    static func bench(label: String, limit: Int?, repeats: Int) async throws -> [String: Any] {
+    static func bench(label: String, limit: Int?, repeats: Int, gapMs: Int = 0) async throws -> [String: Any] {
         guard CoreMLCleanupEngine.shared.isLoaded else { throw LocalCleanupFailure.notLoaded }
         let data = try Data(contentsOf: DebugBridge.root.appending(path: "local-cleanup-fixtures.jsonl"))
         var fixtures = try String(decoding: data, as: UTF8.self).split(separator: "\n").map {
@@ -181,6 +190,8 @@ final class CoreMLCleanupEngine: @unchecked Sendable {
         var states: [String: Int] = [:]
         for round in 0..<repeats {
             for (index, fixture) in fixtures.enumerated() {
+                // The speaker's pause before the next call, as `local-cleanup-run gap=ms`.
+                if gapMs > 0, round > 0 || index > 0 { try? await Task.sleep(for: .milliseconds(gapMs)) }
                 let prompt: DictationCleanupPrompt
                 if fixture.mode == "take" {
                     let input = DictationTakeInput(takeID: "ane-\(fixture.name)", text: fixture.input, vocabulary: fixture.vocabulary)

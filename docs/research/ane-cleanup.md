@@ -306,7 +306,7 @@ Prefer Foundation Models when available for the tested set: it passed 3/3 short 
 
 Question: can the tuned cleanup student (Gemma 4 E2B + the private n1000 LoRA) run on the Neural Engine, and is it faster than llama.cpp on the A19 CPU (line p50 1.3–1.8 s, take p50 5.6–14.6 s, 1.8–2.2 GiB)? Tools, commands and the phone procedure: [spikes/ane-gemma4](../../spikes/ane-gemma4/README.md).
 
-**Convertible, with quality intact; on the Mac it is not fast enough yet.** The converter's one-token-at-a-time prefill is the bottleneck, and the deciding phone measurement is prepared but not run.
+**Convertible, with quality intact, but slower than llama.cpp on the iPhone 17: lines 3.4 s against 1.2 s, takes 11.4 s against 5.0–5.8 s.** The A19 Neural Engine refuses batched prefill and the head chunk, so prefill runs one token at a time and the head runs on the CPU ([phone run](#phone-run-iphone-17-2026-11-29)).
 
 ### Converter
 
@@ -359,12 +359,37 @@ Swift engine (the same file the phone uses), Neural Engine via `.cpuAndNeuralEng
   - Batched prefill of the tokens after the prefix would cut a p50 call to roughly 1.3–1.8 s (estimate). CoreML-LLM's non-stateful layout has batched prefill and `verify_qK` functions that run on the iPhone; wiring them into the prefix-cache path is a separate piece of work.
   - A 4-bit palette, preferably quantization-aware ([WTPieh/gemma-4-E2B-it-ane-qat-coreml](https://huggingface.co/WTPieh/gemma-4-E2B-it-ane-qat-coreml) reports plain 4-bit k-means at 0.67 top-1 against 0.86 with QAT), would bring roughly 30 ms per step.
 
-### Phone run (prepared, not run)
+### Phone run (iPhone 17, 2026-11-29)
 
-[`spikes/ane-gemma4/phone/`](../../spikes/ane-gemma4/phone/) adds Debug bridge commands `ane-cleanup-load` and `ane-cleanup-bench` to the llama.cpp pilot's composition. The run loads in the foreground, then benches about 10 fixture lines and takes.
+iPhone 17 (A19), Debug build of `dev/phone-local-cleanup` with [`LocalCleanupCoreML.swift`](../../Apps/iOS/App/Debug/LocalCleanupCoreML.swift) and the engine in `Apps/iOS/App/Debug/`. The bundle was loaded in the foreground. The calls ran with the Legato keyboard open in a Safari test field, Legato in the background with the microphone armed and no take running. The fixtures are the pilot's 8 lines + 4 takes and its 8-take set, with a 1.5 s gap between calls. The llama.cpp rows ran in the same block, with the recommended setting: Q5_K_M, 4 threads, pre-warm on, draft 4 for takes only.
 
-- **Primary condition:** keyboard dictation, with the Legato keyboard open in a Safari text field and Legato in the background with the microphone armed.
-- **Secondary condition:** Legato alone in the background.
-- **Each call logs:** app state before and after, thermal state, footprint and peak, cached, prefilled and decoded tokens, prefill and first-token time, decode tok/s, and total. The summary has line/take p50 and max, plus cold load and `plannedOps`.
-- **Whether `prefill_b8` compiles on the A19:** the logged prefill T answers it.
-- **Compute unit:** actual dispatch still needs an Instruments trace.
+**What the A19 Neural Engine accepts:**
+
+- `prefill_b8` of the stateful chunk_1 is refused, so prefill runs at T = 1. As on the M1 Pro, Core ML reports the refusal misleadingly (`functionName must be nil unless the model type is ML Program`), and every load spends 5.8–9.5 s on it.
+- chunk_3 (the stateless head with the 262k LM head) fails on the Neural Engine, both by function name and as the default function, although the M1 Pro accepts it. It loads on the CPU (`ane-cleanup-load <variant> 8 cpu`). The GPU is not an option in the background.
+- chunks 1–2 run on the Neural Engine: 27.9 ms per prefilled token.
+- The engine now skips the stateless chunk_3 during prefill and runs it only for the last prompt token.
+
+| keyboard condition | Core ML (chunks 1–2 ANE, head CPU) | llama.cpp Q5_K_M, real path (`local-cleanup-run`) | llama.cpp, engine alone (`local-cleanup-bench`) |
+|---|---|---|---|
+| lines p50 / max (8 × 2 runs) | 3.36 / 6.49 s; 3.47 / 5.69 s | 1.16 / 1.47 s | 1.11 / 1.46 s |
+| takes p50 / max (4 of the mixed set) | 11.28 / 11.68 s; 11.42 / 11.83 s | 5.01 / 6.48 s | 5.28 / 6.79 s |
+| takes p50 / max (8-take set) | 11.77 / 14.63 s | 5.77 / 8.75 s | 5.74 / 9.14 s |
+| prefill | 27.9 ms per token at T = 1 (55–117 tokens after a 440-token cached prefix) | – | – |
+| decode | 10.9 tok/s (92 ms per step: about 28 ms on the ANE, about 64 ms for the head on the CPU) | 22–25 tok/s on lines, 12–24 on takes | same |
+| app footprint while loaded | 217 MiB (948 MiB peak during load; ANE memory not counted) | 2,045 MiB | 2,045 MiB |
+| thermal after each run | nominal (one fair) | nominal | nominal → fair |
+
+- **Lines are slow from the first call after a pause.** The first line after idle took 4.7–6.5 s: its prefill ran at about 87 ms per token.
+- **App-only background:** lines 3.52 / 6.27 s and takes 11.44 / 12.03 s, the same as the keyboard condition.
+- **Loads:**
+  - The first load compiles chunks 1–2 for the Neural Engine.
+  - A load that succeeded: 39.9 s for the chunks plus 12.1 s to prefill the 440-token prefix, and another ~100 s for the `MLComputePlan` diagnostic.
+  - A warm reload: 1.1 s for the three chunks, 5.8 s for the refused `prefill_b8`, and 12.4 s for the prefix.
+- **Outputs:**
+  - They are deterministic across runs.
+  - 13 of 16 fixtures are byte-identical to llama.cpp Q5_K_M's, and the other three differ by a few characters (palettized 8-bit against Q5_K_M).
+  - The guard accepted all of them.
+- **No memory warnings occurred.** However, llama.cpp could not load (`llama_model_load_from_file failed`) while the Core ML model was resident, so only one of the two engines can be held at a time.
+
+**Verdict:** with this converter on the A19, the Neural Engine path is 2–3× slower than llama.cpp on the CPU and no cooler. Even with the head on the ANE (decode about 28–35 ms per step), T = 1 prefill would leave lines at about 2.3 s (estimate). The Neural Engine can only compete with batched prefill, which needs a different conversion: CoreML-LLM's non-stateful layout, or a stateful graph whose batched function the A19 compiler accepts. The head also has to be split so that it compiles for the A19.

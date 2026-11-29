@@ -1,4 +1,4 @@
-// Mac CLI for the phone engine (../phone/Gemma4CoreMLEngine.swift): same Swift code path, headless.
+// Mac CLI for the phone engine (Apps/iOS/App/Debug/Gemma4CoreMLEngine.swift): same Swift code path, headless.
 //
 //   ane-gemma4-bench BUNDLE REQUESTS.jsonl OUT.jsonl [ane|cpu|gpu] [T]
 //
