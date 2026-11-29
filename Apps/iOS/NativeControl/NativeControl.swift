@@ -69,6 +69,8 @@ import XCTest
             app.tabBars.buttons["History"].tap()
             XCTAssertTrue(app.navigationBars["History"].exists)
         case "tree": break
+        // The visible handback: the Home screen (after the microphone is released).
+        case "home": XCUIDevice.shared.press(.home)
         case "keyboard":
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 42, dy: 820)).press(forDuration: 1.2)
             let keyboard = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Legato")).firstMatch
