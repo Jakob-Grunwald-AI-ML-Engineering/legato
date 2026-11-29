@@ -244,6 +244,34 @@ import Testing
         #expect(schedule.intervals.isEmpty && schedule.hint != nil)
     }
 
+    /// A TV's common words count only where they fit the sentence in order, so they barely move its bar.
+    @Test func televisionWordsBarelyFillTheBar() {
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        let tv = words("And now the weather for tonight, with heavy rain expected along the coast and strong winds in the north.")
+        for _ in 0..<3 { say(tv, &schedule, level: 0.08) }
+        #expect((schedule.wordProgress ?? 1) <= 0.15)
+    }
+
+    /// Whispering can stay under the loudness gate for a whole sentence: read by its words, it is still labelled.
+    @Test func aWhisperedSentenceIsLabelledWhenItsWordsWereHeard() {
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        say(words(Self.first), &schedule, level: 0.002)
+        schedule.consume(silence(1))
+        #expect(schedule.stepIndex == 1 && schedule.intervals.count == 1 && schedule.readSentences == [1])
+    }
+
+    /// A slow reader past the sentence's maximum gets no hint while still reading; it comes once they pause.
+    @Test func pastTheMaximumTheHintWaitsForAPause() throws {
+        let all = words(Self.first)
+        var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
+        let maximum = try #require(schedule.currentStep?.maximumSeconds)
+        // Fifteen words (below 80%), one every 1.7 s: past the maximum before the last one.
+        for word in all.prefix(15) { schedule.consume(silence(1.3)); say([word], &schedule) }
+        #expect(schedule.stepElapsed > maximum && schedule.stepIndex == 0 && schedule.hint == nil)
+        schedule.consume(silence(VoiceCaptureSchedule.noisyRoomSettleSeconds))
+        #expect(schedule.hint == .finishWithPause)
+    }
+
     /// The reader reads the next sentence instead: its words never end this one.
     @Test func aWrongSentenceDoesNotEndTheSentence() {
         var schedule = VoiceCaptureSchedule(script: script([reading(Self.first), reading(Self.second)]))
