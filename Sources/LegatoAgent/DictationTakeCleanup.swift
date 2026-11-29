@@ -131,7 +131,7 @@ public struct DictationTakeCleaner: Sendable {
     }
     private func attempt(_ input: DictationTakeInput, seen: Flag, onDelta: @escaping @Sendable (String) async -> Void) async -> Outcome {
         let cleaner = self.cleaner
-        return await Self.timed(timeout: timeout(input.text.count)) {
+        return await Self.timed(timeout: cleaner.boundsItself(input) ? nil : timeout(input.text.count)) {
             var text = ""
             for try await delta in cleaner.cleanTakeStream(input) where !delta.isEmpty {
                 seen.raise(); text += delta
@@ -144,14 +144,15 @@ public struct DictationTakeCleaner: Sendable {
     private enum Outcome: Sendable { case cleaned(String), failed(String), unavailable }
     private func attempt(_ input: DictationTakeInput) async -> Outcome {
         let cleaner = self.cleaner
-        return await Self.timed(timeout: timeout(input.text.count)) { try await cleaner.cleanTake(input) }
+        return await Self.timed(timeout: cleaner.boundsItself(input) ? nil : timeout(input.text.count)) { try await cleaner.cleanTake(input) }
     }
 
     /// A final pass over live text uses its sentence context and one attempt: earlier unit results remain
     /// available on failure. Buffered takes retain their streaming/retry policy above.
     public func cleanRevision(_ input: SentenceCleanupInput) async -> DictationTakeCleanupResult {
         let cleaner = self.cleaner
-        switch await Self.timed(timeout: timeout(input.text.count), operation: { try await cleaner.clean(input).text }) {
+        switch await Self.timed(timeout: cleaner.boundsItself(input) ? nil : timeout(input.text.count),
+                                operation: { try await cleaner.clean(input).text }) {
         case .cleaned(let text):
             let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !text.contains(where: \.isNewline)
             let accepted = empty ? DictationCleanupGuard.acceptsDrop(raw: input.text)
@@ -162,16 +163,19 @@ public struct DictationTakeCleaner: Sendable {
         }
     }
 
-    private static func timed(timeout: Duration, operation: @escaping @Sendable () async throws -> String) async -> Outcome {
+    /// `timeout` nil: the cleaner bounds the call itself (`SentenceCleaning.boundsItself`).
+    private static func timed(timeout: Duration?, operation: @escaping @Sendable () async throws -> String) async -> Outcome {
         await withTaskGroup(of: Outcome.self) { group in
             group.addTask {
                 do { return .cleaned(try await operation()) }
                 catch MessagesStreamError.missingKey { return .unavailable }
                 catch { return .failed("failed") }
             }
-            group.addTask {
-                try? await Task.sleep(for: timeout)
-                return .failed("timeout")
+            if let timeout {
+                group.addTask {
+                    try? await Task.sleep(for: timeout)
+                    return .failed("timeout")
+                }
             }
             let first = await group.next() ?? .failed("failed")
             group.cancelAll()

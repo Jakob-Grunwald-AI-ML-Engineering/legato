@@ -341,6 +341,28 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The text of the speculative request started for the open unit, and the start in progress (`submitLive` waits for it,
     /// so a tap right after the pause finds the request registered).
     @ObservationIgnored private var liveSpeculation: (runID: String, text: String)?
+    /// dev/phone-local-cleanup: true while the Debug-only local pilot cleans. A staged unit of several segments is then cut
+    /// at the segment boundaries that are also boundaries of its sections (`DictationSections`), so each part is cleaned
+    /// and typed as it lands, and a part's sections are the ones a speculative pass over the open unit cleaned ahead
+    /// (`LiveDictationRun.sectionUnit`). Always false otherwise.
+    @ObservationIgnored public var sectionsLiveUnits: @MainActor () -> Bool = { false }
+
+    /// The segments (indices into `finals`, after the first) where a unit of these segment texts may be cut so that every
+    /// part holds whole sections of the joined text. Empty when the joined text's words do not line up with the segments.
+    nonisolated static func sectionCuts(_ finals: [String]) -> [Int] {
+        let counts = finals.map { $0.split(whereSeparator: \.isWhitespace).count }
+        let sections = DictationSections.split(LiveSegment.joined(finals)).map { $0.text.split(whereSeparator: \.isWhitespace).count }
+        guard counts.reduce(0, +) == sections.reduce(0, +) else { return [] }
+        var ends = Set<Int>(), words = 0
+        for count in sections { words += count; ends.insert(words) }
+        var cuts: [Int] = []
+        words = 0
+        for (index, count) in counts.enumerated().dropLast() {
+            words += count
+            if ends.contains(words) { cuts.append(index + 1) }
+        }
+        return cuts
+    }
     @ObservationIgnored private var speculationStart: Task<Void, Never>?
 
     /// Speculative cleanup (#313, the voice agents' "speculative turn"): at an admitted pause of a manual run the open unit's
@@ -1066,7 +1088,15 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
 
     /// Sends a closed unit (`key`: its last segment) to cleanup, against the text before the run and the units so far.
     private func submitLive(_ unit: String, key sequence: Int, run: LiveDictationRun,
-                            instructions: String? = nil, includePreviousLines: Bool = true) async {
+                            instructions: String? = nil, includePreviousLines: Bool = true, sectioned: Bool = false) async {
+        if !sectioned, instructions == nil, includePreviousLines, sectionsLiveUnits(), var current = liveRun, current.runID == run.runID,
+           !current.isMarkedForPreview(key: sequence), let finals = current.unitFinals(key: sequence),
+           let parts = current.sectionUnit(key: sequence, cutBefore: Self.sectionCuts(finals)) {
+            publishLive(current)
+            diagnostics?("live2.sections", ["run": String(run.runID.prefix(8)), "parts": parts.count, "rawChars": unit.count])
+            for part in parts { await submitLive(part.text, key: part.key, run: current, sectioned: true) }
+            return
+        }
         let id = liveCleanupSequence
         liveCleanupSequence += 1
         liveKeys[id] = (sequence, run.unitRange(key: sequence))

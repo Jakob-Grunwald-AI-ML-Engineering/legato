@@ -314,9 +314,12 @@ public actor DictationCleanupPipeline {
                     return .cleaned(sentence.text, sentence.metrics)
                 } catch { return .failed(Self.describe(error)) }
             }
-            group.addTask {
-                try? await Task.sleep(for: timeout)
-                return .timedOut
+            // A cleaner that bounds itself section by section is never cut off as a whole (the local pilot).
+            if !cleaner.boundsItself(input) {
+                group.addTask {
+                    try? await Task.sleep(for: timeout)
+                    return .timedOut
+                }
             }
             let first = await group.next() ?? .failed("none")
             group.cancelAll()

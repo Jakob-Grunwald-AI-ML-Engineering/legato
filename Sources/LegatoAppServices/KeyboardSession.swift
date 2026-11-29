@@ -525,6 +525,12 @@ import LegatoVocabulary
         if !text.trimmingCharacters(in: .whitespaces).isEmpty { beginDebugTake() }
         dictation.debugTail(text)
     }
+    /// Debug bridge: a pause in speech as the recognizer reports it (an endpoint), without a microphone: a manual run
+    /// cleans its open unit ahead (speculation), as after a real pause.
+    public func debugDictationEndpoint() throws {
+        guard isOpen, gate.surface == .dictation else { throw DebugDictationError.notOnDictationSurface }
+        sink.boundary("endpoint")
+    }
     /// Debug bridge: ends the take as the mic key's stop does (no microphone is involved), so the held take is
     /// cleaned and written now. The next line begins a new take.
     public func debugDictationStop() throws {

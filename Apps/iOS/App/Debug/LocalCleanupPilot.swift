@@ -17,29 +17,21 @@ enum LocalPilotSetting {
         AppGroup.defaults.string(forKey: quantKey).flatMap(LocalCleanupQuant.init(rawValue:)) ?? .default
     }
     /// Experiment switches (bridge `local-cleanup-config`): threads and flash attention apply at load; prompt-lookup
-    /// draft lengths and the next-line pre-warm per call. Defaults are the phone measurements of 2026-11-29: 4 threads
-    /// match 6 at less heat; prompt lookup saves takes about 1.5 s on Q6_K but costs lines 60–250 ms, so it drafts for
-    /// takes only; the pre-warm saves lines about 150 ms of prefill.
+    /// draft lengths per call. Defaults are the phone measurements of 2026-11-29: 4 threads match 6 at less heat; prompt
+    /// lookup saves whole takes about 1.5 s on Q6_K but costs lines 60–250 ms. Every call is a line-sized section now, so
+    /// `draft` applies only to the engine bench's take prompts (`local-cleanup-bench`).
     static let threadsKey = "dictation.localCleanup.threads", flashKey = "dictation.localCleanup.flashAttention"
     static let draftKey = "dictation.localCleanup.draft", lineDraftKey = "dictation.localCleanup.lineDraft"
-    static let prewarmKey = "dictation.localCleanup.prewarm"
     static var threads: Int32 { Int32(AppGroup.defaults.object(forKey: threadsKey) as? Int ?? 4) }
     /// -1 auto (llama.cpp decides; phase 1 ran this way), 0 off, 1 on.
     static var flashAttention: Int { AppGroup.defaults.object(forKey: flashKey) as? Int ?? -1 }
-    /// Draft tokens for takes (`draft`) and for lines (`lineDraft`).
+    /// Draft tokens for take prompts (`draft`) and for line prompts (`lineDraft`).
     static var draft: Int { AppGroup.defaults.object(forKey: draftKey) as? Int ?? 4 }
     static var lineDraft: Int { AppGroup.defaults.object(forKey: lineDraftKey) as? Int ?? 0 }
-    static var prewarm: Bool { AppGroup.defaults.object(forKey: prewarmKey) as? Bool ?? true }
     static let ubatchKey = "dictation.localCleanup.ubatch"
     static var ubatch: Int { AppGroup.defaults.object(forKey: ubatchKey) as? Int ?? 512 }
-    /// Seconds a whole take may take with Local selected (bridge `taketimeout=S`); 0 keeps the shipping limit
-    /// (`DictationTakeLimits.timeout`). The pipeline applies it to every take-length call while Local is selected,
-    /// including a staged send's instructions, which still go to Claude.
-    static let takeTimeoutKey = "dictation.localCleanup.takeTimeout"
-    static var takeTimeoutSeconds: Int { AppGroup.defaults.integer(forKey: takeTimeoutKey) }
-    @Sendable static func takeTimeout(characters: Int) -> Duration {
-        isSelected && takeTimeoutSeconds > 0 ? .seconds(takeTimeoutSeconds) : DictationTakeLimits.timeout(characters: characters)
-    }
+    /// How long a call waits for the model to load before it gives up (the load is not counted in a section's timeout).
+    static let loadWait: Duration = .seconds(30)
     static var loadConfig: LocalCleanupLoadConfig { .init(quant: quant, threads: threads, flashAttention: flashAttention, ubatch: ubatch) }
     static func decodeConfig(take: Bool) -> LocalCleanupDecodeConfig { .init(draft: take ? draft : lineDraft) }
     /// The compact system text lines and takes share (no personalization layer): the cached prefix.
@@ -165,8 +157,7 @@ enum LocalPilotSetting {
 
     var state: [String: Any] {
         ["selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft,
-         "lineDraft": LocalPilotSetting.lineDraft,
-         "prewarm": LocalPilotSetting.prewarm, "takeTimeoutS": LocalPilotSetting.takeTimeoutSeconds,
+         "lineDraft": LocalPilotSetting.lineDraft, "flow": "sections",
          "loaded": engine.loadedConfig?.label ?? "none", "loading": loading?.config.label ?? "none",
          "armed": microphone?.isArmed ?? false, "idleUnloadPending": idleUnload != nil, "events": LocalPilotLog.recent(12)]
             .merging(ProcessMemory.snapshot()) { a, _ in a }
@@ -212,9 +203,13 @@ enum LocalPilotLog {
 }
 
 /// The dictation pipeline's cleaner: Claude (`remote`) or, with "Local (pilot)" selected, the local model for dictated
-/// lines and takes. The local prompt is the compact variant exactly as trained (line style, vocabulary only, no personal
-/// layer). A staged send's spoken instructions and the composer's copyedit stay on Claude. Errors propagate, so the
-/// pipeline's timeouts, guards and raw fallback apply unchanged.
+/// lines, units and takes. The local model was trained on standalone lines of at most 25 words with the compact line
+/// prompt and no conversation context, so whatever reaches it is cut into sections (`DictationSections`: whole
+/// sentences, up to about 25 words) and each section is cleaned alone with that prompt: no previous lines, no text
+/// before the cursor, no recent takes; vocabulary terms stay. Sections run in order, each within its own line-sized
+/// timeout; nothing limits the whole (`boundsItself`), so any length is cleaned. A section that fails, times out or is
+/// rejected by the line guard stands as its raw words. A take streams each section as it lands. A staged send's spoken
+/// instructions and the composer's copyedit stay on Claude.
 struct LocalPilotCleaner: SentenceCleaning {
     let remote: any SentenceCleaning
     let personalization: @Sendable (String) async -> CleanupPersonalization
@@ -225,11 +220,14 @@ struct LocalPilotCleaner: SentenceCleaning {
         LocalPilotSetting.isSelected && input.dictation != nil && input.dictation?.instructions == nil && input.writingSettings == nil
     }
 
+    func boundsItself(_ input: SentenceCleanupInput) -> Bool { Self.local(input) || remote.boundsItself(input) }
+    func boundsItself(_ input: DictationTakeInput) -> Bool { LocalPilotSetting.isSelected || remote.boundsItself(input) }
+
     func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
-        Self.local(input) ? try await cleanLocally(input, preview: nil) : try await remote.clean(input)
+        Self.local(input) ? try await cleanLocally(input) : try await remote.clean(input)
     }
     func clean(_ input: SentenceCleanupInput, preview: @escaping @Sendable (String) async -> Void) async throws -> ValidatedSentence {
-        Self.local(input) ? try await cleanLocally(input, preview: preview) : try await remote.clean(input, preview: preview)
+        Self.local(input) ? try await cleanLocally(input) : try await remote.clean(input, preview: preview)
     }
     func warmDictation(_ style: DictationCleanupStyle) async {
         if LocalPilotSetting.isSelected { await LocalPilot.shared.preload(reason: "warm") } else { await remote.warmDictation(style) }
@@ -253,86 +251,105 @@ struct LocalPilotCleaner: SentenceCleaning {
         }
     }
 
+    /// Every section stood as its raw words (`reasons`: why, per section); a caller with a fallback of its own uses it.
+    struct SectionsFailed: Error, CustomStringConvertible {
+        var reasons: [String]
+        var description: String { "sections(\(reasons.joined(separator: ",")))" }
+    }
+
     private func terms(_ text: String, warming: Bool, fallback: [String]) async -> [String] {
         let selected = await DictationCleanupPrompt.personalization(text: text, vocabulary: fallback, warming: warming, using: personalization)
         return Array(selected.vocabulary.prefix(Self.maxTerms))
     }
 
-    private func cleanLocally(_ input: SentenceCleanupInput, preview: (@Sendable (String) async -> Void)?) async throws -> ValidatedSentence {
-        try Task.checkCancellation()
-        let wholeDraft = input.dictation?.style == .send && preview != nil
-        try DictationCleanupValidation.checkLine(input, wholeDraft: wholeDraft)
-        let vocabulary = await terms(input.text, warming: input.sentenceID == "warm", fallback: input.vocabulary)
-        let dictation = input.dictation ?? .init()
-        let line = SentenceCleanupInput(sentenceID: input.sentenceID, sequence: input.sequence, text: input.text, vocabulary: vocabulary,
-                                        dictation: .init(previousLines: dictation.previousLines, textBeforeCursor: dictation.textBeforeCursor,
-                                                         style: .line))
-        let prompt = try DictationCleanupPrompt.line(line, context: .init(vocabulary: vocabulary), variant: .compact).textReply(.compact)
-        // Previews reach the pipeline in order (the newest when it falls behind), all before the result.
-        var continuation: AsyncStream<String>.Continuation?
-        var consumer: Task<Void, Never>?
-        var onText: (@Sendable (String) -> Void)?
-        if let preview {
-            let (stream, sink) = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            continuation = sink
-            consumer = Task { for await text in stream { await preview(text) } }
-            onText = { @Sendable text in sink.yield(text) }
-        }
-        let generated: (String, LocalCleanupTiming)
-        do {
-            generated = try await generate(prompt, kind: "line", characters: input.text.count, onText: onText)
-            continuation?.finish()
-            await consumer?.value
-        } catch {
-            continuation?.finish(); consumer?.cancel()
-            throw error
-        }
-        let text = try DictationCleanupValidation.lineText(generated.0, for: input, wholeDraft: wholeDraft)
-        if LocalPilotSetting.prewarm { Self.prewarmNextLine(after: line, cleaned: text) }
-        return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: text, metrics: Self.metrics(generated.1))
+    /// A unit or line (any length): its sections cleaned in order and joined. Throws only when no section was cleaned, so
+    /// the pipeline's raw fallback and its reason apply as before.
+    private func cleanLocally(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+        guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SentenceCleanupError.invalidInput }
+        let (pieces, timings) = try await sectioned(input.text, warming: input.sentenceID == "warm", vocabulary: input.vocabulary,
+                                                    kind: "line", turn: input.sequence, landed: nil)
+        guard pieces.contains(where: { $0.fallback == nil }) else { throw SectionsFailed(reasons: pieces.compactMap(\.fallback)) }
+        return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: DictationSections.join(pieces),
+                     metrics: Self.metrics(timings))
     }
 
-    /// The next line of this take will carry the last two cleaned lines as `previousLines` (the pipeline's rule), and its
-    /// JSON starts with them (sorted keys): put the system text and those lines into the cache while the speaker talks,
-    /// so the next call prefills only its own fields. A wrong guess costs nothing but idle time.
-    private static func prewarmNextLine(after line: SentenceCleanupInput, cleaned: String) {
-        let previous = Array(((line.dictation?.previousLines ?? []) + [cleaned]).filter { !$0.isEmpty }.suffix(2))
-        func user(_ id: String) -> String? {
-            let next = SentenceCleanupInput(sentenceID: id, sequence: line.sequence + 1, text: "x", vocabulary: [],
-                                            dictation: .init(previousLines: previous, style: .line))
-            return try? DictationCleanupPrompt.line(next, context: .init(vocabulary: []), variant: .compact).textReply(.compact).user
-        }
-        guard let a = user("A"), let b = user("B") else { return }
-        LocalCleanupLlama.shared.prewarm(system: LocalPilotSetting.system, userA: a, userB: b)
-    }
-
+    /// A take (any length): each section is streamed (`onDelta`) as soon as it lands, cleaned or raw, so the text
+    /// appears in speaking order without waiting for the whole take.
     private func takeLocally(_ input: DictationTakeInput, onDelta: (@Sendable (String) -> Void)?) async throws -> String {
-        try Task.checkCancellation()
-        try DictationCleanupValidation.checkTake(input)
-        var take = input
-        take.vocabulary = await terms(input.text, warming: input.takeID == "warm", fallback: input.vocabulary)
-        let prompt = try DictationCleanupPrompt.take(take, context: .init(vocabulary: take.vocabulary), variant: .compact).textReply(.compact)
-        var onText: (@Sendable (String) -> Void)?
-        if let onDelta {
-            let streamer = TakeStreamer(onDelta: onDelta)
-            onText = { @Sendable text in streamer.push(text) }
+        guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SentenceCleanupError.invalidInput }
+        let joiner = Mutex(DictationSections.Joiner())
+        let (pieces, _) = try await sectioned(input.text, warming: input.takeID == "warm", vocabulary: input.vocabulary, kind: "take",
+                                              turn: Int.max / 2) { piece in
+            let delta = joiner.withLock { $0.append(piece) }
+            if !delta.isEmpty { onDelta?(delta) }
         }
-        let (output, _) = try await generate(prompt, kind: "take", characters: input.text.count, onText: onText)
-        return try DictationCleanupValidation.takeText(output)
+        let tail = joiner.withLock { $0.finish() }
+        if !tail.isEmpty { onDelta?(tail) }
+        // Streamed raw sections stay: only a take that showed nothing yet can still fall back as a whole.
+        if onDelta == nil, !pieces.contains(where: { $0.fallback == nil }) { throw SectionsFailed(reasons: pieces.compactMap(\.fallback)) }
+        try Task.checkCancellation()
+        return try DictationCleanupValidation.takeText(DictationSections.join(pieces))
     }
 
-    private func generate(_ prompt: DictationCleanupPrompt, kind: String, characters: Int,
-                          onText: (@Sendable (String) -> Void)?) async throws -> (String, LocalCleanupTiming) {
+    /// `turn`: the order among waiting calls (a line's cleanup sequence; takes after lines).
+    private func sectioned(_ text: String, warming: Bool, vocabulary: [String], kind: String, turn: Int,
+                           landed: (@Sendable (DictationSections.Piece) async -> Void)?)
+        async throws -> ([DictationSections.Piece], [LocalCleanupTiming]) {
+        // One call at a time, earliest dictation first: a section's time starts when it runs, not while it queues.
+        try await LocalTurns.shared.acquire(turn)
+        defer { LocalTurns.shared.release() }
+        try Task.checkCancellation()
+        let started = Date()
+        // The model loads when the microphone arms; a call that finds it loading waits for that (not a section's time).
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await LocalPilot.shared.ensureLoaded() }
+            group.addTask { try await Task.sleep(for: LocalPilotSetting.loadWait); throw LocalCleanupFailure.notLoaded }
+            defer { group.cancelAll() }
+            try await group.next()
+        }
+        let sections = DictationSections.split(text)
+        let timings = Mutex<[LocalCleanupTiming]>([])
+        let pieces = await DictationSections.clean(sections, clean: { _, section in
+            let terms = await terms(section, warming: warming, fallback: vocabulary)
+            let line = DictationSections.lineInput(section, vocabulary: terms)
+            let prompt = try DictationCleanupPrompt.line(line, context: .init(vocabulary: terms), variant: .compact).textReply(.compact)
+            let (output, timing) = try await Self.generate(prompt, kind: kind, characters: section.count)
+            if let timing { timings.withLock { $0.append(timing) } }
+            return try DictationCleanupValidation.lineText(output, for: line, wholeDraft: false)
+        }, landed: { piece in
+            LocalPilotLog.record("section", ["kind": kind, "index": piece.index, "count": sections.count,
+                                             "words": piece.section.text.split(whereSeparator: \.isWhitespace).count,
+                                             "status": piece.fallback ?? "cleaned", "ms": piece.milliseconds,
+                                             "sinceStartMs": Date().timeIntervalSince(started) * 1000])
+            await landed?(piece)
+        })
+        return (pieces, timings.withLock { $0 })
+    }
+
+    /// Recent section results by prompt: the same section with the same terms is the same greedy reply, so a tap after a
+    /// speculative pass (or a take after its units) reuses what is already cleaned. Nil timing: from memory.
+    private static let memo = Mutex<[(key: String, text: String)]>([])
+    private static let memoSize = 64
+
+    private static func generate(_ prompt: DictationCleanupPrompt, kind: String, characters: Int) async throws -> (String, LocalCleanupTiming?) {
+        let key = (LocalCleanupLlama.shared.loadedConfig?.label ?? "") + "\n" + prompt.user
+        if let hit = memo.withLock({ $0.last { $0.key == key }?.text }) {
+            LocalPilotLog.record("memo", ["kind": kind, "characters": characters])
+            return (hit, nil)
+        }
         let started = Date()
         do {
-            try await LocalPilot.shared.ensureLoaded()
             let result = try await LocalCleanupLlama.shared.generate(system: prompt.system, user: prompt.user,
                                                                      maxTokens: DictationTakeLimits.maxTokens(characters: characters),
-                                                                     options: LocalPilotSetting.decodeConfig(take: kind == "take"), onText: onText)
+                                                                     options: LocalPilotSetting.decodeConfig(take: false))
             var row = result.timing.fields
             row["kind"] = kind; row["characters"] = characters; row["callMs"] = Date().timeIntervalSince(started) * 1000
             LocalPilotLog.record("call", row)
-            return result
+            memo.withLock { memo in
+                memo.append((key, result.text))
+                if memo.count > memoSize { memo.removeFirst(memo.count - memoSize) }
+            }
+            return (result.text, result.timing)
         } catch {
             LocalPilotLog.record("callFailed", ["kind": kind, "characters": characters, "error": String(describing: error),
                                                 "callMs": Date().timeIntervalSince(started) * 1000])
@@ -340,29 +357,50 @@ struct LocalPilotCleaner: SentenceCleaning {
         }
     }
 
-    private static func metrics(_ timing: LocalCleanupTiming) -> CleanupMetrics {
-        .init(model: "local-\(timing.quant)", firstTextMs: Int(timing.firstTokenMs), totalMs: Int(timing.totalMs),
-              inputTokens: timing.promptTokens, outputTokens: timing.decodeTokens, cacheReadTokens: timing.cachedTokens)
+    private static func metrics(_ timings: [LocalCleanupTiming]) -> CleanupMetrics? {
+        guard let first = timings.first else { return nil }
+        return .init(model: "local-\(first.quant)", firstTextMs: Int(first.firstTokenMs), totalMs: Int(timings.reduce(0) { $0 + $1.totalMs }),
+                     inputTokens: timings.reduce(0) { $0 + $1.promptTokens }, outputTokens: timings.reduce(0) { $0 + $1.decodeTokens },
+                     cacheReadTokens: timings.reduce(0) { $0 + $1.cachedTokens })
     }
 }
 
-/// Turns the engine's growing reply into deltas whose concatenation is the trimmed reply (as Claude's take stream does).
-private final class TakeStreamer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var trimmer = StreamTrimmer()
-    private var emitted = 0
-    private let onDelta: @Sendable (String) -> Void
-    init(onDelta: @escaping @Sendable (String) -> Void) { self.onDelta = onDelta }
-    func push(_ text: String) {
-        let delta: String = lock.withLock {
-            let scalars = text.unicodeScalars
-            guard scalars.count > emitted else { return "" }
-            var fresh = String.UnicodeScalarView()
-            fresh.append(contentsOf: scalars.dropFirst(emitted))
-            emitted = scalars.count
-            return trimmer.push(String(fresh))
+/// Local cleanup calls take turns on the single engine: one at a time, the waiting call with the smallest turn next (the
+/// live pipeline sends up to four units at once; the earliest must be cleaned first), ties in arrival order.
+final class LocalTurns: Sendable {
+    static let shared = LocalTurns()
+    private struct Waiter { let turn: Int, order: Int, id: UUID; let continuation: CheckedContinuation<Void, any Error> }
+    private struct State { var busy = false; var order = 0; var waiters: [Waiter] = [] }
+    private let state = Mutex(State())
+
+    func acquire(_ turn: Int) async throws {
+        try Task.checkCancellation()
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let now: Bool = state.withLock { state in
+                    if !state.busy { state.busy = true; return true }
+                    state.order += 1
+                    state.waiters.append(Waiter(turn: turn, order: state.order, id: id, continuation: continuation))
+                    return false
+                }
+                if now { continuation.resume() }
+            }
+        } onCancel: {
+            let waiter = state.withLock { state -> Waiter? in
+                state.waiters.firstIndex { $0.id == id }.map { state.waiters.remove(at: $0) }
+            }
+            waiter?.continuation.resume(throwing: CancellationError())
         }
-        if !delta.isEmpty { onDelta(delta) }
+    }
+
+    func release() {
+        let next = state.withLock { state -> Waiter? in
+            guard let index = state.waiters.indices.min(by: { (state.waiters[$0].turn, state.waiters[$0].order) < (state.waiters[$1].turn, state.waiters[$1].order) })
+            else { state.busy = false; return nil }
+            return state.waiters.remove(at: index)
+        }
+        next?.continuation.resume()
     }
 }
 #endif

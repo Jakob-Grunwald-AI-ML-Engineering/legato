@@ -66,6 +66,11 @@ import UIKit
             try AppController.shared.keyboardSession.debugDictationTail(command.args.first ?? "")
             return AppController.shared.microphone.debugState
         }
+        // A pause in speech (the recognizer's endpoint), no microphone: a manual run cleans its open unit ahead.
+        harness.register("dictation-debug-endpoint") { _ in
+            try AppController.shared.keyboardSession.debugDictationEndpoint()
+            return AppController.shared.dictation.takeState
+        }
         // Ends the take as the keyboard's mic key does (no microphone): the held take is cleaned and typed now.
         harness.register("dictation-debug-stop") { _ in
             harness.cancelOperations(commands: ["dictation-debug-replay"])

@@ -464,3 +464,11 @@ private actor TakeHistory: HistoryStore {
     }
     #endif
 }
+
+/// The local pilot cuts a sent unit only where a segment boundary is also a section boundary.
+@Test func aUnitIsCutOnlyAtSegmentBoundariesThatEndASection() {
+    let finals = ["We met at the harbour today.", "The boat looks fine.", "The engine needs a new impeller before we leave next week.",
+                  "Can you order one from the chandlery?", "Thanks a lot."]
+    #expect(DictationPipeline.sectionCuts(finals) == [3])
+    #expect(DictationPipeline.sectionCuts(["Short one."]) == [])
+}

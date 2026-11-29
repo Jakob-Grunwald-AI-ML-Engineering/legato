@@ -24,7 +24,7 @@ struct LocalCleanupDecodeConfig: Sendable {
 
 /// llama.cpp with the CPU as its only device (no Metal, so nothing is submitted to the GPU in the background): the
 /// GGUF base (memory-mapped) plus the LoRA adapter at scale 1. One serial queue owns the model; the main thread never
-/// waits on it. The KV cache keeps the tokens of the last request (or a pre-warmed prefix), and the next one reuses
+/// waits on it. The KV cache keeps the tokens of the last request (or the prefix the load put there), and the next one reuses
 /// their longest common prefix, so the 440-token system prompt is prefilled once per load.
 final class LocalCleanupLlama: @unchecked Sendable {
     static let shared = LocalCleanupLlama()
@@ -57,8 +57,6 @@ final class LocalCleanupLlama: @unchecked Sendable {
     /// The configuration the app wants: a queued load of another one (or after `unloadNow`) is skipped, whatever order
     /// the requests reach the queue in.
     private let wanted = Mutex<LocalCleanupLoadConfig?>(nil)
-    /// Generations waiting for the queue: a pre-warm gives way to them.
-    private let waiting = Atomic(0)
 
     private func run<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
@@ -179,13 +177,11 @@ final class LocalCleanupLlama: @unchecked Sendable {
     }
 
     /// Appends `tokens` to the KV cache in batches of `chunk`; `cached` always says what the cache holds.
-    /// `yieldTo` stops early (without error) when it returns true between chunks.
-    private func decode(_ tokens: [llama_token], cancel: LocalCleanupCancel?, chunk: Int = 512, yieldTo: (() -> Bool)? = nil) throws {
+    private func decode(_ tokens: [llama_token], cancel: LocalCleanupCancel?, chunk: Int = 512) throws {
         guard let context else { throw LocalCleanupFailure.notLoaded }
         var start = 0
         while start < tokens.count {
             if cancel?.isCancelled == true { throw CancellationError() }
-            if yieldTo?() == true { return }
             let end = min(tokens.count, start + chunk)
             var part = Array(tokens[start..<end])
             let result = part.withUnsafeMutableBufferPointer { llama_decode(context, llama_batch_get_one($0.baseAddress, Int32($0.count))) }
@@ -267,30 +263,11 @@ final class LocalCleanupLlama: @unchecked Sendable {
                   onText: (@Sendable (String) -> Void)? = nil) async throws -> (text: String, timing: LocalCleanupTiming) {
         let cancel = LocalCleanupCancel()
         let enqueued = Date()
-        waiting.add(1, ordering: .relaxed)
         return try await awaitCancellable(onCancel: { cancel.cancel() }) { [self] in
             try await run { [self] in
-                waiting.subtract(1, ordering: .relaxed)
-                return try generateOnQueue(system: system, user: user, maxTokens: maxTokens, options: options, cancel: cancel,
+                try generateOnQueue(system: system, user: user, maxTokens: maxTokens, options: options, cancel: cancel,
                                            enqueued: enqueued, onText: onText)
             }
-        }
-    }
-
-    /// Extends the cache to the prefix two renders share (the next request's predictable start, such as the system text
-    /// and the previous lines), in small batches that give way as soon as a generation is waiting.
-    func prewarm(system: String, userA: String, userB: String) {
-        queue.async { [self] in
-            guard context != nil, waiting.load(ordering: .relaxed) == 0 else { return }
-            let started = Date()
-            let prefix = sharedPrefix(GemmaChat.render(system: system, user: userA), GemmaChat.render(system: system, user: userB))
-            let keep = zip(cached, prefix).prefix { $0 == $1 }.count
-            guard keep < prefix.count else { return }
-            truncate(to: keep)
-            let before = cached.count
-            try? decode(Array(prefix[cached.count...]), cancel: nil, chunk: 32) { self.waiting.load(ordering: .relaxed) > 0 }
-            LocalPilotLog.record("prewarm", ["tokens": cached.count - before, "kept": keep, "target": prefix.count,
-                                             "ms": Date().timeIntervalSince(started) * 1000])
         }
     }
 

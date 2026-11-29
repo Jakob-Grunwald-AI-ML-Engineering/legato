@@ -563,6 +563,33 @@ public struct LiveDictationRun: Sendable, Equatable {
         return true
     }
 
+    /// The segment texts of the unit `key` belongs to, in order.
+    public func unitFinals(key: Int) -> [String]? { unitIndex(ofKey: key).map { finals[units[$0]].map(\.text) } }
+
+    /// Debug-only local cleanup pilot (`DictationPipeline.sectionsLiveUnits`): cuts the closed unit `key` belongs to, not yet
+    /// cleaned, ready, discarded or in a preview, before the given segments (positions within the unit, as `unitFinals`
+    /// lists them), so each part is cleaned and typed as it lands, in order. Returns the parts as (key of its last segment,
+    /// raw text), or nil when the unit stays as it is. Nothing is shown differently by the cut.
+    public mutating func sectionUnit(key: Int, cutBefore positions: [Int]) -> [(key: Int, text: String)]? {
+        guard staged, let unit = unitIndex(ofKey: key), !(openUnit && unit == units.count - 1),
+              cleaned[unit] == nil, !ready.contains(unit), !discarded.contains(unit), previewCompositions[units[unit].lowerBound] == nil
+        else { return nil }
+        let range = units[unit]
+        let cuts = Set(positions).map { range.lowerBound + $0 }.filter { $0 > range.lowerBound && $0 < range.upperBound }.sorted()
+        guard !cuts.isEmpty else { return nil }
+        let bounds = [range.lowerBound] + cuts + [range.upperBound]
+        let groups = zip(bounds, bounds.dropFirst()).map { $0..<$1 }
+        let parts = groups.map { group in (keys.filter { $0.value == group.upperBound - 1 }.map(\.key).max(), group) }
+        guard parts.allSatisfy({ $0.0 != nil }) else { return nil }
+        let added = groups.count - 1
+        units.replaceSubrange(unit...unit, with: groups)
+        cleaned = Dictionary(uniqueKeysWithValues: cleaned.map { ($0.key > unit ? $0.key + added : $0.key, $0.value) })
+        ready = Set(ready.map { $0 > unit ? $0 + added : $0 })
+        discarded = Set(discarded.map { $0 > unit ? $0 + added : $0 })
+        version += 1
+        return parts.map { ($0.0!, LiveSegment.joined(finals[$0.1].map(\.text))) }
+    }
+
     /// The segments (by index) of the unit `key` belongs to, nil for none: a cleanup sent for another range is stale.
     public func unitRange(key: Int) -> Range<Int>? { unitIndex(ofKey: key).map { units[$0] } }
 

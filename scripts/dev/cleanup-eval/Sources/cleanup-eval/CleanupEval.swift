@@ -36,6 +36,7 @@ struct CleanupEval {
     cleanup-eval run [--engines haiku,sonnet,on-device,chat] [--splits dev,heldout,send] [--modes line,take]
                      [--prompt full|compact] [--env-file PATH] [--out DIR] [--limit N] [--fixtures-dir DIR]
                      [--chat-url URL --chat-model ID [--name LABEL] [--chat-extra JSON] [--temperature T|none] [--parallel N]]
+                     [--sections]
     cleanup-eval prompt-size [--prompt full|compact] [--out DIR]
     cleanup-eval prompts --splits S --fixtures-dir DIR [--modes line,take] [--prompt full|compact] --out FILE.jsonl
 
@@ -45,6 +46,8 @@ struct CleanupEval {
     --fixtures-dir reads a split from DIR/<split>.jsonl when it is there (private sets; a fixture with `mode` runs in that
     mode only). --parallel N keeps N chat calls in flight after the cold first call (teacher labelling: latency then
     is not single-call latency). `prompts` writes the chat arm's exact system and user messages per fixture and mode.
+    --sections runs the iPhone local pilot's flow (`DictationSections`): lines and takes cut into sections of whole
+    sentences up to about 25 words, each cleaned alone with the line prompt; the engine label gets `+sections`.
     """
 
     struct Options {
@@ -62,10 +65,12 @@ struct CleanupEval {
         var temperature: Double? = 0
         var fixturesDir: URL?
         var parallel = 1
+        var sections = false
         init(_ arguments: [String]) throws {
             var rest = arguments[...]
             func list(_ value: String) -> [String] { value.split(separator: ",").map(String.init) }
             while let flag = rest.popFirst() {
+                if flag == "--sections" { sections = true; continue }
                 guard let value = rest.popFirst() else { throw EvalError("\(flag) needs a value") }
                 switch flag {
                 case "--engines": engines = list(value)
@@ -122,7 +127,8 @@ struct CleanupEval {
     /// The engine's name in results and reports: the arm, with the prompt variant when it is not the shipped one.
     static func label(_ engine: String, options: Options) -> String {
         let base = engine == "chat" ? options.name ?? options.chatModel ?? "chat" : engine
-        return options.prompt == .full || engine == "haiku" || engine == "sonnet" ? base : "\(base)+\(options.prompt.rawValue)"
+        let label = options.prompt == .full || engine == "haiku" || engine == "sonnet" ? base : "\(base)+\(options.prompt.rawValue)"
+        return options.sections ? label + "+sections" : label
     }
 
     static func cleaner(_ engine: String, options: Options, sizes: SizeLog, usage: UsageLog) throws -> any SentenceCleaning {
@@ -166,7 +172,8 @@ struct CleanupEval {
         // On-device latency depends on what else runs (the model shares the GPU and Neural Engine): record the load.
         let loadBefore = loadAverage()
         for engine in options.engines {
-            let cleaner = try cleaner(engine, options: options, sizes: sizes, usage: usage)
+            let arm = try cleaner(engine, options: options, sizes: sizes, usage: usage)
+            let cleaner: any SentenceCleaning = options.sections ? SectionedCleaner(inner: arm) : arm
             let name = label(engine, options: options)
             var cold = true
             for split in options.splits {
@@ -212,6 +219,7 @@ struct CleanupEval {
         try encoder.encode(records).write(to: out.appending(path: "results.json"))
         try guardCheck(records).write(to: out.appending(path: "guard-check.json"))
         let report = markdown(records, sizes: await sizes.all)
+            + (options.sections ? "\n" + (await SectionLog.shared.summary) + "\n" : "")
             + "\nLoad average (1 min) at start \(loadBefore), at end \(loadAverage()).\n"
         try Data(report.utf8).write(to: out.appending(path: "report.md"))
         print("\n" + report)
