@@ -102,6 +102,9 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
             .map(\.embedding)
     }
 
+    /// Profiles from another model revision: never matched, rebuilt by ``VoiceIdentityService/updateProfiles(heard:)``.
+    public func outdated(revision: String) -> [VoiceProfile] { profiles.filter { $0.revision != revision } }
+
     /// The best cosine of a normalized `vector` against normalized profile embeddings; nil when nothing is comparable.
     public static func bestScore(_ vector: [Float], among embeddings: [[Float]]) -> Float? {
         embeddings.filter { $0.count == vector.count }
@@ -148,6 +151,18 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
                                                        route: .unknown, embedding: legacy.embedding, date: date, revision: legacy.revision)])
     }
 
+}
+
+/// What ``VoiceIdentityService/rebuildProfiles(_:from:heard:)`` made of a voice saved with an earlier model.
+public struct VoiceProfileRebuild: Sendable, Equatable {
+    /// The profile set with every profile on the current model: rebuilt ones, ones already current, none dropped.
+    public var set: VoiceProfileSet
+    public var rebuilt: [VoiceProfile]
+    /// Profiles with no kept recording to rebuild from (or too little reading in it): their settings need recording again.
+    public var dropped: [VoiceProfile]
+    public init(set: VoiceProfileSet, rebuilt: [VoiceProfile], dropped: [VoiceProfile]) {
+        self.set = set; self.rebuilt = rebuilt; self.dropped = dropped
+    }
 }
 
 /// The JSON shape of every voice file (profiles, recording sidecars): ISO 8601 dates, sorted keys.

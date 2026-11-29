@@ -1,16 +1,17 @@
-// CAM++ feature normalization follows FluidAudio CampPlusEmbedder (Apache-2.0).
 import Foundation
 import CoreML
 import CryptoKit
 
 public enum VoiceIdentityError: LocalizedError, Sendable {
-    case setupRequired, invalidEnrollment, invalidModel, corruptDownload
+    /// `modelUpdated`: the saved voice is from an earlier voice model; Settings updates it (``VoiceIdentityService/updateProfiles(heard:)``).
+    case setupRequired, modelUpdated, invalidEnrollment, invalidModel, corruptDownload
     public var errorDescription: String? {
         switch self {
         case .setupRequired: "Set up your voice in Settings, or turn Reduce background voices off before dictating."
+        case .modelUpdated: "The voice model was updated. Update your voice in Settings, or turn Reduce background voices off."
         case .invalidEnrollment: "Too little speech was heard. Read the sentences aloud clearly, then try again."
         case .invalidModel: "The voice model could not run. Record your voice again in Settings, or turn Reduce background voices off."
-        case .corruptDownload: "The voice model download failed verification. Try setup again."
+        case .corruptDownload: "The voice model download failed verification. Try again."
         }
     }
 }
@@ -34,12 +35,25 @@ public enum VoiceIsolationSettings {
     public static var hasProfile: Bool { VoiceIdentityService.hasStoredProfile(at: VoiceIdentityService.defaultRoot) }
 }
 
-/// Owns the user's voice: the pinned CAM++ model, the hidden profiles (one per setting and microphone route, in
-/// `profiles.json`), kept test recordings and matching. Embeddings stay on this device; recording audio is saved only
-/// while "Keep recordings for testing" is on, and is never uploaded.
+/// Owns the user's voice: the pinned speaker-embedding model (ReDimNet2-B3, multilingual), the hidden profiles (one per
+/// setting and microphone route, in `profiles.json`), kept test recordings and matching. Embeddings stay on this
+/// device; recording audio is saved only while "Keep recordings for testing" is on, and is never uploaded.
 public actor VoiceIdentityService {
     public static let shared = VoiceIdentityService()
-    public static let modelRevision = "f316edbc70d9023a94aaf8965538aba4330dc28e"
+    /// Stored on every profile: profiles of another revision are not matched (``VoiceProfileSet/matchable(revision:)``)
+    /// until ``updateProfiles(heard:)`` rebuilds them.
+    public static let modelRevision = "redimnet2-b3-v1"
+    /// The compiled model in the voice folder: 16 kHz mono samples in [-1, 1] in (`audio`, 1 × 5600…960000), a
+    /// 192-value embedding out (`embedding`). Its front end is part of the model. Converted by
+    /// `scripts/dev/voice-model-convert.py`.
+    public static let modelName = "ReDimNet2B3.mlmodelc"
+    /// Where ``prepareModels()`` downloads the files listed in `ModelAssets.json` (a release of this repository).
+    static let modelBaseURL = "https://github.com/Jakob-Grunwald-AI-ML-Engineering/legato/releases/download/voice-model-redimnet2-b3-v1/"
+    /// Earlier models' files, removed once this model is ready.
+    static let retiredModels = ["CamPlusPlus_v2.mlmodelc", "CamPlusPreprocessor_v2.mlmodelc"]
+    /// The shortest and longest input the model takes, in samples.
+    public static let minimumSamples = 5600
+    static let maximumSamples = 960_000
     public static var defaultRoot: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Legato/VoiceIdentity", isDirectory: true)
@@ -51,9 +65,9 @@ public actor VoiceIdentityService {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(profilesName).path)
             || FileManager.default.fileExists(atPath: root.appendingPathComponent(legacyProfileName).path)
     }
-    private struct Asset: Decodable { let path: String; let sha256: String }
+    /// One file of the model: where it goes in the voice folder, its release asset name and its SHA-256.
+    private struct Asset: Decodable { let path: String; let asset: String; let sha256: String }
     private let root: URL
-    private var preprocessor: MLModel?
     private var model: MLModel?
     private var profiles: VoiceProfileSet?
     public init(root: URL = VoiceIdentityService.defaultRoot) { self.root = root }
@@ -63,28 +77,32 @@ public actor VoiceIdentityService {
         VoiceRecordingStore(root: root.appendingPathComponent("Recordings", isDirectory: true))
     }
 
-    /// Explicit setup only. Pinned files are hash checked before use. No download on ordinary dictation.
+    /// Explicit setup only (a recording, updating the voice, the after-meeting speaker check). Pinned files are hash
+    /// checked before use. No download on ordinary dictation. Once the model loads, earlier models' files go.
     public func prepareModels() async throws {
         let manifest = try JSONDecoder().decode([Asset].self, from: Data(contentsOf: Bundle.module.url(forResource: "ModelAssets", withExtension: "json")!))
         for asset in manifest {
             try Task.checkCancellation()
             let destination = root.appendingPathComponent(asset.path)
             if let existing = try? Data(contentsOf: destination), Self.digest(existing) == asset.sha256 { continue }
-            let url = URL(string: "https://huggingface.co/FluidInference/campplus-coreml/resolve/\(Self.modelRevision)/\(asset.path)")!
+            let url = URL(string: Self.modelBaseURL + asset.asset)!
             let (data, response) = try await URLSession.shared.data(from: url)
             guard (response as? HTTPURLResponse)?.statusCode == 200, Self.digest(data) == asset.sha256 else { throw VoiceIdentityError.corruptDownload }
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: destination, options: .atomic)
         }
         try loadModels()
+        for name in Self.retiredModels { try? FileManager.default.removeItem(at: root.appendingPathComponent(name)) }
     }
     private static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    /// CPU only: as fast as the GPU and stable. Measured on an M1 Pro Mac (median of 20), one 2 s window embeds in
+    /// 41 ms on the CPU, 48 ms with the GPU; with every unit 13 ms, but its embeddings drift (cosine 0.99994 to the
+    /// CPU's), and CPU plus Neural Engine crashed running this flexible-length model.
     private func loadModels() throws {
-        if preprocessor != nil, model != nil { return }
+        if model != nil { return }
         let configuration = MLModelConfiguration(); configuration.computeUnits = .cpuOnly
         do {
-            preprocessor = try MLModel(contentsOf: root.appendingPathComponent("CamPlusPreprocessor_v2.mlmodelc"), configuration: configuration)
-            model = try MLModel(contentsOf: root.appendingPathComponent("CamPlusPlus_v2.mlmodelc"), configuration: configuration)
+            model = try MLModel(contentsOf: root.appendingPathComponent(Self.modelName), configuration: configuration)
         } catch { throw VoiceIdentityError.setupRequired }
     }
 
@@ -207,12 +225,73 @@ public actor VoiceIdentityService {
         profiles = nil; VoiceIsolationSettings.enabled = false
     }
 
+    // MARK: Model updates
+
+    /// Settings' "Update voice" for profiles of an earlier model (``VoiceProfileSet/outdated(revision:)``): downloads
+    /// this model, rebuilds them from their kept recordings (``rebuildProfiles(_:from:heard:)``) and saves the result at
+    /// once. `heard` reads the word check's answers saved in a recording folder.
+    @discardableResult
+    public func updateProfiles(heard: @Sendable (URL) throws -> [VoiceHeardUpdate]?) async throws -> VoiceProfileRebuild {
+        try await prepareModels()
+        profiles = nil
+        let rebuild = try rebuildProfiles(try profileSet(), from: recordings.list().map(\.folder), heard: heard)
+        try save(rebuild.set)
+        return rebuild
+    }
+
+    /// Profiles of another model revision, embedded again with this model from the kept recordings they were computed
+    /// from, out of the same reading parts setup used (``VoiceRecordingSidecar/enrollmentParts(heard:)``). Every rebuilt
+    /// profile's cross floor is then measured against all the other profiles, as ``save(embedding:situation:route:reading:keeping:date:)``
+    /// does. Profiles of this revision stay as they are; a profile without a kept recording, or with too little reading
+    /// in it, is dropped (its setting needs recording again). Nothing is saved here: the replay tool keeps the result in memory.
+    /// - Parameters:
+    ///   - folders: kept recording folders (`recording.json` and its audio).
+    ///   - heard: the word check's answers saved in a folder (`tokens.json`); nil without.
+    public func rebuildProfiles(_ set: VoiceProfileSet, from folders: [URL],
+                                heard: @Sendable (URL) throws -> [VoiceHeardUpdate]?) throws -> VoiceProfileRebuild {
+        var kept: [String: (folder: URL, sidecar: VoiceRecordingSidecar)] = [:]
+        for folder in folders {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent(VoiceRecordingStore.sidecarName)),
+                  let sidecar = try? VoiceJSON.decoder.decode(VoiceRecordingSidecar.self, from: data) else { continue }
+            kept[sidecar.id] = (folder, sidecar)
+        }
+        var result = set, dropped: [VoiceProfile] = [], readings: [Int: [[Float]]] = [:]
+        for (index, profile) in set.profiles.enumerated() where profile.revision != Self.modelRevision {
+            try Task.checkCancellation()
+            guard let id = profile.recordingID, let recording = kept[id],
+                  let audio = try? VoiceWAV.decode(Data(contentsOf: recording.folder.appendingPathComponent(recording.sidecar.audioFile))),
+                  audio.sampleRate == 16000 else { dropped.append(profile); continue }
+            let parts = recording.sidecar.enrollmentParts(heard: (try? heard(recording.folder)) ?? nil)
+            let segments = VoiceCaptureSchedule.audio(of: parts, in: audio.samples)
+            do {
+                result.profiles[index].embedding = try readingEmbedding(segments)
+            } catch VoiceIdentityError.invalidEnrollment { dropped.append(profile); continue }
+            result.profiles[index].revision = Self.modelRevision
+            result.profiles[index].crossFloor = nil
+            readings[index] = segments
+        }
+        // Floors once every profile is rebuilt, so each one is measured against all the others.
+        for (index, segments) in readings {
+            var others = result
+            others.profiles.remove(at: index)
+            result.profiles[index].crossFloor = try crossFloor(reading: segments, against: others.matchable(revision: Self.modelRevision))
+        }
+        let rebuilt = readings.keys.sorted().map { result.profiles[$0] }
+        result.profiles.removeAll { $0.revision != Self.modelRevision }
+        return VoiceProfileRebuild(set: result, rebuilt: rebuilt, dropped: dropped)
+    }
+
     // MARK: Matching
 
+    /// Throws ``VoiceIdentityError/modelUpdated`` when the only saved voice is from an earlier model (Settings updates
+    /// it; nothing is downloaded here), ``VoiceIdentityError/setupRequired`` without a voice or the model.
     public func requireReady() throws {
-        try loadModels()
         profiles = nil
-        guard !(try profileSet()).matchable(revision: Self.modelRevision).isEmpty else { throw VoiceIdentityError.setupRequired }
+        let set = try profileSet()
+        if set.matchable(revision: Self.modelRevision).isEmpty {
+            throw set.outdated(revision: Self.modelRevision).isEmpty ? VoiceIdentityError.setupRequired : VoiceIdentityError.modelUpdated
+        }
+        try loadModels()
     }
     /// Each stream freezes the profiles it started with, so a new recording takes effect on the next take.
     /// The score is the best cosine over all profiles.
@@ -232,20 +311,20 @@ public actor VoiceIdentityService {
         guard !embeddings.isEmpty else { throw VoiceIdentityError.setupRequired }
         return try bestScore(samples: samples, against: embeddings)
     }
-    /// The normalized CAM++ embedding of 16 kHz mono samples (at least 0.35 s). Needs `prepareModels()` first,
-    /// not a profile. Callers that compare voices keep the vectors in memory only.
+    /// The normalized embedding of 16 kHz mono samples (0.35 s to 60 s). Needs `prepareModels()` first, not a profile.
+    /// Callers that compare voices keep the vectors in memory only.
     public func embedding(samples: [Float]) throws -> [Float] {
-        if preprocessor == nil || model == nil { try loadModels() }
+        if model == nil { try loadModels() }
         return try embed(samples)
     }
     private func bestScore(samples: [Float], against embeddings: [[Float]]) throws -> Float {
-        if preprocessor == nil || model == nil { try loadModels() }
+        if model == nil { try loadModels() }
         let vector = try embed(samples)
         guard let score = VoiceProfileSet.bestScore(vector, among: embeddings) else { throw VoiceIdentityError.invalidModel }
         return score
     }
     /// The mean of ten-second window embeddings over all reading parts, normalized: long recordings stay within the
-    /// window length the model was measured on (spike #242), and every part counts by its length.
+    /// window lengths the model's conversion was verified on (0.35–10 s), and every part counts by its length.
     private func profileEmbedding(_ segments: [[Float]]) throws -> [Float] {
         let window = 10 * 16000, minimum = 3 * 16000
         var sum: [Float] = [], weight: Float = 0
@@ -257,7 +336,7 @@ public actor VoiceIdentityService {
                 if segment.count - end < minimum { end = segment.count }
                 let piece = Array(segment[start..<end])
                 start = end
-                guard piece.count >= minimum || (segment.count < minimum && piece.count >= 5600) else { continue }
+                guard piece.count >= minimum || (segment.count < minimum && piece.count >= Self.minimumSamples) else { continue }
                 let vector = try embed(piece), w = Float(piece.count)
                 if sum.isEmpty { sum = [Float](repeating: 0, count: vector.count) }
                 guard vector.count == sum.count else { throw VoiceIdentityError.invalidModel }
@@ -270,26 +349,14 @@ public actor VoiceIdentityService {
         guard norm.isFinite, norm > 0 else { throw VoiceIdentityError.invalidModel }
         return sum.map { $0 / norm }
     }
+    /// The model takes the samples as they are ([-1, 1]); its front end computes the features.
     private func embed(_ samples: [Float]) throws -> [Float] {
-        guard let preprocessor, let model, samples.count >= 5600 else { throw VoiceIdentityError.invalidModel }
+        guard let model, samples.count >= Self.minimumSamples, samples.count <= Self.maximumSamples else { throw VoiceIdentityError.invalidModel }
         let wave = try MLMultiArray(shape: [1, NSNumber(value: samples.count)], dataType: .float32)
         let pointer = wave.dataPointer.assumingMemoryBound(to: Float.self)
-        for i in samples.indices { pointer[i] = samples[i] * 32768 }
-        let result = try preprocessor.prediction(from: MLDictionaryFeatureProvider(dictionary: ["waveform": MLFeatureValue(multiArray: wave)]))
-        guard let features = result.featureValue(for: "features")?.multiArrayValue, features.shape.count == 3 else { throw VoiceIdentityError.invalidModel }
-        let frames = features.shape[1].intValue, bands = features.shape[2].intValue
-        guard frames > 0 else { throw VoiceIdentityError.invalidModel }
-        for band in 0..<bands {
-            var mean = 0.0
-            for frame in 0..<frames { mean += features[[0, NSNumber(value: frame), NSNumber(value: band)]].doubleValue }
-            mean /= Double(frames)
-            for frame in 0..<frames {
-                let index = [NSNumber(value: 0), NSNumber(value: frame), NSNumber(value: band)]
-                features[index] = NSNumber(value: features[index].doubleValue - mean)
-            }
-        }
-        let resultVector = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["feats": MLFeatureValue(multiArray: features)]))
-        guard let array = resultVector.featureValue(for: "embedding")?.multiArrayValue else { throw VoiceIdentityError.invalidModel }
+        samples.withUnsafeBufferPointer { pointer.update(from: $0.baseAddress!, count: samples.count) }
+        let result = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio": MLFeatureValue(multiArray: wave)]))
+        guard let array = result.featureValue(for: "embedding")?.multiArrayValue else { throw VoiceIdentityError.invalidModel }
         let vector = (0..<array.count).map { array[$0].floatValue }
         let norm = sqrt(vector.reduce(Float(0)) { $0 + $1 * $1 })
         guard norm.isFinite, norm > 0 else { throw VoiceIdentityError.invalidModel }

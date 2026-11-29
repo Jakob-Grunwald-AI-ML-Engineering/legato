@@ -222,4 +222,22 @@ import Testing
         #expect(service.recordings.list().isEmpty)
         #expect(!VoiceIdentityService.hasStoredProfile(at: root))
     }
+
+    /// A voice saved with an earlier model is never matched: dictation is told to update it in Settings, and nothing
+    /// is downloaded. Rebuilding keeps current profiles and drops one that has no kept recording to rebuild from.
+    @Test func aVoiceFromAnEarlierModelAsksForAnUpdateAndDropsWhatCannotBeRebuilt() async throws {
+        let root = try temporaryRoot()
+        let embedding = (0..<192).map { Float($0) / 192 }
+        let old = profile("alone", .unknown, embedding, revision: "f316edbc70d9023a94aaf8965538aba4330dc28e")
+        try VoiceJSON.encoder.encode(VoiceProfileSet(profiles: [old])).write(to: root.appendingPathComponent(VoiceIdentityService.profilesName))
+        let service = VoiceIdentityService(root: root)
+        #expect(try await service.profileSet().outdated(revision: VoiceIdentityService.modelRevision).map(\.situationID) == ["alone"])
+        await #expect(throws: VoiceIdentityError.modelUpdated) { try await service.requireReady() }
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(VoiceIdentityService.modelName).path))
+
+        let current = profile("car", VoiceInputRoute(kind: "builtIn", name: "iPhone Microphone"), embedding, revision: VoiceIdentityService.modelRevision)
+        let rebuild = try await service.rebuildProfiles(VoiceProfileSet(profiles: [old, current]), from: [], heard: { _ in nil })
+        #expect(rebuild.dropped == [old] && rebuild.rebuilt.isEmpty && rebuild.set.profiles == [current])
+        #expect(rebuild.set.outdated(revision: VoiceIdentityService.modelRevision).isEmpty)
+    }
 }

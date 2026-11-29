@@ -227,4 +227,31 @@ public enum VoiceReadingSpans {
         }
         return spans
     }
+
+    /// The audio a profile is computed from, one group of spans per reading interval: a sentence the engine followed
+    /// (`followed`, one flag per interval) counts only the words that read it (``spans(of:heard:)``, among the words
+    /// heard from just before it was shown); one read without the engine, or without a sentence, counts its whole
+    /// interval. Quiet intervals count nothing. The voice setup (``VoiceCaptureSchedule/enrollmentParts``) and the
+    /// rebuild of a kept recording (``VoiceRecordingSidecar/enrollmentParts(heard:)``) both take their parts from here.
+    public static func enrollmentParts(of intervals: [VoiceRecordingInterval], followed: [Bool],
+                                       heard: VoiceHeardTranscript) -> [[VoiceRecordingInterval]] {
+        zip(intervals, followed).compactMap { interval, followed in
+            guard interval.kind == .reading else { return nil }
+            guard followed, interval.prompt != nil else { return [interval] }
+            return spans(of: interval, heard: heard.words(from: interval.startMs - VoiceCaptureSchedule.shownSlackMs))
+        }
+    }
+}
+
+extension VoiceRecordingSidecar {
+    /// The reading parts setup computed this kept recording's profile from (``VoiceReadingSpans/enrollmentParts(of:followed:heard:)``),
+    /// given the word check's answers saved with it (`tokens.json`), in order. A recording keeps them only when the
+    /// engine followed it to its end, so with answers every sentence counts as followed; without (nil or none), every
+    /// reading interval counts whole.
+    public func enrollmentParts(heard updates: [VoiceHeardUpdate]?) -> [[VoiceRecordingInterval]] {
+        var heard = VoiceHeardTranscript()
+        for update in updates ?? [] { heard.apply(update) }
+        let followed = !(updates ?? []).isEmpty
+        return VoiceReadingSpans.enrollmentParts(of: intervals, followed: intervals.map { _ in followed }, heard: heard)
+    }
 }

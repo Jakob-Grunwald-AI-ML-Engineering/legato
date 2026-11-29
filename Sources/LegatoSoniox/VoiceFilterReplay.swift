@@ -29,6 +29,11 @@ public enum VoiceFilterReplay {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent(VoiceRecordingStore.tokensName)) else { return nil }
             return try decode(data)
         }
+        /// The answers as the voice setup's word check heard them live, in order.
+        public var heard: [VoiceHeardUpdate] { responses.map { VoiceHeardUpdate(soniox: $0.tokens, finished: $0.finished == true) } }
+        /// The word check's answers saved with a kept recording, nil without: what rebuilding its profile reads
+        /// (`VoiceIdentityService.rebuildProfiles`).
+        public static func heard(in folder: URL) throws -> [VoiceHeardUpdate]? { try load(in: folder)?.heard }
     }
     /// Where a replay gets a recording's tokens.
     public enum TokenSource: Sendable, Equatable {
