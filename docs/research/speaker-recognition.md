@@ -38,8 +38,23 @@ Four iPhone recordings (Alone, Home with TV on, Bathroom (echo), Whispering), re
 | **ReDimNet2-B3 vb2+vox2+cnc2 (MIT weights)** | 4.5M | 82 ms | **0.45** | 0.23 | **+0.22** | **0.38** | **1%** |
 | ReDimNet2-B6 vb2+vox2 | 12.5M | 208 ms | 0.39 | 0.26 | +0.13 | 0.35 | 3% |
 
-  ReDimNet2-B3 multilingual is the only clear upgrade: whispering without a whisper profile stays above the TV, and the owner's settings sit closer together (cross-cosine ≥0.67, against 0.47). The English-only checkpoints separate the TV well but lose whispering. Open before a swap: a same-language TV recording (the hard case), the VoxBlink2 training data's non-commercial licence, Core ML conversion, and recalibration (each model scores on its own scale; silence scores 0.30–0.43 under ReDimNet, which matters for meetings).
+  ReDimNet2-B3 multilingual is the only clear upgrade: whispering without a whisper profile stays above the TV, and the owner's settings sit closer together (cross-cosine ≥0.67, against 0.47). The English-only checkpoints separate the TV well but lose whispering. Each model scores on its own scale; silence scores 0.30–0.43 under ReDimNet, which matters for meetings. Switched in #365 (below).
 - **Session voiceprint (#364):** a temporary print per take, seeded from ≥3 s that clearly match the stored voice, frozen and discarded after the take. Closest precedent: Amazon's anchored speech detection, which uses the wake word as the anchor. The risk is seeding from the wrong voice; a stricter bar for learning than for admitting is the published safeguard. Gain unmeasured; it needs an offline poisoning test first.
+
+### Model switch to ReDimNet2-B3 multilingual (#365, 2026-11-30)
+
+Two more iPhone recordings with an English YouTube talk in the room (the same-language case), six settings in all. Same windowing as above; 2 s windows that span a switch between reading and TV hold both voices and are left out.
+
+| Model | Own p5 | Background p95 / max | Margin | Own above background max |
+|---|---|---|---|---|
+| CAM++ zh-cn (before) | 0.36 | 0.42 / 0.50 | −0.06 | 74% |
+| **ReDimNet2-B3 vb2+vox2+cnc2** | **0.49** | 0.33 / 0.38 | **+0.16** | **99%** |
+| ReDimNet2-B6 vb2+vox2 | 0.45 | 0.27 / 0.32 | +0.18 | 98% |
+
+- English speech scores higher than the Japanese TV did (B3 max 0.38 against 0.31) and still stays below the owner. B6 gains little for 2.3× the time and is weaker on whispering, so B3 it is.
+- **Different reader** (a whole reading's profile against the owner's): the owner's settings match each other at 0.66–0.97 under B3; 15 macOS `say` voices score 0.01–0.37 and 10 s of TV or YouTube speech 0.15–0.28. Under CAM++ the two ranges touched (owner 0.47 and up, others up to 0.48). Several `say` voices share one engine (Eddy, Reed, Grandpa, Rocko: 0.59–0.99 among themselves), so a test with two synthetic readers must pick voices from different engines.
+- **Core ML:** the whole network, front end included, converts to one FP32 ML program with a flexible input of 0.35–60 s; embeddings match PyTorch to a cosine of 1.00000. FP16 overflows in the front end (NaN). 19.5 MB, published as the GitHub release `voice-model-redimnet2-b3-v1` and rebuilt with `scripts/dev/voice-model-convert.py`.
+- Licence: MIT weights; the VoxBlink2 training data is CC BY-NC-SA 4.0, which Legato, being non-commercial, accepts.
 
 **Shape for the user (as built, #350):** one voice; the profiles stay behind the scenes. A guided first setup (about a minute of reading in a quiet room), then named settings the user records in their own situations (Office, Train, Whispering…), speaking as they naturally do there. "Whispering" is the one suggested setting named after how one speaks rather than where. Legato keeps one profile per setting and mic, scores against all of them and takes the best match. Deleting the voice removes all of them.
 
