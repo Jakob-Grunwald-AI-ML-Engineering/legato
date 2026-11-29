@@ -300,7 +300,7 @@ import UIKit
                 lines.append(row["latencyMs"] as! Double)
             }
             statuses[row["status"] as! String, default: 0] += 1
-            row["engine"] = LocalPilotLog.rows(after: callsBefore).filter { ($0["event"] as? String)?.hasPrefix("call") == true }
+            row["engine"] = LocalPilotLog.rows(after: callsBefore).filter { ["call", "callFailed", "cancelled", "prewarm"].contains($0["event"] as? String ?? "") }
             row["mainMaxLateMs"] = probe.maxLateMs
             append(row, to: "local-cleanup-run.jsonl")
         }

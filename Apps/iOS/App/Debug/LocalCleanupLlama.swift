@@ -300,6 +300,7 @@ final class LocalCleanupLlama: @unchecked Sendable {
         if cancel.isCancelled { throw CancellationError() }
         guard let context, let model, let config = loadedConfig else { throw LocalCleanupFailure.notLoaded }
         let started = Date()
+        let cpuStart = ProcessCPU.seconds()
         let vocabulary = Int(llama_vocab_n_tokens(llama_model_get_vocab(model)))
         let ids = tokenize(GemmaChat.render(system: system, user: user))
         guard !ids.isEmpty, ids.count + 16 < Self.contextSize else { throw LocalCleanupFailure.promptTooLong(ids.count) }
@@ -320,7 +321,12 @@ final class LocalCleanupLlama: @unchecked Sendable {
             bytes += piece(token)
         }
         while true {
-            if cancel.isCancelled { throw CancellationError() }
+            if cancel.isCancelled {
+                LocalPilotLog.record("cancelled", ["promptTokens": ids.count, "cachedTokens": reused, "prefillMs": prefillMs,
+                    "decodeTokens": out.count, "decodeMs": Date().timeIntervalSince(decodeStarted) * 1000, "waitMs": started.timeIntervalSince(enqueued) * 1000,
+                    "cores": (ProcessCPU.seconds() - cpuStart) / max(Date().timeIntervalSince(started), 0.001)])
+                throw CancellationError()
+            }
             if Self.stops(next, vocab: vocab) { stopped = "eos"; break }
             if out.count >= maxTokens { break }
             if cached.count + 2 >= Self.contextSize { stopped = "context"; break }
@@ -355,7 +361,8 @@ final class LocalCleanupLlama: @unchecked Sendable {
             quant: config.label, promptTokens: ids.count, cachedTokens: reused, waitMs: started.timeIntervalSince(enqueued) * 1000,
             prefillMs: prefillMs, firstTokenMs: started.timeIntervalSince(enqueued) * 1000 + prefillMs, decodeTokens: out.count,
             decodeMs: decodeMs, totalMs: Date().timeIntervalSince(enqueued) * 1000, stopped: stopped, tokenHash: GemmaChat.fnv(ids),
-            steps: steps, drafted: drafted, accepted: accepted)
+            steps: steps, drafted: drafted, accepted: accepted,
+            cores: (ProcessCPU.seconds() - cpuStart) / max(Date().timeIntervalSince(started), 0.001))
         return (String(decoding: bytes, as: UTF8.self), timing)
     }
 }

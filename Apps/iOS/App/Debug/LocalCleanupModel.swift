@@ -45,12 +45,14 @@ struct LocalCleanupTiming: Sendable {
     var tokenHash: String
     /// Decode steps (model calls after the prefill) and, with prompt lookup, draft tokens offered and kept.
     var steps = 0, drafted = 0, accepted = 0
+    /// Process CPU time over wall time during the call: about 6 when all six threads run, less when the system holds them back.
+    var cores = 0.0
 
     var fields: [String: Any] {
         ["quant": quant, "promptTokens": promptTokens, "cachedTokens": cachedTokens, "waitMs": waitMs, "prefillMs": prefillMs,
          "firstTokenMs": firstTokenMs, "decodeTokens": decodeTokens, "decodeMs": decodeMs, "totalMs": totalMs,
          "decodeTokPerS": Double(decodeTokens) / max(decodeMs, 1) * 1000, "stopped": stopped, "tokenHash": tokenHash,
-         "steps": steps, "drafted": drafted, "accepted": accepted]
+         "steps": steps, "drafted": drafted, "accepted": accepted, "cores": cores]
     }
 }
 
@@ -146,6 +148,16 @@ final class LocalCleanupCancel: Sendable {
     private let flag = Atomic(false)
     var isCancelled: Bool { flag.load(ordering: .relaxed) }
     func cancel() { flag.store(true, ordering: .relaxed) }
+}
+
+/// User plus system CPU time of the whole process, in seconds.
+enum ProcessCPU {
+    static func seconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        func seconds(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
+        return seconds(usage.ru_utime) + seconds(usage.ru_stime)
+    }
 }
 
 /// The process's jetsam-accounted memory.
