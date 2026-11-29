@@ -169,7 +169,8 @@ public actor SonioxClient {
                     if let voiceMatcher { voiceFilter = VoiceTokenFilter(matcher: voiceMatcher) }
                     else {
                         let matcher = try await VoiceIdentityService.shared.makeMatcher()
-                        voiceFilter = VoiceTokenFilter(matcher: matcher)
+                        let policy = (try? await VoiceIdentityService.shared.filterPolicy()) ?? .standard
+                        voiceFilter = VoiceTokenFilter(matcher: matcher, policy: policy)
                     }
                     try await voiceStatus("identifying")
                 } catch {

@@ -49,10 +49,26 @@ public enum VoiceFilterReplay {
         public var token: SonioxToken
         public var admitted: Bool
     }
+    /// One score the filter decided on: the token it was computed for (milliseconds) and the best profile cosine.
+    public struct Evidence: Sendable, Equatable, Codable {
+        public var startMs: Double
+        public var endMs: Double
+        public var score: Float
+    }
 
-    /// Final word tokens in order, each marked admitted or withheld by the filter with `matcher`.
-    public static func run(samples: [Float], responses: [Response], matcher: @escaping @Sendable ([Float]) async throws -> Float) async -> [Decision] {
-        let filter = VoiceTokenFilter(matcher: matcher)
+    /// Final word tokens in order, each marked admitted or withheld by the filter with `matcher` and `policy`.
+    public static func run(samples: [Float], responses: [Response], policy: VoiceFilterPolicy = .standard,
+                           matcher: @escaping @Sendable ([Float]) async throws -> Float) async -> [Decision] {
+        await runMeasured(samples: samples, responses: responses, policy: policy, matcher: matcher).decisions
+    }
+
+    /// The same replay, plus every score the filter computed, in order.
+    public static func runMeasured(samples: [Float], responses: [Response], policy: VoiceFilterPolicy = .standard,
+                                   matcher: @escaping @Sendable ([Float]) async throws -> Float) async -> (decisions: [Decision], evidence: [Evidence]) {
+        let log = EvidenceLog()
+        let filter = VoiceTokenFilter(matcher: matcher, policy: policy) { start, end, score in
+            log.add(Evidence(startMs: start, endMs: end, score: score))
+        }
         var sent = 0, decisions: [Decision] = []
         for response in responses {
             let target = response.t.map { min(samples.count, max(sent, Int(($0 * 16000).rounded()))) } ?? samples.count
@@ -66,7 +82,14 @@ public enum VoiceFilterReplay {
                 if token.isFinal && !token.text.hasPrefix("<") { decisions.append(Decision(token: token, admitted: admitted)) }
             }
         }
-        return decisions
+        return (decisions, log.items)
+    }
+
+    private final class EvidenceLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [Evidence] = []
+        func add(_ item: Evidence) { lock.lock(); stored.append(item); lock.unlock() }
+        var items: [Evidence] { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
     private static func pcm16(_ samples: ArraySlice<Float>) -> Data {

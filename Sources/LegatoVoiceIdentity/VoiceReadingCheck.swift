@@ -130,6 +130,23 @@ public struct VoiceSentenceCheck: Sendable {
         return Match(matched: best[0][0], heard: flags)
     }
 
+    /// The sentence as the reader reads it: ``aligned(_:)`` without short words (three letters or fewer, "the", "and")
+    /// matched before the first longer word that matched, unless they lead straight into it. A TV's or a bystander's
+    /// common words, heard before the reading starts, then neither fill the sentence nor join its profile audio.
+    public func reading(_ heard: [String]) -> Match {
+        var match = aligned(heard)
+        func isShort(_ text: String) -> Bool { WordFolding.words(in: text).allSatisfy { $0.count <= 3 } }
+        let firstLong = heard.indices.first { match.heard[$0] && !isShort(heard[$0]) }
+        // The run of matched words leading into the first longer one is the reading's start; matches before it are stray.
+        var stray = (firstLong ?? heard.count) - 1
+        if firstLong != nil { while stray >= 0 && match.heard[stray] { stray -= 1 } }
+        guard stray >= 0 else { return match }
+        for index in 0...stray where match.heard[index] {
+            match.heard[index] = false; match.matched = max(0, match.matched - 1)
+        }
+        return match
+    }
+
     public func match(_ heard: [String]) -> Match {
         let parts = Self.parts(heard)
         var sentenceUsed = [Bool](repeating: false, count: words.count)
@@ -179,7 +196,7 @@ public struct VoiceSentenceCheck: Sendable {
 }
 
 /// Where in a recording the reader spoke a sentence: the audio of the heard words that read it in order
-/// (``VoiceSentenceCheck/aligned(_:)``), each padded by ``paddingMs`` and kept inside the sentence's interval, with spans that
+/// (``VoiceSentenceCheck/reading(_:)``), each padded by ``paddingMs`` and kept inside the sentence's interval, with spans that
 /// touch merged. Words that do not belong to the sentence (a TV, another person, a wrong sentence) and words without
 /// times are left out, so a voice profile built from these spans holds the reader's voice only.
 public enum VoiceReadingSpans {
@@ -194,7 +211,7 @@ public enum VoiceReadingSpans {
             guard let start = word.startMs, let end = word.endMs else { return false }
             return start < interval.endMs && end >= start
         }.sorted { ($0.startMs ?? 0) < ($1.startMs ?? 0) }
-        let match = VoiceSentenceCheck(sentence: prompt).aligned(timed.map(\.text))
+        let match = VoiceSentenceCheck(sentence: prompt).reading(timed.map(\.text))
         let padded = zip(timed, match.heard).filter(\.1).compactMap { word, _ -> (Double, Double)? in
             guard let start = word.startMs, let end = word.endMs else { return nil }
             let from = max(interval.startMs, start - paddingMs), to = min(interval.endMs, end + paddingMs)
