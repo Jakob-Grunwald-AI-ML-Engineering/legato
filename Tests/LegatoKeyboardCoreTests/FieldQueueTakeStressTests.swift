@@ -16,25 +16,29 @@ import Testing
 @Suite struct FieldQueueTakeStressTests {
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
 
-    @Test func seededTakesKeepTheInvariants() {
-        let runs = Self.environment["LEGATO_STRESS_RUNS"].flatMap(Int.init) ?? 48
-        let first = (Self.environment["LEGATO_STRESS_SEED"] ?? Self.environment["LEGATO_STRESS_FIRST"]).flatMap(UInt64.init) ?? 1
-        var outcomes: [String: Int] = [:]
-        var failures = 0
-        for i in 0..<(Self.environment["LEGATO_STRESS_SEED"] == nil ? runs : 1) {
-            let seed = first &+ UInt64(i)
-            if Self.environment["LEGATO_STRESS_PROGRESS"] == "1" { print("take seed \(seed)") }
-            var session = TakeSession(seed: seed)
-            if let failure = session.run() {
-                Issue.record("take seed \(seed) (replay: LEGATO_STRESS_SEED=\(seed)): \(failure)")
-                outcomes["failed", default: 0] += 1
-                failures += 1
-                if failures >= 5 { break }
-            } else {
-                outcomes[session.outcome, default: 0] += 1
+    /// On its own thread (`onStressThread`): the loop runs for tens of seconds on a loaded runner.
+    @Test func seededTakesKeepTheInvariants() async {
+        let failures = await onStressThread {
+            let runs = Self.environment["LEGATO_STRESS_RUNS"].flatMap(Int.init) ?? 48
+            let first = (Self.environment["LEGATO_STRESS_SEED"] ?? Self.environment["LEGATO_STRESS_FIRST"]).flatMap(UInt64.init) ?? 1
+            var outcomes: [String: Int] = [:]
+            var failures: [String] = []
+            for i in 0..<(Self.environment["LEGATO_STRESS_SEED"] == nil ? runs : 1) {
+                let seed = first &+ UInt64(i)
+                if Self.environment["LEGATO_STRESS_PROGRESS"] == "1" { print("take seed \(seed)") }
+                var session = TakeSession(seed: seed)
+                if let failure = session.run() {
+                    failures.append("take seed \(seed) (replay: LEGATO_STRESS_SEED=\(seed)): \(failure)")
+                    outcomes["failed", default: 0] += 1
+                    if failures.count >= 5 { break }
+                } else {
+                    outcomes[session.outcome, default: 0] += 1
+                }
             }
+            print("take stress outcomes:", outcomes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+            return failures
         }
-        print("take stress outcomes:", outcomes.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
+        for failure in failures { Issue.record("\(failure)") }
     }
 }
 
