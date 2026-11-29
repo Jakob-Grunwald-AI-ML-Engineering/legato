@@ -224,6 +224,9 @@ import UIKit
         harness.register("harness-state") { _ in KeyboardHarnessModel.shared.state }
         harness.register("harness-preview-tap") { _ in KeyboardHarnessModel.shared.press { $0.composePreviewWithoutInstructions() } }
         harness.register("harness-preview-swipe") { _ in KeyboardHarnessModel.shared.press { $0.previewSwiped() } }
+        // The preview's swipe left and its undo chip.
+        harness.register("harness-preview-clear") { _ in KeyboardHarnessModel.shared.press { $0.discardPreview() } }
+        harness.register("harness-preview-undo") { _ in KeyboardHarnessModel.shared.press { $0.undoDiscard() } }
         // The keyboard comes on screen / leaves it, as the extension's viewWillAppear / viewDidDisappear.
         harness.register("harness-visible") { _ in KeyboardHarnessModel.shared.setVisible(true) }
         harness.register("harness-hidden") { _ in KeyboardHarnessModel.shared.setVisible(false) }
