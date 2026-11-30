@@ -96,3 +96,27 @@ private let expectedPersonalized = [
     #expect(fullLine.textReply(.full).system == fullLine.system + "\n\n" + DictationCleanupPrompt.textReplyRules)
     #expect(compactLine.textReply(.compact) == compactLine)
 }
+
+/// A chunk pass (`DictationCleanupPipeline.cleanAhead`) asks Claude in the same continuous conversation as a line: the take's
+/// earlier lines, then its own frozen sentences, as previous lines, and the text before the cursor. Its bytes are exactly a
+/// line's request with that context (one owner, the same cacheable prefix), and they are pinned like the others.
+@Test func aChunkPassAsksClaudeWithTheTakesEarlierLinesAndTheTextBefore() async throws {
+    let recorder = RecordingMessages()
+    let haiku = SentenceCleanupClient(client: recorder, model: { .haiku }, personalization: nil)
+    let pipeline = DictationCleanupPipeline(cleaner: haiku, timeout: .seconds(5)) { _ in }
+    await pipeline.submit(sequence: 0, lineID: "s-0", raw: "we leave at five.", textBefore: "Plan:")
+    while recorder.requests.withLock({ $0.count }) < 1 { try await Task.sleep(for: .milliseconds(2)) }
+    _ = await pipeline.cleanAhead(lineID: "s-chunk-4", sequence: 1, raw: "and fuel for two days",
+                                  textBefore: "Plan: we leave at five. Bring the charts.", earlier: ["Bring the charts."])
+    let chunk = try #require(recorder.requests.withLock { $0.last })
+    let body = String(decoding: chunk, as: UTF8.self)
+    #expect(body.contains(#"\"previousLines\":[\"we leave at five.\",\"Bring the charts.\"]"#), "\(body)")
+    #expect(body.contains(#"\"textBeforeCursor\":\"Plan: we leave at five. Bring the charts.\""#))
+    _ = try? await haiku.clean(.init(sentenceID: "s-chunk-4", sequence: 1, text: "and fuel for two days", vocabulary: [],
+        dictation: .init(previousLines: ["we leave at five.", "Bring the charts."], textBeforeCursor: "Plan: we leave at five. Bring the charts.")))
+    let line = try #require(recorder.requests.withLock { $0.last })
+    #expect(chunk == line, "A chunk pass is a line's request with its context")
+    #expect(digest(chunk) == expectedChunkPass, "\(digest(chunk))")
+}
+
+private let expectedChunkPass = "a18576c6719a372987816d5dac8e6c666449cb1cf756e1e688e1e0054ed88d9a"

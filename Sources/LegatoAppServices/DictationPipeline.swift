@@ -465,12 +465,14 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         }
         let windowStart = state.unit.frozenEnd
         let raw = LiveChunking.words(from: windowStart - open.start, of: open.text)
+        // The same continuous context as a line: the take's earlier text (its frozen sentences too) before the words.
         let before = [textBeforeUnit(key: key, run: run), state.unit.frozenText].filter { !$0.isEmpty }.joined(separator: " ")
+        let earlier = state.unit.frozen.map(\.text)
         let sequence = liveCleanupSequence, runID = run.runID, lineID = "\(sessionID)-chunk-\(windowStart)"
         let task = Task { [weak self] () -> LiveChunking.Pass? in
             guard let self else { return nil }
             let started = ContinuousClock.now
-            let line = await self.current().cleanAhead(lineID: lineID, sequence: sequence, raw: raw, textBefore: before)
+            let line = await self.current().cleanAhead(lineID: lineID, sequence: sequence, raw: raw, textBefore: before, earlier: earlier)
             var pass = LiveChunking.pass(start: windowStart, raw: raw, cleaned: line.text)
             pass.cleaned = line.status == .cleaned
             self.diagnostics?("live2.chunk.pass", ["run": String(runID.prefix(8)), "words": end - windowStart,
@@ -556,7 +558,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         let before = [textBeforeUnit(key: key, run: run), state.unit.frozenText].filter { !$0.isEmpty }.joined(separator: " ")
         let started = ContinuousClock.now
         let line = await current().cleanAhead(lineID: "\(sessionID)-chunk-\(frozenEnd)", sequence: liveCleanupSequence, raw: raw,
-                                              textBefore: before)
+                                              textBefore: before, earlier: state.unit.frozen.map(\.text))
         diagnostics?("live2.chunk.rest", ["run": String(run.runID.prefix(8)), "words": end - frozenEnd, "landed": line.status == .cleaned,
                                           "ms": Self.milliseconds(since: started)])
         guard line.status == .cleaned else { return nil }

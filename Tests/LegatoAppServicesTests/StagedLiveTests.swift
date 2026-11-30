@@ -20,9 +20,9 @@ private final class Upper: SentenceCleaning {
 /// Cleans like a model that tidies a fragment into a sentence: each sentence starts with a capital and the text ends with a full
 /// stop. Records each input with its instructions.
 private final class Punct: SentenceCleaning {
-    let inputs = Mutex<[(text: String, instructions: String?)]>([])
+    let inputs = Mutex<[(text: String, instructions: String?, context: DictationCleanupContext?)]>([])
     func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
-        inputs.withLock { $0.append((input.text, input.dictation?.instructions)) }
+        inputs.withLock { $0.append((input.text, input.dictation?.instructions, input.dictation)) }
         var text = ""
         var capital = true
         for character in input.text {
@@ -323,6 +323,19 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         segments = try #require(pipeline.liveRun?.snapshot.segments)
         #expect(segments.map(\.text) == ["We leave at five. Bring the charts please. And fuel for two days."], "One piece")
         #expect(cleaner.count == 3, "The tap reused the passes")
+        await pipeline.reset()
+    }
+
+    /// A pass keeps the conversation going: the sentences already frozen are its previous lines and stand before it.
+    @Test func chunkModePassesCarryTheFrozenSentencesAsContext() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner, pipeline)
+        let contexts = cleaner.inputs.withLock { $0.map(\.context) }
+        #expect(contexts.first??.previousLines == [], "Nothing before the first pass")
+        let third = try #require(contexts.last ?? nil)
+        #expect(third.previousLines == ["We leave at five."])
+        #expect(third.textBeforeCursor.hasSuffix("We leave at five."))
         await pipeline.reset()
     }
 
