@@ -152,7 +152,7 @@ struct SettingsView: View {
                         }.accessibilityIdentifier("settings.localCleanupQuant")
                     }
                     #endif
-                    Text(SettingsCopy.cleanupModelCaption).font(.callout).foregroundStyle(.secondary)
+                    Text(SettingsCopy.cleanupModelCaption(cleansAsYouSpeak: cleansAsYouSpeak)).font(.callout).foregroundStyle(.secondary)
                 }
             }
             card {

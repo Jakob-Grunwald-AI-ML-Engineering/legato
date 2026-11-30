@@ -43,7 +43,11 @@ public enum SettingsCopy {
     public static let stopSends = "Stop sends to field"
     public static let stopSendsCaption = "Stop puts your words in the field instead of keeping them in the preview."
     public static let cleanupModel = "Cleanup model"
-    public static let cleanupModelCaption = "Cleans as you speak, on Magic or a tap, and follows your spoken instructions."
+    /// The cleanup model's caption, as "Clean as I speak" stands.
+    public static func cleanupModelCaption(cleansAsYouSpeak: Bool) -> String {
+        cleansAsYouSpeak ? "Cleans as you speak, on Magic or a tap, and follows your spoken instructions."
+            : "Cleans on Magic or a tap and follows your spoken instructions."
+    }
     public static let localPilot = "Local (pilot)"
     public static let localModel = "Local model"
     public static let personalInstructions = "Personal instructions"

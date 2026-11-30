@@ -83,6 +83,7 @@ private struct DictationSettingsPage: View {
     #if DEBUG && canImport(llama)
     @AppStorage(LocalPilotSetting.quantKey, store: AppGroup.defaults) private var localQuant = LocalCleanupQuant.default.rawValue
     #endif
+    private var send: DictationSendSetting.LiveSend { DictationSendSetting.LiveSend(rawValue: liveSend) ?? DictationSendSetting.defaultLiveSend }
 
     var body: some View {
         Form {
@@ -91,7 +92,7 @@ private struct DictationSettingsPage: View {
                     Text(SettingsCopy.whenITap).tag(DictationSendSetting.LiveSend.manual.rawValue)
                     Text(SettingsCopy.cleanAsISpeak).tag(DictationSendSetting.LiveSend.sentence.rawValue)
                 }.accessibilityIdentifier("settings.liveSend")
-            } footer: { Text(SettingsCopy.sendToFieldCaption(DictationSendSetting.LiveSend(rawValue: liveSend) ?? DictationSendSetting.defaultLiveSend)) }
+            } footer: { Text(SettingsCopy.sendToFieldCaption(send)) }
             Section {
                 Toggle(SettingsCopy.stopSends, isOn: $pauseSends)
                     .accessibilityIdentifier("settings.pauseSends")
@@ -112,7 +113,7 @@ private struct DictationSettingsPage: View {
                     }.accessibilityIdentifier("settings.localCleanupQuant")
                 }
                 #endif
-            } footer: { Text(SettingsCopy.cleanupModelCaption) }
+            } footer: { Text(SettingsCopy.cleanupModelCaption(cleansAsYouSpeak: send == .sentence)) }
             Section {
                 NavigationLink {
                     PersonalInstructionsView(text: $personalPrompt)
