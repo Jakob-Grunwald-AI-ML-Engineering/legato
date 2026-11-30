@@ -49,11 +49,6 @@ final class KeyboardLinkHost {
         keyboardSession.instruction.field = instructionChannel
         // Live dictation is staged (#312): no field-pass cleanup is attached, so nothing edits text already typed.
         let liveChannel = LiveDictationLink(store: LinkStore(backing))
-        let publishDictation: @MainActor () -> Void = { [weak self, weak dictation] in
-            guard let self, let dictation, dictation.mode != .live else { return }
-            self.publishLive(dictation.deliverySnapshot, through: liveChannel, diagnostics: dictation.diagnostics)
-        }
-        dictation.onChange = publishDictation
 
         dictation.onLiveChange = { [weak self, weak dictation] snapshot in
             self?.publishLive(snapshot, through: liveChannel, diagnostics: dictation?.diagnostics)
@@ -82,13 +77,10 @@ final class KeyboardLinkHost {
                     if let liveAck { dictation.acknowledgeDelivery(liveAck) }
                     self.logLiveAck(liveAck, diagnostics: dictation.diagnostics)
                     self.logLiveNotes(liveChannel.notes(), diagnostics: dictation.diagnostics)
-                    publishDictation()
                 }
                 for intent in channel.drainIntents() {
                     switch intent.action {
                     case .stop: await self.keyboardSession?.closeGate()
-                    case .retry: Task { await dictation.retry() }
-                    case .insertAsIs: Task { await dictation.insertRaw() }
                     }
                 }
                 var value = DictationStatus()
@@ -98,10 +90,7 @@ final class KeyboardLinkHost {
 
                 value.audioRoute = self.keyboardSession?.route ?? .idle
                 value.dictationTail = self.keyboardSession?.dictationTail
-                value.dictationTake = dictation.takeDisplay
                 value.dictationTakePhase = dictation.takePhase
-                value.dictationCountdownStart = dictation.countdownStart
-                value.dictationCountdownDeadline = dictation.countdownDeadline
                 value.voiceIsolationStatus = self.keyboardSession?.dictationVoiceIsolationStatus
                 value.dictationNotice = self.keyboardSession?.dictationNotice
                 value.dictationNoticeID = self.keyboardSession?.dictationNoticeID

@@ -255,8 +255,8 @@ final class KeyboardHarnessModel {
         let facts = KeyboardProcess.recycleFacts(sessionEnded: true, forced: false, published: link.readLiveDictation())
         return ["text": document.text, "visible": controller.isVisible,
                 "preview": controller.dictationPreview ?? "", "composedPreview": controller.composedPreview != nil,
-                "takePhase": published.dictationTakePhase?.rawValue ?? "", "takeText": published.dictationTake ?? "",
-                "takeFailed": controller.takeFailed, "status": controller.statusText ?? "", "owesWork": facts.owesWork]
+                "takePhase": published.dictationTakePhase?.rawValue ?? "",
+                "status": controller.statusText ?? "", "owesWork": facts.owesWork]
     }
 
     func setVisible(_ visible: Bool) -> [String: Any] {

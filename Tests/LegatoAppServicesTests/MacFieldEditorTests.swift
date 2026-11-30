@@ -798,46 +798,6 @@ import LegatoMac
         #expect(target.keys.allSatisfy { $0 != .text("\n") && $0 != .text("\t") })
         #expect(target.selection == .init(location: 9, length: 0))
     }
-    @Test func aStalledPanelTakeWaitsForTheUsersChoiceAndThenTypesOnce() async {
-        let editor = MacFieldEditor(capture: { .none })
-        var inserts: [String] = []
-        editor.insert = { inserts.append($0); return .typed }
-        editor.begin()
-        editor.deliver("First line.")
-        var polls = 0
-        let stalled = await editor.stream {
-            polls += 1
-            return .init(snapshot: .init(runID: "buffered", version: polls, segments: [.init(id: 0, text: "Partly clean", final: false)]), stalled: polls > 1)
-        }
-        #expect(stalled)
-        await editor.finish()
-        // The finished line before the held take goes in; the held take waits.
-        #expect(inserts == ["First line."])
-        #expect(editor.panel.take.text == "Partly clean")
-        // Insert as-is: the partial is taken back and the raw take arrives as one final delivery.
-        editor.retractStreamed()
-        _ = await editor.stream { .init(snapshot: .init(runID: "raw", version: 1, segments: [.init(id: 0, text: "partly raw", final: true)], complete: true)) }
-        await editor.finish()
-        #expect(inserts == ["First line.", " partly raw"])
-    }
-
-    @Test func retractingAFailedStreamRestoresOnlyItsOriginalSelection() async {
-        let target = EditorTarget("Before old after", .init(location: 7, length: 3))
-        let editor = MacFieldEditor(capture: { .target(target) })
-        editor.begin()
-        var polls = 0
-        _ = await editor.stream {
-            polls += 1
-            return polls == 1 ? .init(snapshot: .init(runID: "partial", version: polls, segments: [.init(id: 0, text: "partial", final: false)])) : .init(snapshot: .init(runID: "partial", version: polls, segments: [.init(id: 0, text: "partial", final: true)], complete: true), retracted: true)
-        }
-        await editor.queue.whenIdle()
-        #expect(target.value == "Before old after")
-        #expect(target.selection == .init(location: 7, length: 3))
-        editor.deliver("final")
-        await editor.finish()
-        #expect(target.value == "Before final after")
-    }
-
     @Test func browserLiveCorrectionsPreserveTheUnchangedTailAndRestoreTheCaret() async {
         let target = EditorTarget("")
         let editor = MacFieldEditor(capture: { .target(target) })
@@ -922,17 +882,6 @@ import LegatoMac
         #expect(target.value == "One two three.")
         // Coalesced: every write is an insert (nothing written is rewritten), at most one per grapheme.
         #expect(target.writes.allSatisfy { $0.length == 0 } && target.writes.count <= "One two three.".count, "\(target.writes)")
-    }
-
-    @Test func retractedRunCleanupCannotFollowTheRetryIntoItsText() async {
-        let target = EditorTarget("")
-        let editor = MacFieldEditor(capture: { .target(target) })
-        editor.begin(); await editor.applyLive(snapshot("partial", run: "failed"))
-        #expect(editor.retractStreamed())
-        editor.deliver("Retry words.")
-        await editor.finish()
-        await editor.applyLive(snapshot("Late failed cleanup.", run: "failed", complete: true))
-        #expect(target.value == "Retry words.")
     }
 
     @Test func aCorrectionInsideTheTextIsOneHunkEnteringAsAFastBurstAndKeepsTheTail() async {

@@ -100,12 +100,6 @@ import UIKit
             await AppController.shared.keyboardSession.cancelDebugDictationReplay()
             return AppController.shared.dictation.takeState
         }
-        // The "Send dictation" setting (App Group), so a run does not depend on what the phone was left on.
-        harness.register("dictation-debug-mode") { command in
-            guard command.args.count == 1, let mode = DictationSendSetting.Mode(rawValue: command.args[0]) else { throw Usage.invalid }
-            AppGroup.defaults.set(mode.rawValue, forKey: DictationSendSetting.modeKey)
-            return AppController.shared.dictation.takeState
-        }
         // The "Send to field" setting of "As you speak" (App Group): `manual` (tap) or `sentence` (chunk mode: cleans in the preview, sends at the tap).
         harness.register("dictation-debug-live-send") { command in
             guard command.args.count == 1, let send = DictationSendSetting.LiveSend(rawValue: command.args[0]) else { throw Usage.invalid }
@@ -160,14 +154,14 @@ import UIKit
             return instructionState()
         }
         harness.register("instruction-state") { _ in instructionState() }
-        // The next N take cleanups (default 1) fail twice, so the failed state is reachable without network faults.
+        // The next N draft or field cleanups (default 1) fail, so a failure is reachable without network faults.
         harness.register("dictation-debug-fail-take") { command in
             guard command.args.count <= 1, let count = command.args.first.map({ Int($0) }) ?? 1, count >= 0 else { throw Usage.invalid }
             AppController.shared.dictation.debugFailTakes = count
             return AppController.shared.dictation.takeState
         }
-        // Scripted streaming cleaner for the next take cleanups: `<chunkMs> [failAfterChunks]` (first stream only fails),
-        // `<chunkMs> reply <text>` (every take streams that text), or `off`.
+        // Scripted streaming cleaner for the next cleanups: `<chunkMs> [failAfterChunks]` (first stream only fails),
+        // `<chunkMs> reply <text>` (every cleanup streams that text), or `off`.
         harness.register("dictation-debug-stream") { command in
             if command.args == ["off"] { AppController.shared.dictation.debugStreamCleaner = nil; return AppController.shared.dictation.takeState }
             if command.args.count >= 3, command.args[1] == "reply", let ms = Int(command.args[0]), ms >= 0 {
@@ -178,15 +172,6 @@ import UIKit
             let fail = command.args.count == 2 ? Int(command.args[1]) : nil
             if command.args.count == 2, fail == nil { throw Usage.invalid }
             AppController.shared.dictation.debugStreamCleaner = DebugStreamingCleaner(chunkMilliseconds: ms, failAfterChunks: fail)
-            return AppController.shared.dictation.takeState
-        }
-        // The keyboard's Retry / Insert as-is buttons act through the link; these act on the host directly.
-        harness.register("dictation-retry") { _ in
-            await AppController.shared.dictation.retry()
-            return AppController.shared.dictation.takeState
-        }
-        harness.register("dictation-insert-raw") { _ in
-            await AppController.shared.dictation.insertRaw()
             return AppController.shared.dictation.takeState
         }
         harness.register("composer-import-keys") { command in
@@ -232,9 +217,6 @@ import UIKit
         harness.register("harness-hidden") { _ in KeyboardHarnessModel.shared.setVisible(false) }
         // A fresh keyboard controller replaces the hidden one (a recreated view controller, a new process after a recycle).
         harness.register("harness-recreate") { _ in KeyboardHarnessModel.shared.recreate() }
-        // The take's Retry / Insert as-is buttons: the keyboard's intents over the link.
-        harness.register("harness-retry") { _ in KeyboardHarnessModel.shared.press { $0.retryTake() } }
-        harness.register("harness-insert-raw") { _ in KeyboardHarnessModel.shared.press { $0.insertTakeRaw() } }
         harness.register("harness-clear") { _ in KeyboardHarnessModel.shared.clearDocument() }
         // The field's text, set at once (synthetic fixtures; `\n` is a line break): `harness-text <text>`.
         harness.register("harness-text") { command in

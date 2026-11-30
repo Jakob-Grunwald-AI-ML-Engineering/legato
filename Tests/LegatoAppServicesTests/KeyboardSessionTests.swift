@@ -443,8 +443,7 @@ private final class HeldCleaner: SentenceCleaning {
     private func session(_ cleaner: any SentenceCleaning, manual: Bool, pauseSends: Bool = false,
                          clock: VirtualSleep? = nil) async throws -> (DictationPipeline, KeyboardSession) {
         // Without a virtual clock the hold bound waits in real time, past any test.
-        let pipeline = DictationPipeline(history: history, cleaner: cleaner, sendMode: { .live }, supportsLive: true,
-                                         liveSend: { manual ? .manual : .sentence }, pauseSends: { pauseSends },
+        let pipeline = DictationPipeline(history: history, cleaner: cleaner, liveSend: { manual ? .manual : .sentence }, pauseSends: { pauseSends },
                                          liveTimeout: .seconds(30), groupsLiveHistory: true, stagedLive: true)
         let logged = self.logged
         pipeline.diagnostics = { event, _ in logged.add(event) }

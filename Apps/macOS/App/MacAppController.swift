@@ -108,14 +108,14 @@ import OSLog
         if offlineFixture {
             pipeline = DictationPipeline(recentTakes: recentTakes,
                 history: history, cleaner: DebugStreamingCleaner(chunkMilliseconds: 0),
-                sendMode: { DictationSendSetting.mode() }, supportsLive: true, groupsLiveHistory: true)
+                groupsLiveHistory: true)
             instruction = InstructionSession(runner: MacOfflineInstructionRunner(), history: history)
         } else {
-            pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, supportsLive: true, groupsLiveHistory: true)
+            pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true)
             instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
         }
         #else
-        pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, supportsLive: true, groupsLiveHistory: true)
+        pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true)
         instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
         #endif
         dictation = MacDictationSession(pipeline: pipeline, instruction: instruction,
@@ -412,7 +412,6 @@ import OSLog
     }
     private func dispatchDictation(_ action: HotkeyGesture.Action?) {
         // A held trigger stops listening on release. Draft actions are separate.
-        defer { dictation.setHeld(dictationGesture.gesture.isHolding && action != .cancel) }
         switch action {
         case .start: startDictation()
         case .stop: stopDictation()

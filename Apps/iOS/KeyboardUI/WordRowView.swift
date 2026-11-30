@@ -59,20 +59,11 @@ struct WordRowView: View {
                         // Beside the spinner the two stay together, centred.
                         .frame(maxWidth: controller.isCleaningUp ? nil : .infinity)
                         .accessibilityIdentifier("keyboard.hint")
-                    if controller.takeFailed {
-                        takeButton("Retry", id: "keyboard.take.retry") { controller.retryTake() }
-                        takeButton("Insert as-is", id: "keyboard.take.insertRaw") { controller.insertTakeRaw() }
-                    }
                 }
                 .padding(insets)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.black.opacity(0.001))
                 .contentShape(Rectangle())
-                // After a pause: the rim fills toward the moment the take is sent.
-                .overlay {
-                    CountdownRim(shape: Capsule(), start: controller.takeCountdown?.start, deadline: controller.takeCountdown?.deadline, lineWidth: 2)
-                        .padding(.vertical, 3)
-                }
                 .transition(.opacity)
             } else {
                 row.transition(.opacity)

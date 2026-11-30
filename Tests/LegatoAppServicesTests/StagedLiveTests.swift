@@ -72,12 +72,12 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StagedLiveTests {
     private func staged(_ cleaner: any SentenceCleaning, timeout: Duration = .milliseconds(200)) -> DictationPipeline {
-        DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: timeout, stagedLive: true)
+        DictationPipeline(cleaner: cleaner, liveTimeout: timeout, stagedLive: true)
     }
 
     private func manual(_ cleaner: any SentenceCleaning, clock: any Clock<Duration> = ContinuousClock(),
                         pauseSends: Bool = false) -> DictationPipeline {
-        DictationPipeline(cleaner: cleaner, sendMode: { .live }, clock: clock, supportsLive: true, liveSend: { .manual },
+        DictationPipeline(cleaner: cleaner, clock: clock, liveSend: { .manual },
                           pauseSends: { pauseSends }, liveTimeout: .milliseconds(200), stagedLive: true)
     }
 
@@ -288,7 +288,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     /// pool stalls for seconds, so a short one races the gate it waits for. Tests of the timeout itself pass a short one.
     private func chunked(_ cleaner: any SentenceCleaning, pauseSends: Bool = false, longPause: Duration = .milliseconds(20),
                          timeout: Duration = .seconds(30), cutWait: Duration = DictationPipeline.sendCutWait) -> DictationPipeline {
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveSend: { .sentence },
+        let pipeline = DictationPipeline(cleaner: cleaner, liveSend: { .sentence },
                                          pauseSends: { pauseSends }, liveTimeout: timeout, sendCutWait: cutWait, stagedLive: true,
                                          chunkLongPause: longPause)
         pipeline.cutRecognizer = { false }

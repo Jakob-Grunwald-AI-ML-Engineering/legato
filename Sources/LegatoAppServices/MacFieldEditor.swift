@@ -342,61 +342,6 @@ import LegatoMac
         enqueueLive(.init(runID: UUID().uuidString, version: 1, segments: [.init(id: 0, text: text, final: true)], complete: true))
     }
 
-    /// A take whose cleanup streams: each state of it goes to the queue as the run's newest text.
-    public func stream(_ poll: @MainActor () -> DictationSnapshotState?) async -> Bool {
-        if panel.active { return await streamInPanel(poll) }
-        guard let first = poll() else { return false }
-        let id = first.snapshot.runID
-        var initial: DictationSnapshotState? = first
-        streamedRunID = id
-        seenRunIDs.insert(id)
-        var version = first.snapshot.version
-        while let state = initial ?? poll() {
-            initial = nil
-            version = state.snapshot.version
-            latestRunTexts[id] = state.text
-            if state.retracted { _ = retractStreamed(); return false }
-            if updateRecovery(id, text: state.text) {
-                if state.isFinal || state.stalled { return state.stalled }
-                try? await Task.sleep(for: .milliseconds(30))
-                continue
-            }
-            // The field stopped reading part-way (`fallBack`): the rest of the stream goes on in the panel.
-            if continuations[id] != nil {
-                panel.take.stream(id: id, text: panelText(id, state.text), final: state.isFinal || state.retracted, retracted: state.retracted)
-                if state.isFinal || state.retracted { if sessionEnded { scheduleInsert() }; return false }
-                if state.stalled { return true }
-                try? await Task.sleep(for: .milliseconds(30))
-                continue
-            }
-            if target == nil {
-                panel.active = true
-                panel.take.stream(id: id, text: state.text, final: state.isFinal, retracted: state.retracted)
-                if state.isFinal || state.stalled { if sessionEnded { scheduleInsert() }; return state.stalled }
-            }
-            else { queue.live(runID: id, version: version, text: state.text, complete: state.isFinal) }
-            if state.isFinal { return false }
-            if state.stalled { return true }
-            try? await Task.sleep(for: .milliseconds(30))
-        }
-        return false
-    }
-
-    /// Retry / Insert as-is take the last take back out (the queue restores what it replaced).
-    @discardableResult public func retractStreamed() -> Bool {
-        if let id = streamedRunID, wholeRecoveryRuns.contains(id) || recoveryContinuations[id] != nil {
-            panel.recovery.stream(id: id, text: "", final: true, retracted: true)
-            wholeRecoveryRuns.remove(id); recoveryContinuations.removeValue(forKey: id)
-            streamedRunID = nil
-            return true
-        }
-        if panel.active { panel.take.dropGrowing(); return true }
-        guard let id = streamedRunID else { return true }
-        streamedRunID = nil
-        queue.retract(runID: id)
-        return true
-    }
-
     /// The session's last words were delivered: the queue finishes its work (paced). A panel session types its
     /// finished text now; a take still held (failed cleanup) follows once the user chose Retry or Insert as-is.
     public func finish() async {
@@ -434,22 +379,6 @@ import LegatoMac
         let rest = continuation.rest(of: text)
         continuations[runID] = continuation
         return rest
-    }
-
-    /// Follows a take whose cleanup streams: the cleaned words replace the raw ones in the panel as they come.
-    private func streamInPanel(_ poll: @MainActor () -> DictationSnapshotState?) async -> Bool {
-        guard let first = poll() else { return false }
-        let id = first.snapshot.runID
-        var initial: DictationSnapshotState? = first
-        while let state = initial ?? poll() {
-            initial = nil
-            panel.take.stream(id: id, text: state.text, final: state.isFinal || state.retracted, retracted: state.retracted)
-            if state.isFinal || state.retracted { break }
-            if state.stalled { return true }
-            try? await Task.sleep(for: .milliseconds(30))
-        }
-        if sessionEnded { scheduleInsert() }
-        return false
     }
 
     /// Types what is finished, in order, after any insert still running. A growing piece (a stalled take waiting for

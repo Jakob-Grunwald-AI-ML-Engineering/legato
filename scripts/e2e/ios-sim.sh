@@ -52,7 +52,7 @@ mode="${1:-run}"
 
 # The scenarios, in run order. Each name has a function scenario_<name> below; scripts/e2e/tests/dispatch-test.sh
 # checks that the list is not empty and matches the functions.
-SCENARIOS=(keyboard_session take_stream take_retry take_insert_raw take_fail_hook)
+SCENARIOS=(keyboard_session)
 case "$mode" in
   run | release-check | list) ;;
   *) echo "usage: ios-sim.sh [run|release-check|list]"; exit 2 ;;
@@ -240,10 +240,10 @@ if [ "$mode" = release-check ]; then
   # Identifiers that exist only in the e2e hooks. Positive control (no Debug build): each must still occur in
   # the iOS sources, or the needle is stale (renamed/removed) and the scan would pass vacuously.
   needles=(KeyboardHarness LegatoKeyboardHarness harness-mic harness-mic-hop harness-type harness-numbers
-    harness-state harness-visible harness-hidden harness-retry harness-insert-raw harness-clear harness-key
+    harness-state harness-visible harness-hidden harness-clear harness-key
     harness.edit LegatoHarnessAppearance LegatoHarnessKeyboardType LegatoHarnessReturn LegatoHarnessGlobe LegatoHarnessLandscape
     LegatoHarnessAutocap LegatoHarnessSuggestions LegatoHarnessSystemField kbd.geometry kbd.view systemfield.document
-    harness-mic-hop-retry dictation-debug-stream dictation-debug-mode dictation-debug-model dictation-debug-replay dictation-debug-replay-cancel dictation-debug-fail-take microphone-arm
+    harness-mic-hop-retry dictation-debug-stream dictation-debug-model dictation-debug-replay dictation-debug-replay-cancel dictation-debug-fail-take microphone-arm
 )
   scan() { # every Mach-O file in the bundle: the app, the widget and keyboard extensions, frameworks
     find "$1" -type f -print0 | xargs -0 file | grep -F 'Mach-O' | cut -d: -f1 | tr '\n' '\0' | xargs -0 strings -a
@@ -406,79 +406,6 @@ scenario_keyboard_session() {
   if await_host_open false; then record PASS "host sees the keyboard hide"; else record FAIL "host sees the keyboard hide" "keyboardSession.open stayed true"; fi
   bridge harness-visible
   if await_host_open true; then record PASS "host sees the keyboard reappear"; else record FAIL "host sees the keyboard reappear" "keyboardSession.open stayed false"; fi
-}
-
-# Show the keyboard and wait until the host accepts debug lines (it has noticed the keyboard).
-open_dictation() {
-  bridge harness-clear
-  bridge harness-visible
-  check_kbd "keyboard is visible" visible true
-  # These legs exercise the take path; the default mode types as you speak (`live`).
-  bridge dictation-debug-mode onStop || record FAIL "set the send mode" "$REPLY"
-  bridge dictation-debug-stream "$@" || record FAIL "scripted streaming cleaner" "$REPLY"
-}
-# take <text>: speak one line and end the take as the mic key does.
-take() {
-  retry_bridge 15 dictation-debug-line "$1" || { record FAIL "host accepts a dictated line" "$REPLY"; return 1; }
-  bridge dictation-debug-stop || { record FAIL "end the take" "$REPLY"; return 1; }
-}
-
-scenario_take_stream() {
-  # A take is cleaned in one streamed call and typed progressively; the field ends with the complete cleaned text.
-  begin take_stream || return
-  open_dictation 60
-  take "the quick brown fox jumps" || return
-  check_kbd "cleaned take is typed completely" text "The Quick Brown Fox Jumps" 20
-  local edits
-  edits="$(grep -c -F 'harness.edit' "$LOG")"
-  if [ "$edits" -ge 4 ]; then record PASS "take arrives progressively ($edits edits)"; else record FAIL "take arrives progressively" "only $edits edits"; fi
-  sleep 1.5
-  assert_eq "take is in the field exactly once" "The Quick Brown Fox Jumps" "$(kbd text)"
-  assert_eq "no failure is reported afterwards" false "$(kbd takeFailed)"
-}
-
-# fail_take: speak a take whose stream fails after two chunks, and wait for the failed state.
-fail_take() {
-  open_dictation 40 2
-  take "the quick brown fox" || return 1
-  check_kbd "failed take is reported to the keyboard" takeFailed true 20
-  assert_eq "failed take holds the failed phase" failed "$(kbd takePhase)"
-}
-
-scenario_take_retry() {
-  # Retry after a failed take: the partial text is erased and the cleaned take is typed once.
-  begin take_retry || return
-  fail_take || return
-  bridge harness-retry
-  check_kbd "Retry types the cleaned take" text "The Quick Brown Fox" 20
-  check_kbd "failed state clears after Retry" takeFailed false
-  sleep 1.5
-  assert_eq "retried take is in the field exactly once" "The Quick Brown Fox" "$(kbd text)"
-}
-
-scenario_take_insert_raw() {
-  # Insert as-is after a failed take: the partial text is erased and the raw words are typed once.
-  begin take_insert_raw || return
-  fail_take || return
-  bridge harness-insert-raw
-  check_kbd "Insert as-is types the raw take" text "The quick brown fox" 20
-  check_kbd "failed state clears after Insert as-is" takeFailed false
-  sleep 1.5
-  assert_eq "raw take is in the field exactly once" "The quick brown fox" "$(kbd text)"
-}
-
-scenario_take_fail_hook() {
-  # The forced failure (dictation-debug-fail-take) fails before any text streams: nothing is typed until Retry.
-  begin take_fail_hook || return
-  open_dictation 40
-  bridge dictation-debug-fail-take 1
-  take "send the report today" || return
-  check_kbd "forced failure is reported to the keyboard" takeFailed true 20
-  assert_eq "nothing is typed while the take is held" "" "$(kbd text)"
-  bridge harness-retry
-  check_kbd "Retry types the cleaned take" text "Send The Report Today" 20
-  sleep 1.5
-  assert_eq "retried take is in the field exactly once" "Send The Report Today" "$(kbd text)"
 }
 
 # ---------------------------------------------------------------------------------------------- dispatch

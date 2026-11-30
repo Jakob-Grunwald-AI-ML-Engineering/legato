@@ -772,7 +772,6 @@ def main() -> int:
             pass  # not running
         sim.ctl("launch", "-LegatoKeyboardHarness", "YES", timeout=90)
     # The stream cleaner is read when the keyboard session opens: set it before the keyboard comes up.
-    sim.command("dictation-debug-mode", "live", wait=20)
     sim.command("dictation-debug-stream", str(args.chunk_ms), wait=20)
     # The cleanup pipeline is built when the keyboard session opens (the app warms it at launch with the real
     # cleaner, which would make paid Claude calls): closing and reopening the session rebuilds it with the stub.

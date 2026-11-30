@@ -6,8 +6,8 @@ import Testing
     let channel = DictationStatusLink(store: LinkStore(MemoryLinkStore()))
     var status = DictationStatus()
     status.audioRoute = .dictation
-    status.dictationTake = "Keep these words"
-    status.dictationTakePhase = .failed
+    status.dictationTail = "Keep these words"
+    status.dictationTakePhase = .cleaning
     // Binary-exact in both Date's reference epoch and the link's seconds-since-1970 encoding.
     // This checks the complete wire value without depending on wall-clock conversion rounding.
     status.fieldCleanupOutcome = .init(runID: "confirmed-take", revision: 2, status: .cleaned,
@@ -20,10 +20,10 @@ import Testing
     let channel = DictationStatusLink(store: LinkStore(MemoryLinkStore()))
     var stop = DictationControl(action: .stop)
     stop.timestamp = 1
-    var retry = DictationControl(action: .retry)
-    retry.timestamp = 2
-    channel.send(retry)
+    var later = DictationControl(action: .stop)
+    later.timestamp = 2
+    channel.send(later)
     channel.send(stop)
-    #expect(channel.drainIntents() == [stop, retry])
+    #expect(channel.drainIntents() == [stop, later])
     #expect(channel.drainIntents().isEmpty)
 }

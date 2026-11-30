@@ -1,13 +1,16 @@
 import Foundation
 import LegatoAgent
 
-/// When dictated text is written to the field: as it is spoken (`live`), once per take (on
-/// stop, or after a quiet pause).
-/// Stored in `UserDefaults` (the Mac app's standard defaults; the iOS App Group, so keyboard and app agree) and
-/// read live by the host.
+/// How dictation sends its words. Dictation always goes "As you speak": the words wait in the preview (iPhone) or the draft
+/// (Mac) and are cleaned on the way. Stored in `UserDefaults` (the Mac app's standard defaults; the iOS App Group, so keyboard
+/// and app agree) and read live by the host.
 public enum DictationSendSetting {
-    public enum Mode: String, CaseIterable, Sendable { case onStop, afterPause, live }
-    public static let modeKey = "dictation.send"
+    /// The retired "Send dictation" choice (`onStop`, `afterPause`, `live`) and its pause: every take is live now.
+    public static let retiredKeys = ["dictation.send", "dictation.pause"]
+    /// Once at launch: a stored "On stop" or "After a pause" goes; those takes are live now (`CleanupSettings.migrate`).
+    public static func removeRetiredKeys(in defaults: UserDefaults) {
+        for key in retiredKeys { defaults.removeObject(forKey: key) }
+    }
     /// What sends the words of an "As you speak" take on the iPhone (#313): the user's tap on the preview (`manual`, one cleaned
     /// piece per tap) or chunk mode (`sentence`, the stored value of the old "at each sentence end"): each pause cleans the
     /// words in the preview and shows them cleaned; the tap still sends them, as one piece (`LiveChunking`). Read once when a run
@@ -25,22 +28,8 @@ public enum DictationSendSetting {
     /// The one cleanup model (`CleanupSettings`): automatic passes, a tap or Magic, a hold or a spoken instruction, on both
     /// platforms (`haiku`, `sonnet`, `opus`; a Debug build may store its local pilot here, which Claude reads as the default).
     public static let cleanupModelKey = "dictation.cleanupModel"
-    public static let pauseKey = "dictation.pause"
-    public static let pauseRange: ClosedRange<Double> = 1.0...10.0
-    public static let pauseStep = 1.0
-    public static let defaultPause = 5.0
-    public static let defaultMode = Mode.live
     public static let defaultCleanupModel = ModelChoice.haiku
 
-    /// Clamped to the supported range and snapped to the step; unreadable values fall back to 5 s.
-    public static func clampedPause(_ value: Double) -> Double {
-        guard value.isFinite else { return defaultPause }
-        let snapped = (value / pauseStep).rounded() * pauseStep
-        return min(pauseRange.upperBound, max(pauseRange.lowerBound, snapped))
-    }
-    public static func mode(in defaults: UserDefaults = .standard) -> Mode {
-        Mode(rawValue: defaults.string(forKey: modeKey) ?? "") ?? defaultMode
-    }
     public static func liveSend(in defaults: UserDefaults = .standard, default fallback: LiveSend = defaultLiveSend) -> LiveSend {
         LiveSend(rawValue: defaults.string(forKey: liveSendKey) ?? "") ?? fallback
     }
@@ -64,9 +53,6 @@ public enum DictationSendSetting {
             defaults.set(model.settingValue, forKey: cleanupModelKey)
         }
         legacy.removeObject(forKey: ComposerWritingSettings.legacyModelKey)
-    }
-    public static func pause(in defaults: UserDefaults = .standard) -> Double {
-        clampedPause(defaults.object(forKey: pauseKey) as? Double ?? defaultPause)
     }
 }
 

@@ -26,10 +26,12 @@ public struct CleanupSettings: @unchecked Sendable {
         SentenceCleanupClient(client: messages, model: { self.model }, personalPrompt: { self.personalPrompt }, personalization: personalization)
     }
 
-    /// Once at launch: old keys move to the owners (`ComposerWritingSettings.migrateLegacyKeys`), and an old Writing/Instruction
-    /// model becomes the cleanup model when none is set (`DictationSendSetting.adoptLegacyModel`).
+    /// Once at launch: old keys move to the owners (`ComposerWritingSettings.migrateLegacyKeys`), an old Writing/Instruction
+    /// model becomes the cleanup model when none is set (`DictationSendSetting.adoptLegacyModel`), and the retired send modes
+    /// go (`DictationSendSetting.removeRetiredKeys`: every take is live).
     public func migrate() {
         ComposerWritingSettings.migrateLegacyKeys(in: prompts)
         DictationSendSetting.adoptLegacyModel(from: prompts, into: models)
+        DictationSendSetting.removeRetiredKeys(in: models)
     }
 }

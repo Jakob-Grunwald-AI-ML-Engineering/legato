@@ -11,9 +11,7 @@ struct SettingsView: View {
     let controller: AppController
     // `CleanupSettings` reads the personal prompt from the app's standard defaults (the app cleans) and the model from the App Group.
     @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
-    @AppStorage(DictationSendSetting.modeKey, store: AppGroup.defaults) private var dictationSend = DictationSendSetting.defaultMode.rawValue
     @AppStorage(DictationSendSetting.liveSendKey, store: AppGroup.defaults) private var liveSend = DictationSendSetting.defaultLiveSend.rawValue
-    @AppStorage(DictationSendSetting.pauseKey, store: AppGroup.defaults) private var dictationPause = DictationSendSetting.defaultPause
     @AppStorage(DictationSendSetting.pauseSendsKey, store: AppGroup.defaults) private var pauseSends = DictationSendSetting.defaultPauseSends
     @AppStorage(DictationSendSetting.cleanupModelKey, store: AppGroup.defaults) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
     #if DEBUG && canImport(llama)
@@ -67,28 +65,14 @@ struct SettingsView: View {
                 Text(CleanupSettingsCopy.cleanupModelCaption + " " + CleanupSettingsCopy.personalInstructionsCaption)
             }
             Section {
-                Picker("Send dictation", selection: $dictationSend) {
-                    Text("As you speak").tag(DictationSendSetting.Mode.live.rawValue)
-                    Text("On stop").tag(DictationSendSetting.Mode.onStop.rawValue)
-                    Text("After a pause").tag(DictationSendSetting.Mode.afterPause.rawValue)
-                }.accessibilityIdentifier("settings.dictationSend")
-                if dictationSend == DictationSendSetting.Mode.afterPause.rawValue {
-                    Stepper(value: Binding(get: { DictationSendSetting.clampedPause(dictationPause) },
-                                           set: { dictationPause = DictationSendSetting.clampedPause($0) }),
-                            in: DictationSendSetting.pauseRange, step: DictationSendSetting.pauseStep) {
-                        LabeledContent("Pause before sending", value: "\(Int(DictationSendSetting.clampedPause(dictationPause))) s")
-                    }.accessibilityIdentifier("settings.dictationPause")
-                }
-                if dictationSend == DictationSendSetting.Mode.live.rawValue {
-                    Picker("Send to field", selection: $liveSend) {
-                        Text("When I tap the preview").tag(DictationSendSetting.LiveSend.manual.rawValue)
-                        Text("Clean as I speak, send when I tap").tag(DictationSendSetting.LiveSend.sentence.rawValue)
-                    }.accessibilityIdentifier("settings.liveSend")
-                    Toggle("Pause sends to field", isOn: $pauseSends)
-                        .accessibilityIdentifier("settings.pauseSends")
-                }
+                Picker("Send to field", selection: $liveSend) {
+                    Text("When I tap the preview").tag(DictationSendSetting.LiveSend.manual.rawValue)
+                    Text("Clean as I speak, send when I tap").tag(DictationSendSetting.LiveSend.sentence.rawValue)
+                }.accessibilityIdentifier("settings.liveSend")
+                Toggle("Pause sends to field", isOn: $pauseSends)
+                    .accessibilityIdentifier("settings.pauseSends")
             } header: { Text("Dictation") } footer: {
-                Text("As you speak keeps your words in the preview above the keys; tapping it sends them to the field, cleaned. Clean as I speak also tidies them in the preview at each pause, so you see the result before you tap. Stop pauses the take and keeps the words in the preview, unless Pause sends to field is on: then Stop sends them. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause.")
+                Text("Your words wait in the preview above the keys; tapping it sends them to the field, cleaned. Clean as I speak also tidies them in the preview at each pause. Stop keeps the words in the preview, unless Pause sends to field is on.")
             }
             Section {
                 ProviderKeyRow(name: "Claude", service: "de.gruenwald.legato.claude")
@@ -147,7 +131,7 @@ struct SettingsView: View {
             } header: { Text("Setup") } footer: { Text("Microphone access is needed to dictate. You can change permissions in iOS Settings.") }
         }
         .navigationTitle("Settings")
-        .onAppear { dictationSend = DictationSendSetting.mode(in: AppGroup.defaults).rawValue; enrollment.refresh() }
+        .onAppear { enrollment.refresh() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { enrollment.cancel() } }
         .onChange(of: keepMicrophoneActive) { _, value in
             ComposerMicrophonePreference.setKeepActive(value)

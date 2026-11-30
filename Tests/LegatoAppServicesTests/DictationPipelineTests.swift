@@ -77,8 +77,7 @@ private actor LiveHistory: HistoryStore {
         let firstDraft = "Let's meet on Tuesday at ten."
         let revisedDraft = "Let's meet on Wednesday at ten."
         let cleaner = FnCleaner { $0.sequence == 0 ? firstDraft : revisedDraft }
-        let pipeline = DictationPipeline(history: LiveHistory(), cleaner: cleaner, sendMode: { .live },
-                                        supportsLive: true, liveSend: { .manual }, stagedLive: true)
+        let pipeline = DictationPipeline(history: LiveHistory(), cleaner: cleaner, liveSend: { .manual }, stagedLive: true)
         let firstOperation = UUID(), secondOperation = UUID()
         pipeline.beginTake()
         await pipeline.receive(routeLine(0, "um let's meet Tuesday at ten"))
@@ -105,8 +104,7 @@ private actor LiveHistory: HistoryStore {
 
     @Test func heldInstructionsCanReviseAnExistingPreviewWithoutMoreDraftSpeech() async throws {
         let cleaner = FnCleaner { $0.dictation?.instructions == "make it uppercase" ? $0.text.uppercased() : $0.text }
-        let pipeline = DictationPipeline(history: LiveHistory(), cleaner: cleaner, sendMode: { .live },
-                                        supportsLive: true, liveSend: { .manual }, stagedLive: true)
+        let pipeline = DictationPipeline(history: LiveHistory(), cleaner: cleaner, liveSend: { .manual }, stagedLive: true)
         pipeline.beginTake()
         await pipeline.receive(routeLine(0, "Meet by the ferry."))
         let runID = try #require(pipeline.liveRun?.runID)
@@ -131,8 +129,7 @@ private actor LiveHistory: HistoryStore {
 
     @Test func macLiveHistoryKeepsOneEntryForFinalSegmentsAndCleanup() async throws {
         let history = LiveHistory()
-        let pipeline = DictationPipeline(history: history, cleaner: UnitCleaner(), sendMode: { .live },
-            supportsLive: true, groupsLiveHistory: true)
+        let pipeline = DictationPipeline(history: history, cleaner: UnitCleaner(), groupsLiveHistory: true)
         pipeline.beginTake()
         await pipeline.receive(routeLine(0, "um bring the laptop"))
         await pipeline.receive(routeLine(1, "and the charger"))
@@ -162,8 +159,7 @@ private actor LiveHistory: HistoryStore {
 
     @Test func macLiveHistoryCheckpointsSurviveResetWithoutJoiningTheNextTake() async throws {
         let history = LiveHistory()
-        let pipeline = DictationPipeline(history: history, cleaner: UnitCleaner(), sendMode: { .live },
-            supportsLive: true, groupsLiveHistory: true)
+        let pipeline = DictationPipeline(history: history, cleaner: UnitCleaner(), groupsLiveHistory: true)
         await pipeline.receive(routeLine(0, "first raw checkpoint"))
         await pipeline.reset()
         await pipeline.receive(routeLine(0, "second raw checkpoint"))
@@ -175,8 +171,7 @@ private actor LiveHistory: HistoryStore {
 
     @Test func macLiveHistoryDoesNotCheckpointSecureSpeech() async {
         let history = LiveHistory()
-        let pipeline = DictationPipeline(history: history, cleaner: UnitCleaner(), sendMode: { .live },
-            supportsLive: true, groupsLiveHistory: true)
+        let pipeline = DictationPipeline(history: history, cleaner: UnitCleaner(), groupsLiveHistory: true)
         pipeline.keepsTakes = { false }
         await pipeline.receive(routeLine(0, "private words"))
         await pipeline.finishTake()
@@ -192,7 +187,7 @@ private actor LiveHistory: HistoryStore {
 
     @Test func warmingIsThrottledToTheCacheLifetime() async {
         let cleaner = StubCleaner()
-        let pipeline = DictationPipeline(cleaner: cleaner, supportsLive: true)
+        let pipeline = DictationPipeline(cleaner: cleaner)
         await pipeline.warm(); await pipeline.warm()
         #expect(cleaner.warms.withLock { $0 } == 1)
         await pipeline.reset()
@@ -211,8 +206,8 @@ extension DictationPipelineTests {
 private let hangGuard = Duration.seconds(30)
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct LiveDictationPipelineTests {
-    private func live(_ cleaner: StubCleaner = StubCleaner(), supportsLive: Bool = true, timeout: Duration = hangGuard) -> DictationPipeline {
-        DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: supportsLive, liveTimeout: timeout)
+    private func live(_ cleaner: StubCleaner = StubCleaner(), timeout: Duration = hangGuard) -> DictationPipeline {
+        DictationPipeline(cleaner: cleaner, liveTimeout: timeout)
     }
 
     @Test func theTargetIsRawFinalsThenTheHeadAndCleanedSentencesLandOnceTheTakeEnds() async throws {
@@ -242,7 +237,6 @@ private let hangGuard = Duration.seconds(30)
         #expect(last.stopped == nil)
         #expect(last.complete && last.segments == [.init(id: 0, text: "hello world this is sentence one.", final: true),
                                                    .init(id: 1, text: "And This Is The Second One..", cleaned: true, final: true)])
-        #expect(pipeline.outbox.isEmpty, "Live never uses the line outbox")
         #expect(published.compactMap { $0?.version } == published.compactMap { $0?.version }.sorted())
     }
 
@@ -343,7 +337,7 @@ private let hangGuard = Duration.seconds(30)
 
     @Test func pauseFragmentsAreCleanedAsOneUnitAndAnAllFillerUnitIsDropped() async throws {
         let cleaner = UnitCleaner()
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         var diagnostics: [[String: Any]] = []
         pipeline.diagnostics = { event, fields in if event == "live2.cleanup" { diagnostics.append(fields) } }
         await pipeline.receive(routeLine(0, "Um."))
@@ -371,7 +365,7 @@ private let hangGuard = Duration.seconds(30)
         let cleaner = FnCleaner { input in
             input.text.contains("Wednesday") && input.text.contains("Tuesday") ? "We moved the review to Wednesday." : input.text
         }
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         var ends: [[String: Any]] = []
         pipeline.diagnostics = { event, fields in if event == "live2.run.end" { ends.append(fields) } }
         await pipeline.receive(routeLine(0, "we moved the review to Tuesday."))
@@ -385,7 +379,7 @@ private let hangGuard = Duration.seconds(30)
 
     @Test func aSegmentThatArrivesWhileTheStopWaitsIsCleanedToo() async throws {
         let cleaner = SlowFirstCleaner()
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         await pipeline.receive(routeLine(0, "we moved the review to next week."))
         await pipeline.receive(routeLine(1, "and the budget"))
         let stop = Task { await pipeline.finishTake() }
@@ -399,7 +393,7 @@ private let hangGuard = Duration.seconds(30)
         let cleaner = FnCleaner { $0.text.replacingOccurrences(of: "we could we could", with: "we could").capitalized }
         // The final comes 100 ms into the stop; a loaded runner can delay it past the app's 1.5 s grace, which only
         // bounds a final that never comes. The wait ends as soon as the final is there.
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard, speakingGrace: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard, speakingGrace: hangGuard)
         await pipeline.receive(routeLine(0, "the draft is done and reviewed now."))
         pipeline.tailChanged("we could we could")
         let stop = Task { await pipeline.finishTake() }
@@ -413,7 +407,7 @@ private let hangGuard = Duration.seconds(30)
 
     @Test func aStragglerAfterTheEndOfAShortTakeRunsTheWholePassAgain() async throws {
         let cleaner = FnCleaner { $0.text.replacingOccurrences(of: "we could we could", with: "we could").uppercased() }
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         await pipeline.receive(routeLine(0, "the draft is done and reviewed now."))
         await pipeline.finishTake()
         #expect(pipeline.liveRun?.complete == true && pipeline.liveRun?.unitCount == 1)
@@ -426,7 +420,7 @@ private let hangGuard = Duration.seconds(30)
     /// piece starts; cleanup takes each item alone (it never joins them into one sentence), and no whole pass runs.
     @Test func piecesTheUserSplitTheRunIntoAreCleanedApart() async throws {
         let cleaner = FnCleaner { $0.text.uppercased() }
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         await pipeline.receive(routeLine(0, "buy some milk"))
         await pipeline.receive(routeLine(1, "call the plumber tomorrow"))
         let runID = try #require(pipeline.liveRun?.runID)
@@ -449,7 +443,7 @@ private let hangGuard = Duration.seconds(30)
             let text = input.text.replacingOccurrences(of: "tomorrow water", with: "tomorrow, water")
             return text.prefix(1).uppercased() + text.dropFirst() + "."
         }
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         var published: [LiveDictationSnapshot?] = []
         pipeline.onLiveChange = { published.append($0) }
         await pipeline.receive(routeLine(0, "call the plumber tomorrow"))
@@ -477,7 +471,7 @@ private let hangGuard = Duration.seconds(30)
     /// its own: none of its words join the previous take's run while that one still ends (it waits for its cleanup).
     @Test func aTakeStartedWhileThePreviousOneEndsIsARunOfItsOwn() async throws {
         let cleaner = SlowFirstCleaner()
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         var published: [LiveDictationSnapshot?] = []
         pipeline.onLiveChange = { published.append($0) }
         pipeline.beginTake()
@@ -521,7 +515,7 @@ private let hangGuard = Duration.seconds(30)
     /// The next take is stopped while its speech still waits for the previous take to end: it ends right after it.
     @Test func aStopOfTheNextTakeWhileItWaitsEndsItAfterThePreviousOne() async throws {
         let cleaner = SlowFirstCleaner()
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         pipeline.beginTake()
         await pipeline.receive(routeLine(0, "first take words"))
         let first = try #require(pipeline.liveRun?.runID)
@@ -553,7 +547,7 @@ private let hangGuard = Duration.seconds(30)
 
     @Test func aLongTakeKeepsItsUnits() async throws {
         let cleaner = FnCleaner { $0.text.uppercased() }
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: hangGuard)
+        let pipeline = DictationPipeline(cleaner: cleaner, liveTimeout: hangGuard)
         let sentence = Array(repeating: "word", count: 45).joined(separator: " ") + "."
         await pipeline.receive(routeLine(0, sentence))
         await pipeline.receive(routeLine(1, sentence))
@@ -561,38 +555,4 @@ private let hangGuard = Duration.seconds(30)
         #expect(cleaner.inputs.withLock { $0.count } == 2, "No whole call over \(DictationPipeline.wholeTakeWords) words")
         #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == [sentence.uppercased(), sentence.uppercased()])
     }
-
-
-
-    @Test func withoutLiveSupportTheSettingActsAsOnStop() async {
-        let pipeline = live(supportsLive: false)
-        #expect(pipeline.mode == .onStop)
-        await pipeline.receive(routeLine(0, "held"))
-        #expect(pipeline.liveRun == nil && pipeline.takeLines == ["held"])
-    }
-}
-
-@MainActor @Test func bufferedSnapshotsVersionGrowthFailureAndRetractionUnderOneRun() {
-    let pipeline = DictationPipeline(cleaner: StubCleaner(), sendMode: { .onStop })
-    var delivery = DictationDelivery(lineID: "take", sequence: 0, raw: "raw words", text: "Clean", cleaned: true, final: false, isTake: true)
-    let initial = pipeline.snapshot(for: delivery)
-    #expect(initial.text == "Clean")
-    #expect(initial.stopped == true)
-    #expect(!initial.complete)
-    #expect(pipeline.snapshot(for: delivery) == initial)
-    delivery.text = "Clean words."
-    let growth = pipeline.snapshot(for: delivery)
-    #expect(growth.runID == initial.runID)
-    #expect(growth.version == initial.version + 1)
-    delivery.failed = true
-    #expect(!pipeline.snapshot(for: delivery).complete)
-    delivery.retracted = true; delivery.final = true
-    let retraction = pipeline.snapshot(for: delivery)
-    #expect(retraction.text.isEmpty)
-    #expect(retraction.rawText == "raw words")
-    #expect(retraction.complete)
-    #expect(retraction.version > growth.version)
-    let replacement = pipeline.snapshot(for: .init(lineID: "retry", sequence: 1, raw: "raw words", text: "raw words", cleaned: false, isTake: true))
-    #expect(replacement.runID != retraction.runID)
-    #expect(replacement.text == "raw words")
 }

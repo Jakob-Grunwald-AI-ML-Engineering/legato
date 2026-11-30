@@ -7,16 +7,13 @@ import LegatoCore
 import LegatoSoniox
 import LegatoKeyboardCore
 
-/// The Mac dictation hotkey's session: it types straight into the focused field, and it never shares speech with
-/// the composer (own microphone source, own Room and Soniox connection through `DictationEngine`).
+/// The Mac dictation hotkey's session: speech goes into the draft beside the cursor (`MacComposerDraft`), and it never
+/// shares speech with the meetings composer (own microphone source, own Room and Soniox connection through `DictationEngine`).
 ///
 /// Idle, the app holds the engine's Soniox connection (authenticated, upgraded, no start request, so unbilled)
 /// and a credential-free connection to the Messages API, so the hotkey only has to open the microphone and
 /// send the start request. A session runs hotkey press → hotkey press (or release, push-to-talk):
-/// `start` resets the cleanup context (previous lines, text before the cursor), opens the microphone and the take;
-/// finalized lines go through `DictationPipeline` (cleanup-only Haiku, ordered, raw on failure or after 2.5 s)
-/// and are handed to `deliver` strictly in speaking order. `stop` finalizes and returns once the last line
-/// was delivered.
+/// `start` opens the microphone and the take; `stop` finalizes and leaves the words in the draft. Insert puts the draft in.
 @MainActor @Observable public final class MacDictationSession {
     public enum Phase: String, Sendable, Equatable { case idle, starting, listening, finishing }
     public private(set) var phase = Phase.idle
@@ -75,26 +72,13 @@ import LegatoKeyboardCore
     @ObservationIgnored private var pendingStop = false
     @ObservationIgnored private var debugSession = false
     @ObservationIgnored private var lastWarm: Date?
-    @ObservationIgnored private var draining = false
-    @ObservationIgnored private var delivered = -1
-    @ObservationIgnored private var held = false
-    /// A failed take's partial text sits in the field until Retry / Insert as-is retracts it.
-    @ObservationIgnored private var stalled: (session: String, sequence: Int)?
-    /// Where finished lines go (the focused field); called one line at a time, in speaking order.
-    @ObservationIgnored public var deliver: @MainActor (String) async -> Void = { _ in }
-    @ObservationIgnored public var onDeliverySource: @MainActor (_ id: String, _ raw: String, _ text: String) -> Void = { _, _, _ in }
-    /// Types one take that is still being cleaned (whole-take modes): `poll` returns its state as it grows; returns
-    /// true when the take was left open because its cleanup failed (nothing more will come until the user chooses).
-    @ObservationIgnored public var deliverStream: (@MainActor (_ poll: @MainActor () -> DictationSnapshotState?) async -> Bool)?
-    /// Takes the stalled take's partial text back out of the field (Retry / Insert as-is).
-    @ObservationIgnored public var retractStream: (@MainActor () async -> Void)?
     /// Before a session begins: let the field in front become readable (an app building its Accessibility tree).
     @ObservationIgnored public var onPrepare: @MainActor () async -> Void = {}
     /// A new session begins (capture the target field).
     @ObservationIgnored public var onBegin: @MainActor () -> Void = {}
     /// A new take resumes an existing draft. Its presentation anchor stays where the draft opened.
     @ObservationIgnored public var onResumeDraft: @MainActor () -> Void = {}
-    /// The session's last line was delivered (settle anything held back).
+    /// The session's speech is in (settle anything held back).
     @ObservationIgnored public var onEnd: @MainActor () async -> Void = {}
     private static let log = Logger(subsystem: "de.gruenwald.legato", category: "mac-dictation")
     private static let warmInterval: TimeInterval = 240
@@ -126,8 +110,6 @@ import LegatoKeyboardCore
             }
             composer.diagnostics = { [weak pipeline] event, fields in pipeline?.diagnostics?(event, fields) }
         }
-        pipeline.onChange = { [weak self] in self?.drain() }
-        speechRoute.afterDictationSettled = { [weak self] in await self?.drainNow() }
         composer?.passesHeld = { [weak self] in
             guard let self else { return nil }
             if self.speechMode == .instruction { return "instruction" }
@@ -211,7 +193,6 @@ import LegatoKeyboardCore
         guard phase == .listening else { return }
         if let stopTask { await stopTask.value; return }
         phase = .finishing
-        updateAutoSend()
         let task = Task { await self.finishSession() }
         stopTask = task
         await task.value
@@ -236,21 +217,11 @@ import LegatoKeyboardCore
             return
         }
         _ = await pipeline.settle(timeout: settleTimeout)
-        // The whole take (on stop, or what the pause timer has not sent yet) is cleaned and written once, here.
-        // The cleanup bounds itself (a timeout per attempt, one retry); a failure leaves the raw text held for the user.
         await pipeline.finishTake()
-        await drainNow()
         await onEnd()
         phase = .idle
         stopTask = nil
-        updateAutoSend()
     }
-
-    /// The hotkey is held (push-to-talk): release is the send, so the pause timer stays quiet. Taps and the
-    /// debug bridge are not held.
-    public func setHeld(_ held: Bool) { self.held = held; updateAutoSend() }
-    /// No automatic send while the key is held or while stopping (stop sends the take itself).
-    private func updateAutoSend() { pipeline.setAutoSendSuppressed(held || phase == .finishing) }
 
     /// A chord after the hotkey started the run: drop the take and the half-spoken words. Lines already typed stay.
     public func cancel() async {
@@ -262,12 +233,11 @@ import LegatoKeyboardCore
         audioTask?.cancel(); audioTask = nil
         await engine.abandonTake()
         await speechRoute.reset()
-        delivered = -1; stalled = nil
         phase = .idle
         ensureWarm()
     }
 
-    /// Start of a session: the previous session's lines are written first, then the cleanup context starts empty.
+    /// Start of a session: the draft opens (or resumes), or without one the cleanup context starts empty.
     private func beginContext() async {
         if let composer {
             if composer.isEmpty {
@@ -285,10 +255,8 @@ import LegatoKeyboardCore
             return
         }
         _ = await pipeline.settle(timeout: settleTimeout)
-        await drainNow()
-        await pipeline.reset(keepFailedTake: true)
+        await pipeline.reset()
         instruction.reset()
-        delivered = -1; stalled = nil
         engine.resetSequence()
         if notice != nil { notice = nil; noticeID += 1 }
         if !Self.offlineFixture { engine.open() }
@@ -408,51 +376,6 @@ import LegatoKeyboardCore
         composer?.undo()
     }
 
-    // MARK: Delivery
-
-    /// The outbox is written to the field in order; each acknowledged line leaves it.
-    private func drain() {
-        guard !draining else { return }
-        Task { await drainNow() }
-    }
-    private func drainNow() async {
-        while draining { try? await Task.sleep(for: .milliseconds(5)) }
-        draining = true; defer { draining = false }
-        await settleStalled()
-        while let next = pipeline.outbox.first(where: { $0.sequence > delivered }) {
-            let session = pipeline.sessionID
-            delivered = next.sequence
-            if next.isTake, let deliverStream {
-                // A take streams: the writer follows its growing delivery until it is final (or stalls).
-                let sequence = next.sequence, pipeline = self.pipeline
-                let stalledHere = await deliverStream {
-                    guard pipeline.sessionID == session, let entry = pipeline.outbox.first(where: { $0.sequence == sequence }) else { return nil }
-                    return .init(snapshot: pipeline.snapshot(for: entry), stalled: entry.failed && !entry.final && !entry.retracted,
-                                 retracted: entry.retracted)
-                }
-                if stalledHere { stalled = (session, sequence); continue }
-            } else {
-                await deliver(next.text)
-            }
-            if let final = pipeline.outbox.first(where: { $0.sequence == next.sequence }), final.final, !final.retracted {
-                onDeliverySource(final.lineID, final.raw, final.text)
-            }
-            pipeline.acknowledge(sessionID: session, upTo: next.sequence)
-        }
-    }
-
-    /// A failed take left its partial text open: once the user retracted it (Retry / Insert as-is) it is erased and
-    /// the delivery acknowledged; a delivery that ended otherwise (discarded, reset) is just acknowledged.
-    private func settleStalled() async {
-        guard let held = stalled else { return }
-        guard held.session == pipeline.sessionID,
-              let entry = pipeline.outbox.first(where: { $0.sequence == held.sequence }) else { stalled = nil; return }
-        guard entry.retracted || entry.final else { return }
-        stalled = nil
-        if entry.retracted { await retractStream?() }
-        pipeline.acknowledge(sessionID: held.session, upTo: held.sequence)
-    }
-
     // MARK: Debug
 
     #if DEBUG || LEGATO_INTERNAL
@@ -488,8 +411,8 @@ import LegatoKeyboardCore
     }
     public var debugState: [String: Any] {
         ["phase": phase.rawValue, "speechMode": speechMode.rawValue, "instruction": instruction.debugState, "tail": tail, "notice": notice ?? "", "noticeID": noticeID, "warm": engine.isLive,
-         "pending": pipeline.pending, "outbox": pipeline.outbox.count, "fallbacks": pipeline.fallbacks, "debugSession": debugSession,
-         "delivered": delivered, "sessionID": pipeline.sessionID]
+         "pending": pipeline.pending, "fallbacks": pipeline.fallbacks, "debugSession": debugSession,
+         "sessionID": pipeline.sessionID]
             .merging(pipeline.takeState) { $1 }
     }
     #endif

@@ -175,23 +175,11 @@ private final class FieldCleaner: SentenceCleaning {
         #expect(results == 0)
     }
 
-    @Test func bufferedTakeCleansPendingWordsWithTheActualField() async {
-        let field = CleanupField("Shopping:\n- ")
-        let pipeline = DictationPipeline(cleaner: FieldCleaner(), sendMode: { .onStop })
-        pipeline.attachCleanupField(field, duringPauses: false)
-        await pipeline.receive(.init(sequence: 0, text: "teh milk", words: [], reason: "endpoint"))
-        await pipeline.finishTake()
-        #expect(field.text == "Shopping:\n- the milk")
-        #expect(pipeline.outbox.isEmpty)
-        #expect(pipeline.takePhase == .buffering)
-        #expect(pipeline.fieldCleanupOutcome?.status == .cleaned, "Presentation receives the confirmed outcome even without a History store")
-    }
-
     @Test func finalCleanupReadsOnlyAfterTheExactRawVersionLands() async throws {
         let clock = VirtualClock()
         let field = CleanupField("teh old boat.")
         field.complete = false // Like an iOS queue snapshot: changed bounded scopes cannot be merged safely.
-        let pipeline = DictationPipeline(cleaner: FieldCleaner(), clock: clock, supportsLive: true)
+        let pipeline = DictationPipeline(cleaner: FieldCleaner(), clock: clock)
         pipeline.attachCleanupField(field, duringPauses: true, waitsForLiveDelivery: true)
         pipeline.beginTake()
         await pipeline.receive(.init(sequence: 0, text: "teh green boat.", words: [], reason: "endpoint"))
@@ -233,7 +221,7 @@ private final class FieldCleaner: SentenceCleaning {
     func aSentenceIsCleanedWhenItEndsAndLandsInTheNextGap(perSentence: Bool) async {
         let sentence = "teh boat waits near the harbour today."
         let field = CleanupField(sentence)
-        let pipeline = DictationPipeline(cleaner: FieldCleaner(), supportsLive: true)
+        let pipeline = DictationPipeline(cleaner: FieldCleaner())
         pipeline.attachCleanupField(field, duringPauses: true, waitsForLiveDelivery: true, perSentence: perSentence)
         pipeline.beginTake()
         await pipeline.receive(.init(sequence: 0, text: sentence, words: [], reason: "endpoint"))
@@ -255,7 +243,7 @@ private final class FieldCleaner: SentenceCleaning {
     @Test func aSentenceLandsAroundSpeechTypedDuringItsCleanupInABoundedField() async {
         let field = CleanupField("Earlier text. teh boat waits near the harbour today.")
         field.complete = false
-        let pipeline = DictationPipeline(cleaner: FieldCleaner(), supportsLive: true)
+        let pipeline = DictationPipeline(cleaner: FieldCleaner())
         pipeline.attachCleanupField(field, duringPauses: true, waitsForLiveDelivery: true, perSentence: true)
         var events: [[String: Any]] = []
         pipeline.diagnostics = { event, fields in if event == "field.cleanup" { events.append(fields) } }
@@ -452,7 +440,7 @@ private final class FieldCleaner: SentenceCleaning {
     @Test func missingFinalDeliveryTimesOutWithoutReadingOrEditingTheOldScope() async {
         let clock = VirtualClock()
         let field = CleanupField("teh old boat.")
-        let pipeline = DictationPipeline(cleaner: FieldCleaner(), clock: clock, supportsLive: true)
+        let pipeline = DictationPipeline(cleaner: FieldCleaner(), clock: clock)
         pipeline.attachCleanupField(field, duringPauses: true, waitsForLiveDelivery: true)
         pipeline.beginTake()
         await pipeline.receive(.init(sequence: 0, text: "teh green boat.", words: [], reason: "endpoint"))
@@ -470,7 +458,7 @@ private final class FieldCleaner: SentenceCleaning {
     @Test func resetCancelsTheFinalDeliveryWaitWithoutReportingIntoTheNextTake() async {
         let clock = VirtualClock()
         let field = CleanupField("teh old boat.")
-        let pipeline = DictationPipeline(cleaner: FieldCleaner(), clock: clock, supportsLive: true)
+        let pipeline = DictationPipeline(cleaner: FieldCleaner(), clock: clock)
         pipeline.attachCleanupField(field, duringPauses: true, waitsForLiveDelivery: true)
         pipeline.beginTake()
         await pipeline.receive(.init(sequence: 0, text: "teh green boat.", words: [], reason: "endpoint"))
@@ -492,7 +480,7 @@ private final class FieldCleaner: SentenceCleaning {
         defer { try? FileManager.default.removeItem(at: historyURL) }
         let history = JSONLHistoryStore(fileURL: historyURL)
         let pipeline = DictationPipeline(history: history, cleaner: FieldCleaner(), clock: clock,
-                                        supportsLive: true, groupsLiveHistory: true)
+                                        groupsLiveHistory: true)
         pipeline.attachCleanupField(field, duringPauses: true, waitsForLiveDelivery: true)
         pipeline.beginTake()
         await pipeline.receive(.init(sequence: 0, text: "teh green boat.", words: [], reason: "endpoint"))
@@ -894,7 +882,7 @@ private final class RawCapturingCleaner: SentenceCleaning {
         let clock = VirtualClock()
         let field = CleanupField("")
         let cleaner = RawCapturingCleaner()
-        let pipeline = DictationPipeline(cleaner: cleaner, clock: clock, supportsLive: true)
+        let pipeline = DictationPipeline(cleaner: cleaner, clock: clock)
         pipeline.attachCleanupField(field, duringPauses: true, waitsForLiveDelivery: true, perSentence: true)
         var asked: [String] = []
         // The keyboard: types each snapshot, and answers an ask from its shadow.

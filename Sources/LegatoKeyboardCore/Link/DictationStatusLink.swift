@@ -2,7 +2,7 @@ import Foundation
 import LegatoCore
 
 public enum AudioRoute: String, Sendable, Codable, CaseIterable { case idle, dictation }
-public enum DictationTakePhase: String, Sendable, Codable, Equatable { case buffering, cleaning, failed }
+public enum DictationTakePhase: String, Sendable, Codable, Equatable { case buffering, cleaning }
 
 /// Lightweight dictation controls and presentation. Text delivery stays on LiveDictationLink.
 public struct DictationStatus: Codable, Equatable, Sendable {
@@ -25,10 +25,7 @@ public struct DictationStatus: Codable, Equatable, Sendable {
     public var error: String?
     public var voiceIsolationStatus: String?
     public var dictationTail: String?
-    public var dictationTake: String?
     public var dictationTakePhase: DictationTakePhase?
-    public var dictationCountdownStart: Double?
-    public var dictationCountdownDeadline: Double?
     public var dictationNotice: String?
     public var dictationNoticeID: Int?
     /// Correlates the glow with the press whose speech is being captured.
@@ -38,7 +35,7 @@ public struct DictationStatus: Codable, Equatable, Sendable {
 }
 
 public struct DictationControl: Codable, Equatable, Sendable {
-    public enum Action: String, Codable, Sendable { case stop, retry, insertAsIs }
+    public enum Action: String, Codable, Sendable { case stop }
     public var id = UUID().uuidString
     public var action: Action
     public var timestamp = ProcessInfo.processInfo.systemUptime

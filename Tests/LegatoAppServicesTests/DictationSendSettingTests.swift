@@ -11,11 +11,8 @@ import LegatoAgent
         return defaults
     }
 
-    @Test func defaultsToLiveWithAFiveSecondPauseAndHaikuCleanup() {
-        let store = defaults()
-        #expect(DictationSendSetting.mode(in: store) == .live)
-        #expect(DictationSendSetting.pause(in: store) == 5)
-        #expect(DictationSendSetting.cleanupModel(in: store) == .haiku)
+    @Test func theCleanupModelDefaultsToHaiku() {
+        #expect(DictationSendSetting.cleanupModel(in: defaults()) == .haiku)
     }
 
     @Test func theLiveSendDefaultsToManualAndUnknownValuesFallBack() {
@@ -60,28 +57,17 @@ import LegatoAgent
         #expect(store.string(forKey: ComposerWritingSettings.legacyModelKey) == ModelChoice.sonnet.rawValue, "A value already at the owner's key wins")
     }
 
-    @Test func storedModesRoundTripAndUnknownValuesFallBack() {
-        let store = defaults()
-        for mode in DictationSendSetting.Mode.allCases {
-            store.set(mode.rawValue, forKey: DictationSendSetting.modeKey)
-            #expect(DictationSendSetting.mode(in: store) == mode)
+    /// "On stop" and "After a pause" are gone: a stored choice and its pause are removed at launch, so every take is live.
+    @Test func theRetiredSendModesAreRemovedAtLaunch() {
+        for stored in ["onStop", "afterPause", "live"] {
+            let group = defaults()
+            group.set(stored, forKey: "dictation.send")
+            group.set(3.0, forKey: "dictation.pause")
+            group.set(true, forKey: DictationSendSetting.pauseSendsKey)
+            CleanupSettings(models: group, prompts: defaults()).migrate()
+            #expect(group.object(forKey: "dictation.send") == nil && group.object(forKey: "dictation.pause") == nil)
+            #expect(DictationSendSetting.pauseSends(in: group), "The settings that stay are untouched")
         }
-        store.set("nonsense", forKey: DictationSendSetting.modeKey)
-        #expect(DictationSendSetting.mode(in: store) == .live)
-    }
-
-    @Test func thePauseIsClampedToOneToTenSeconds() {
-        #expect(DictationSendSetting.clampedPause(0) == 1)
-        #expect(DictationSendSetting.clampedPause(-3) == 1)
-        #expect(DictationSendSetting.clampedPause(3) == 3)
-        #expect(DictationSendSetting.clampedPause(10) == 10)
-        #expect(DictationSendSetting.clampedPause(99) == 10)
-        #expect(DictationSendSetting.clampedPause(.nan) == 5)
-        let store = defaults()
-        store.set(42.0, forKey: DictationSendSetting.pauseKey)
-        #expect(DictationSendSetting.pause(in: store) == 10)
-        store.set(0.2, forKey: DictationSendSetting.pauseKey)
-        #expect(DictationSendSetting.pause(in: store) == 1)
     }
 
     /// The old Writing / Instruction model becomes the one cleanup model once, unless one is set; the old key goes either way.
