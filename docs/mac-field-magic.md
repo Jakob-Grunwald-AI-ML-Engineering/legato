@@ -8,7 +8,7 @@ Start dictation with your usual shortcut. The activity opens near the original c
 - **Insert** (→) sends exactly the draft as shown to the focused editor’s current caret or selection and closes the activity. Short drafts can type in and longer drafts paste in one go. If text is missing from the editor, copy the draft from **History**. Password drafts are private and do not appear in History.
 - **Discard** (←) clears the draft and closes the activity. **Undo Discard** is briefly available from the Legato menu bar icon.
 
-**Settings → Dictation** also holds the one **Cleanup model** (Haiku, Sonnet or Opus; it cleans as you speak, runs Magic and follows instructions) and your **Personal instructions**, which every Claude cleanup follows. Change these bindings in **Settings → Shortcut**. Each activity action shows its current shortcut. The activity owns its shortcuts while interactive and releases them on dismissal.
+**Settings → Dictation** also holds the one **Cleanup model** (Haiku, Sonnet or Opus; it cleans as you speak, runs Magic and follows instructions) and your **Personal instructions**, which every Claude cleanup follows. Change these bindings in **Settings → Shortcut**, where **Press** sets how the dictation shortcut works: tap or hold (default), tap to start and stop, or hold to talk. Each activity action shows its current shortcut. The activity owns its shortcuts while interactive and releases them on dismissal.
 
 ## Internal offline verification
 
