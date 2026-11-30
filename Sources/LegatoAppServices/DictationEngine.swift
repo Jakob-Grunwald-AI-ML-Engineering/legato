@@ -5,6 +5,7 @@ import LegatoComposerDoc
 import LegatoRoom
 import LegatoSoniox
 import LegatoVocabulary
+import LegatoVoiceIdentity
 
 /// The dictation route's Soniox side, shared by the iOS `KeyboardSession` and the Mac dictation hotkey:
 /// a Room of its own (never the composition's), one held, unbilled Soniox connection (`WarmStream`), the take
@@ -51,6 +52,9 @@ import LegatoVocabulary
     }
     /// Every live tail (the owner's latency probe or HUD).
     @ObservationIgnored public var onTail: (@MainActor (String) -> Void)?
+    /// Something the user should act on, shown the way the owner shows its own notices: once per take while the
+    /// saved voice is from an earlier voice model (dictation goes on without the background-voice filter).
+    @ObservationIgnored public var onNotice: (@MainActor (String) -> Void)?
 
     public init(sink: any DictationRouteSink, sonioxKey: @escaping @MainActor () -> String,
                 makeSocket: @escaping @Sendable () -> any SonioxSocket, vocabularyURL: URL,
@@ -226,6 +230,7 @@ import LegatoVocabulary
             if event.payload["event"] == .string("asr.finished") { consumedFinish = true }
             if event.payload["event"] == .string("asr.voiceIsolation"), case .string(let state) = event.payload["status"] {
                 voiceIsolationStatus = Self.voiceIsolationMessage(state)
+                if state == "updateVoice" { onNotice?(VoiceIdentityError.modelUpdated.localizedDescription) }
             }
         case .asrSegment:
             await room.resolveSegment(event.id)
@@ -341,6 +346,7 @@ import LegatoVocabulary
         case "identifying": "Identifying your voice…"
         case "matching": "Only your voice"
         case "uncertain": "Voice uncertain — speech withheld"
+        case "updateVoice": "Voice model updated — update your voice in Settings"
         default: nil
         }
     }

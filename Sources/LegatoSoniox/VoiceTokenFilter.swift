@@ -1,4 +1,5 @@
 import Foundation
+import LegatoVoiceIdentity
 
 /// Recall-first streaming policy. Decisions use only audio already available, never hold words,
 /// and remain sticky across provisional/final revisions of the same half-second start bin.
@@ -17,7 +18,13 @@ actor VoiceTokenFilter {
     private var latestEndMs = 0.0
     private var speechRunStartSample = 0
     private let matcher: Matcher
-    init(matcher: @escaping Matcher) { self.matcher = matcher }
+    private let policy: VoiceFilterPolicy
+    /// Sees every score the filter decides on (the replay tool's measurements); nil in production.
+    private let observer: (@Sendable (_ startMs: Double, _ endMs: Double, _ score: Float) -> Void)?
+    init(matcher: @escaping Matcher, policy: VoiceFilterPolicy = .standard,
+         observer: (@Sendable (_ startMs: Double, _ endMs: Double, _ score: Float) -> Void)? = nil) {
+        self.matcher = matcher; self.policy = policy; self.observer = observer
+    }
     func append(_ data: Data) {
         let bytes = [UInt8](data)
         for i in stride(from: 0, to: bytes.count - bytes.count % 2, by: 2) {
@@ -66,7 +73,7 @@ actor VoiceTokenFilter {
         } else if unavailable { result = Decision(admit: true, status: "unavailable") }
         else {
             let upper = Int(end * 16)
-            let lower = max(audioOffset, max(speechRunStartSample, upper - 32000))
+            let lower = max(audioOffset, max(speechRunStartSample, upper - VoiceIdentityService.filterWindowSamples))
             let availableUpper = audioOffset + audio.count
             if upper > availableUpper || upper - lower < 5600 {
                 lowEvidenceCount = 0
@@ -81,15 +88,16 @@ actor VoiceTokenFilter {
                     do {
                         let score = try await matcher(samples)
                         guard score.isFinite else { throw InvalidScore() }
+                        observer?(start, end, score)
                         if bin > lastEvidenceBin {
-                            if score >= 0.45 { lastPositiveBin = bin; lowEvidenceCount = 0 }
-                            else if score < 0.20 {
+                            if score >= policy.admitScore { lastPositiveBin = bin; lowEvidenceCount = 0 }
+                            else if score < policy.rejectScore {
                                 lowEvidenceCount = bin - lastEvidenceBin <= 3 ? lowEvidenceCount + 1 : 1
                             } else { lowEvidenceCount = 0 }
                             lastEvidenceBin = bin
                         }
-                        let reject = score < 0.20 && lowEvidenceCount >= 3 && bin - lastPositiveBin > 3
-                        result = Decision(admit: !reject, status: reject ? "filtered" : score >= 0.45 ? "matching" : "uncertain")
+                        let reject = score < policy.rejectScore && lowEvidenceCount >= policy.rejectAfter && bin - lastPositiveBin > 3
+                        result = Decision(admit: !reject, status: reject ? "filtered" : score >= policy.admitScore ? "matching" : "uncertain")
                     } catch {
                         // An unavailable optional filter must never cost the user their dictation.
                         unavailable = true; lowEvidenceCount = 0

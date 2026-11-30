@@ -2,11 +2,15 @@ import Foundation
 import Testing
 import LegatoRoom
 @testable import LegatoSoniox
+import LegatoVoiceIdentity
 
 @Suite(.timeLimit(.minutes(1))) struct VoiceIsolationTests {
     private var audio: Data { Data(repeating: 32, count: 16000 * 2 * 8) }
+    /// The streak and grace mechanics below need more than one low score to withhold.
+    private static let threeInARow = VoiceFilterPolicy(admitScore: 0.45, rejectScore: 0.20, rejectAfter: 3)
+    /// Uncertain (between the standard reject and admit scores) and matching speech; a clearly other voice is withheld.
     @Test func uncertainAndMatchingSpeechReachRoomWithoutWaiting() async throws {
-        for score: Float in [0.1, 0.3, 0.5, 0.8] {
+        for score: Float in [0.3, 0.4, 0.5, 0.8] {
             let room = Room(), socket = FakeSocket()
             let segments = await room.subscribe(participant: .logger, channels: [.asrSegment])
             var speech = segments.makeAsyncIterator()
@@ -54,7 +58,7 @@ import LegatoRoom
     }
     @Test func sustainedStrongOtherEvidenceBlocksNewBinsAndKeepsPartialFinalDecision() async {
         let matcher = MutableMatcher(score: 0.1)
-        let filter = VoiceTokenFilter { await matcher.match($0) }
+        let filter = VoiceTokenFilter(matcher: { await matcher.match($0) }, policy: Self.threeInARow)
         await filter.append(audio)
         let first = SonioxToken(text: "first", isFinal: true, startMs: 500, endMs: 900)
         let second = SonioxToken(text: "second", isFinal: true, startMs: 1000, endMs: 1400)
@@ -70,7 +74,7 @@ import LegatoRoom
     }
     @Test func admittedPartialStaysAdmittedWhenScoresDropAndPositiveMatchHasGrace() async {
         let matcher = MutableMatcher(score: 0.8)
-        let filter = VoiceTokenFilter { await matcher.match($0) }
+        let filter = VoiceTokenFilter(matcher: { await matcher.match($0) }, policy: Self.threeInARow)
         await filter.append(audio)
         let partial = SonioxToken(text: " mine", isFinal: false, startMs: 500, endMs: 900)
         #expect(await filter.filter([partial], force: false).tokens == [partial])
@@ -86,7 +90,7 @@ import LegatoRoom
     }
     @Test func pauseEndsPositiveGraceAndBackgroundDoesNotBorrowOldVoiceContext() async {
         let matcher = MutableMatcher(score: 0.8)
-        let filter = VoiceTokenFilter { await matcher.match($0) }
+        let filter = VoiceTokenFilter(matcher: { await matcher.match($0) }, policy: Self.threeInARow)
         await filter.append(audio)
         let own = SonioxToken(text: "mine", isFinal: true, startMs: 500, endMs: 900)
         #expect(await filter.filter([own], force: false).tokens == [own])

@@ -15,6 +15,10 @@ public enum VoiceSetupCopy {
     public static let setupButton = "Set up your voice"
     public static let notSetUp = "Set up your voice once: alone in a quiet room, read a few sentences aloud for about a minute."
     public static let saved = "Your voice is saved on this device."
+    /// The line under the option: nil while the saved voice waits for an update (``modelUpdated`` says so instead).
+    public static func status(hasProfile: Bool, needsUpdate: Bool) -> String? {
+        needsUpdate ? nil : hasProfile ? saved : notSetUp
+    }
     public static let setUpFirst = "Set up your voice first."
     /// Under the option; the model download is mentioned only before the first setup, which downloads it.
     public static func about(hasProfile: Bool) -> String {
@@ -46,6 +50,20 @@ public enum VoiceSetupCopy {
     public static func savedFile(_ url: URL) -> String {
         "Saved \(url.lastPathComponent) in \(url.deletingLastPathComponent().lastPathComponent)."
     }
+    // A voice saved with an earlier voice model.
+    public static let modelUpdated = "The voice model was updated. Update your voice to reduce background voices again: Legato downloads the new model and rebuilds your voice from your kept recordings."
+    public static let updateVoice = "Update voice"
+    public static let updating = "Downloading the new voice model and updating your voice…"
+    /// After Update voice: `remaining` profiles are on the new model; `dropped` had no kept recording to rebuild from.
+    public static func updated(remaining: Int, recordAgain dropped: [VoiceProfile]) -> String {
+        let names = dropped.map { "\($0.situationName) (\($0.route.displayName))" }
+        guard !names.isEmpty else { return "Your voice is updated." }
+        guard remaining > 0 else {
+            return "No recordings were kept to update your voice from, so Reduce background voices is off. Record \(list(names)) again."
+        }
+        return "Your voice is updated. Record \(list(names)) again: no recording was kept for \(names.count == 1 ? "it" : "them")."
+    }
+    public static func updateFailed(_ error: any Error) -> String { "Your voice could not be updated. \(error.localizedDescription)" }
     public static let deleteVoice = "Delete voice"
     public static let deleteVoiceAbout = "Deletes your voice, every setting recording and kept recording, and turns Reduce background voices off."
     public static let deleted = "Your voice and its recordings are deleted. Reduce background voices is off."
@@ -101,7 +119,7 @@ public enum VoiceSetupCopy {
             : "Saved \(name) with \(route)."
     }
     /// Before saving a setting whose voice is unlike the saved one.
-    public static let differentVoice = "This sounds different from your other recordings. If someone else was reading, record again."
+    public static let differentVoice = "This sounds different from your other recordings. If someone else was reading, record again: keeping it lets their voice through too."
     public static let recordAgain = "Record again"
     public static let keepIt = "Keep it"
     public static let tryAgain = "Try again"
@@ -124,8 +142,8 @@ public enum VoiceSetupCopy {
         "The recording stopped after \(minutes) minutes, so only \(sentences.count == 1 ? "sentence" : "sentences") \(list(sentences)) of \(count) \(sentences.count == 1 ? "was" : "were") used."
     }
     /// "1, 2 and 4"
-    static func list(_ numbers: [Int]) -> String {
-        let words = numbers.map(String.init)
+    static func list(_ numbers: [Int]) -> String { list(numbers.map(String.init)) }
+    static func list(_ words: [String]) -> String {
         guard words.count > 1 else { return words.first ?? "" }
         return words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1]
     }

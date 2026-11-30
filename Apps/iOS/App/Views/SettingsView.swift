@@ -209,11 +209,17 @@ private struct BackgroundVoicesView: View {
                 Toggle(VoiceSetupCopy.toggle, isOn: enrollment.optionBinding($onlyMyVoice))
                     .disabled(enrollment.isBusy)
                     .accessibilityIdentifier("settings.onlyMyVoice")
-                Text(enrollment.hasProfile ? VoiceSetupCopy.saved : VoiceSetupCopy.notSetUp)
-                    .font(.callout).foregroundStyle(.secondary)
+                if let status = VoiceSetupCopy.status(hasProfile: enrollment.hasProfile, needsUpdate: enrollment.needsUpdate) {
+                    Text(status).font(.callout).foregroundStyle(.secondary)
+                }
                 if !enrollment.hasProfile {
                     Button(VoiceSetupCopy.setupButton) { enrollment.startFirstSetup(access: microphone) }
                         .disabled(enrollment.isBusy).accessibilityIdentifier("settings.setUpVoice")
+                }
+                if enrollment.needsUpdate {
+                    Text(VoiceSetupCopy.modelUpdated).font(.callout).accessibilityIdentifier("settings.voiceModelUpdated")
+                    Button(VoiceSetupCopy.updateVoice) { enrollment.updateVoice() }
+                        .disabled(enrollment.isBusy).accessibilityIdentifier("settings.updateVoice")
                 }
                 notice(.voice)
             } footer: { Text(VoiceSetupCopy.about(hasProfile: enrollment.hasProfile)) }

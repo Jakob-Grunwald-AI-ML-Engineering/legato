@@ -7,12 +7,13 @@ import Foundation
 /// A step starts when the app shows it (``markShown(step:)``), so a label never covers audio from before the reader
 /// could see its sentence; the audio between two steps belongs to neither. A quiet step ends after its length. A
 /// reading step ends on Next sentence, or, while the dictation engine follows the reading (``Pacing/following``),
-/// once ``readShare`` of its words were recognised (``hear(_:)``) and the reader paused: no new word for
+/// once ``readShare`` of its words were recognised in order (``hear(_:)``) and the reader paused: no new word for
 /// ``settleSeconds`` and no speech for ``pauseSilenceSeconds``, so a fast reader's last words stay in their sentence.
 /// The engine's endpoint ends a read sentence at once (never before its last matching word). Words that do not belong
 /// to the sentence (a TV, another person, a wrong sentence) never end it, and neither does loudness or silence alone.
 /// Without the engine (``Pacing/manual``) only Next sentence ends a reading step; a hint asks for it after a short
-/// silence. Loudness only decides whether a step was read at all (a sentence skipped without speech is not labelled),
+/// silence. Loudness only decides whether a step was read at all when the engine did not hear it read (a sentence
+/// skipped without speech is not labelled),
 /// when a read sentence has paused, and the hints. The whole recording stops at a generous cap (``isOverrun``); the
 /// sentences read until then keep their labels.
 public struct VoiceCaptureSchedule: Sendable {
@@ -135,7 +136,8 @@ public struct VoiceCaptureSchedule: Sendable {
     /// A hint for a reading step: Next sentence after a pause following part of it (``longPauseSeconds`` without a new
     /// matching word while following along, so a pause to think mid-sentence brings no nudge;
     /// ``manualPauseSeconds`` of silence without the engine), and past its tolerant maximum either that or, with
-    /// nothing heard yet, to read it aloud.
+    /// nothing heard yet, to read it aloud; past the maximum, not while the reader is still going (a matching word
+    /// within ``noisyRoomSettleSeconds``, or without the engine speech within ``manualPauseSeconds``).
     public var hint: Hint? {
         guard let step = currentStep, step.prompt != nil, stepShown else { return nil }
         let spoke = activity.speechSeconds >= requiredSpeech(step)
@@ -146,7 +148,16 @@ public struct VoiceCaptureSchedule: Sendable {
             if spoke, activity.silenceSeconds >= Self.manualPauseSeconds { return .finishWithPause }
         }
         guard stepElapsed >= step.maximumSeconds else { return nil }
-        return spoke || matchedWords > 0 ? .finishWithPause : .readAloud
+        // A slow reader past the maximum is still reading: no hint until they pause.
+        switch pacing {
+        case .following:
+            if let last = lastMatchMs, nowMs - last < Self.noisyRoomSettleSeconds * 1000 { return nil }
+        case .manual:
+            if spoke, activity.silenceSeconds < Self.manualPauseSeconds { return nil }
+        }
+        // Following along, only the sentence's own words show it was read: a TV's loudness is not reading.
+        let read = pacing == .following ? matchedWords > 0 : spoke
+        return read ? .finishWithPause : .readAloud
     }
     /// 1-based numbers of the sentences labelled as read.
     public var readSentences: [Int] {
@@ -167,11 +178,7 @@ public struct VoiceCaptureSchedule: Sendable {
     /// counts only the words that matched it, slightly padded (``VoiceReadingSpans``), so a TV, another person or a
     /// wrong sentence inside its interval is left out; one read without the engine counts its whole interval.
     public var enrollmentParts: [[VoiceRecordingInterval]] {
-        zip(intervals, followed).compactMap { interval, followed in
-            guard interval.kind == .reading else { return nil }
-            guard followed else { return [interval] }
-            return VoiceReadingSpans.spans(of: interval, heard: heard.words(from: interval.startMs - Self.shownSlackMs))
-        }
+        VoiceReadingSpans.enrollmentParts(of: intervals, followed: followed, heard: heard)
     }
     /// Seconds of audio in ``enrollmentParts``: what the minimum reading for a profile counts.
     public var enrollmentSeconds: Double {
@@ -282,7 +289,9 @@ public struct VoiceCaptureSchedule: Sendable {
         let newestEnd = words.compactMap(\.endMs).max() ?? 0
         if words.count > wordCount || newestEnd > wordEndMs { lastWordMs = max(nowMs, newestEnd) }
         wordCount = words.count; wordEndMs = max(wordEndMs, newestEnd)
-        let match = check.match(words.map(\.text))
+        // In reading order and from the reading's start, so a TV's or a bystander's common words ("the", "and") neither
+        // fill the bar nor end the sentence.
+        let match = check.reading(words.map(\.text))
         let matchedEnd = zip(words, match.heard).filter(\.1).compactMap(\.0.endMs).max() ?? 0
         if match.matched > matchedWords { lastMatchMs = max(nowMs, matchedEnd) }
         matchedWords = match.matched; matchEndMs = matchedEnd
@@ -326,8 +335,9 @@ public struct VoiceCaptureSchedule: Sendable {
     private mutating func label(_ step: VoiceScriptStep) {
         let start = Double(stepStart) / sampleRate * 1000
         if let prompt = step.prompt {
-            // A sentence skipped without reading it is not labelled as read.
-            guard activity.speechSeconds >= Self.minimumSpeechSeconds else { return }
+            // A sentence skipped without reading it is not labelled as read. One the engine heard read counts however
+            // quiet it was: whispering can stay under the loudness gate for a whole sentence.
+            guard isRead || activity.speechSeconds >= Self.minimumSpeechSeconds else { return }
             intervals.append(.init(kind: .reading, startMs: start, endMs: nowMs, prompt: prompt))
             followed.append(pacing == .following)
         } else {

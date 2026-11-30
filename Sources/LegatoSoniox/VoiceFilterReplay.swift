@@ -29,6 +29,11 @@ public enum VoiceFilterReplay {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent(VoiceRecordingStore.tokensName)) else { return nil }
             return try decode(data)
         }
+        /// The answers as the voice setup's word check heard them live, in order.
+        public var heard: [VoiceHeardUpdate] { responses.map { VoiceHeardUpdate(soniox: $0.tokens, finished: $0.finished == true) } }
+        /// The word check's answers saved with a kept recording, nil without: what rebuilding its profile reads
+        /// (`VoiceIdentityService.rebuildProfiles`).
+        public static func heard(in folder: URL) throws -> [VoiceHeardUpdate]? { try load(in: folder)?.heard }
     }
     /// Where a replay gets a recording's tokens.
     public enum TokenSource: Sendable, Equatable {
@@ -49,10 +54,26 @@ public enum VoiceFilterReplay {
         public var token: SonioxToken
         public var admitted: Bool
     }
+    /// One score the filter decided on: the token it was computed for (milliseconds) and the best profile cosine.
+    public struct Evidence: Sendable, Equatable, Codable {
+        public var startMs: Double
+        public var endMs: Double
+        public var score: Float
+    }
 
-    /// Final word tokens in order, each marked admitted or withheld by the filter with `matcher`.
-    public static func run(samples: [Float], responses: [Response], matcher: @escaping @Sendable ([Float]) async throws -> Float) async -> [Decision] {
-        let filter = VoiceTokenFilter(matcher: matcher)
+    /// Final word tokens in order, each marked admitted or withheld by the filter with `matcher` and `policy`.
+    public static func run(samples: [Float], responses: [Response], policy: VoiceFilterPolicy = .standard,
+                           matcher: @escaping @Sendable ([Float]) async throws -> Float) async -> [Decision] {
+        await runMeasured(samples: samples, responses: responses, policy: policy, matcher: matcher).decisions
+    }
+
+    /// The same replay, plus every score the filter computed, in order.
+    public static func runMeasured(samples: [Float], responses: [Response], policy: VoiceFilterPolicy = .standard,
+                                   matcher: @escaping @Sendable ([Float]) async throws -> Float) async -> (decisions: [Decision], evidence: [Evidence]) {
+        let log = EvidenceLog()
+        let filter = VoiceTokenFilter(matcher: matcher, policy: policy) { start, end, score in
+            log.add(Evidence(startMs: start, endMs: end, score: score))
+        }
         var sent = 0, decisions: [Decision] = []
         for response in responses {
             let target = response.t.map { min(samples.count, max(sent, Int(($0 * 16000).rounded()))) } ?? samples.count
@@ -66,7 +87,14 @@ public enum VoiceFilterReplay {
                 if token.isFinal && !token.text.hasPrefix("<") { decisions.append(Decision(token: token, admitted: admitted)) }
             }
         }
-        return decisions
+        return (decisions, log.items)
+    }
+
+    private final class EvidenceLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [Evidence] = []
+        func add(_ item: Evidence) { lock.lock(); stored.append(item); lock.unlock() }
+        var items: [Evidence] { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
     private static func pcm16(_ samples: ArraySlice<Float>) -> Data {
@@ -83,10 +111,14 @@ public enum VoiceFilterReplay {
 /// leading space (or the first) to the next; it lies in the interval holding its midpoint. A word counts as
 /// admitted only when every piece got through; `partial` counts words that got through in part.
 public struct VoiceReplayScore: Sendable, Equatable, Codable {
-    /// Words inside reading intervals (the user's own voice).
+    /// Words the user read: inside a reading interval and, when the reader's spans are known, inside one of them.
     public var ownWords = 0
     public var ownAdmitted = 0
     public var ownPartial = 0
+    /// Words inside a reading interval but outside the reader's spans (``VoiceRecordingSidecar/enrollmentParts(heard:)``):
+    /// words that are not the sentence's, mostly a TV or another person talking over the reading.
+    public var otherWhileReadingWords = 0
+    public var otherWhileReadingAdmitted = 0
     /// Words inside quiet intervals (the surroundings: TV, other people).
     public var backgroundWords = 0
     public var backgroundAdmitted = 0
@@ -95,7 +127,8 @@ public struct VoiceReplayScore: Sendable, Equatable, Codable {
     public var unlabelledWords = 0
     public init() {}
 
-    public init(decisions: [VoiceFilterReplay.Decision], intervals: [VoiceRecordingInterval]) {
+    /// `readerSpans`: where the user read the sentences (nil: every word of a reading interval is the user's).
+    public init(decisions: [VoiceFilterReplay.Decision], intervals: [VoiceRecordingInterval], readerSpans: [VoiceRecordingInterval]? = nil) {
         var words: [(start: Double?, end: Double?, admitted: Int, pieces: Int)] = []
         for decision in decisions {
             let token = decision.token
@@ -113,7 +146,12 @@ public struct VoiceReplayScore: Sendable, Equatable, Codable {
             let middle = (start + (word.end ?? start)) / 2
             let all = word.admitted == word.pieces, some = word.admitted > 0 && !all
             switch intervals.first(where: { $0.contains(ms: middle) })?.kind {
-            case .reading: ownWords += 1; if all { ownAdmitted += 1 }; if some { ownPartial += 1 }
+            case .reading:
+                if let readerSpans, !readerSpans.contains(where: { $0.contains(ms: middle) }) {
+                    otherWhileReadingWords += 1; if all { otherWhileReadingAdmitted += 1 }
+                } else {
+                    ownWords += 1; if all { ownAdmitted += 1 }; if some { ownPartial += 1 }
+                }
             case .quiet: backgroundWords += 1; if all { backgroundAdmitted += 1 }; if some { backgroundPartial += 1 }
             case nil: unlabelledWords += 1
             }
@@ -124,6 +162,7 @@ public struct VoiceReplayScore: Sendable, Equatable, Codable {
         var sum = a
         sum.ownWords += b.ownWords; sum.ownAdmitted += b.ownAdmitted; sum.ownPartial += b.ownPartial
         sum.backgroundWords += b.backgroundWords; sum.backgroundAdmitted += b.backgroundAdmitted; sum.backgroundPartial += b.backgroundPartial
+        sum.otherWhileReadingWords += b.otherWhileReadingWords; sum.otherWhileReadingAdmitted += b.otherWhileReadingAdmitted
         sum.unlabelledWords += b.unlabelledWords
         return sum
     }

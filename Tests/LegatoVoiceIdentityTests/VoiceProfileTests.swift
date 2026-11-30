@@ -52,16 +52,19 @@ import Testing
         // Somebody else: unlike both profiles.
         let other = unit([-0.1, 0.05, 1])
         #expect(score(other) < VoiceProfileSet.differentVoiceScore && set.soundsDifferent(other, route: .unknown, revision: "r"))
-        // The user on another microphone scores low against one profile (0.22–0.29 measured), but not below the
-        // threshold, and only the best match counts.
-        let crossMic = unit([0.26, -0.3, 0.92])
-        #expect(score(crossMic) >= 0.22 && score(crossMic) < 0.3)
+        // Another person in the room scored 0.11–0.29 against the user's profiles: asks.
+        let roommate = unit([0.29, -0.2, 0.94])
+        #expect(score(roommate) > 0.2 && score(roommate) < 0.3)
+        #expect(set.soundsDifferent(roommate, route: .unknown, revision: "r"))
+        // The user on another microphone (0.66–0.79 measured) does not, and only the best match counts.
+        let crossMic = unit([0.7, 0.2, 0.68])
+        #expect(score(crossMic) >= 0.66 && score(crossMic) < 0.8)
         #expect(!set.soundsDifferent(crossMic, route: .unknown, revision: "r"))
         #expect(!set.soundsDifferent(unit([0.9, 0.2, 0.3]), route: .unknown, revision: "r"))
         // Nothing to compare against (the first setup, or profiles of another model revision): never asks.
         #expect(!VoiceProfileSet().soundsDifferent(other, route: .unknown, revision: "r"))
         #expect(!set.soundsDifferent(other, route: .unknown, revision: "newer"))
-        #expect(VoiceProfileSet.differentVoiceScore <= 0.22)
+        #expect(VoiceProfileSet.differentVoiceScore > 0.29 && VoiceProfileSet.differentVoiceScore < 0.66)
     }
 
     @Test func onTheSameMicrophoneADifferentVoiceIsCheckedMoreStrictly() {
@@ -69,14 +72,22 @@ import Testing
         let airPods = VoiceInputRoute(kind: "bluetooth", name: "AirPods Pro")
         let me = unit([1, 0.1, 0])
         let set = VoiceProfileSet(profiles: [profile("alone", builtIn, me)])
-        // Someone else on the same microphone: 0.39 (the measured median between different voices) asks.
-        let other = unit([0.39, 0.92, 0])
+        // Someone else on the same microphone: about 0.39 (other voices measured 0.01–0.37) asks.
+        let other = unit([0.3, 0.95, 0])
         #expect(VoiceProfileSet.bestScore(other, among: [me])! < VoiceProfileSet.differentVoiceScoreSameRoute)
         #expect(set.soundsDifferent(other, route: builtIn, revision: "r"))
-        // The user again on that microphone does not.
+        // The user's least similar setting (whispering, 0.68 measured; here about 0.71) does not, nor the user again.
+        let whisper = unit([0.62, 0.75, 0])
+        #expect(VoiceProfileSet.bestScore(whisper, among: [me])! < 0.75)
+        #expect(!set.soundsDifferent(whisper, route: builtIn, revision: "r"))
         #expect(!set.soundsDifferent(unit([0.95, 0.2, 0.05]), route: builtIn, revision: "r"))
-        // On a microphone with no profile yet, only the lenient cross-microphone threshold applies.
-        #expect(!set.soundsDifferent(other, route: airPods, revision: "r"))
+        // On a microphone with no profile yet, only the lenient cross-microphone threshold applies: a score between
+        // the two thresholds asks on the same microphone but not on another.
+        let between = unit([0.35, 0.92, 0])
+        let betweenScore = VoiceProfileSet.bestScore(between, among: [me])!
+        #expect(betweenScore >= VoiceProfileSet.differentVoiceScore && betweenScore < VoiceProfileSet.differentVoiceScoreSameRoute)
+        #expect(set.soundsDifferent(between, route: builtIn, revision: "r"))
+        #expect(!set.soundsDifferent(between, route: airPods, revision: "r"))
     }
 
     @Test func matchableSkipsOtherRevisionsSizesAndNonFiniteVectors() {
@@ -220,5 +231,23 @@ import Testing
         }
         #expect(service.recordings.list().isEmpty)
         #expect(!VoiceIdentityService.hasStoredProfile(at: root))
+    }
+
+    /// A voice saved with an earlier model is never matched: dictation is told to update it in Settings, and nothing
+    /// is downloaded. Rebuilding keeps current profiles and drops one that has no kept recording to rebuild from.
+    @Test func aVoiceFromAnEarlierModelAsksForAnUpdateAndDropsWhatCannotBeRebuilt() async throws {
+        let root = try temporaryRoot()
+        let embedding = (0..<192).map { Float($0) / 192 }
+        let old = profile("alone", .unknown, embedding, revision: "f316edbc70d9023a94aaf8965538aba4330dc28e")
+        try VoiceJSON.encoder.encode(VoiceProfileSet(profiles: [old])).write(to: root.appendingPathComponent(VoiceIdentityService.profilesName))
+        let service = VoiceIdentityService(root: root)
+        #expect(try await service.profileSet().outdated(revision: VoiceIdentityService.modelRevision).map(\.situationID) == ["alone"])
+        await #expect(throws: VoiceIdentityError.modelUpdated) { try await service.requireReady() }
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(VoiceIdentityService.modelName).path))
+
+        let current = profile("car", VoiceInputRoute(kind: "builtIn", name: "iPhone Microphone"), embedding, revision: VoiceIdentityService.modelRevision)
+        let rebuild = try await service.rebuildProfiles(VoiceProfileSet(profiles: [old, current]), from: [], heard: { _ in nil })
+        #expect(rebuild.dropped == [old] && rebuild.rebuilt.isEmpty && rebuild.set.profiles == [current])
+        #expect(rebuild.set.outdated(revision: VoiceIdentityService.modelRevision).isEmpty)
     }
 }

@@ -221,6 +221,8 @@ public struct VoiceSetupMicrophone {
     public static let shared = VoiceEnrollmentController()
     public private(set) var isBusy = false
     public private(set) var hasProfile = VoiceIsolationSettings.hasProfile
+    /// The saved voice has profiles from an earlier voice model, which are not matched until ``updateVoice()``.
+    public private(set) var needsUpdate = false
     public private(set) var guide: VoiceGuide?
     /// Whether the recording sheet is shown; changes only when it opens or closes.
     public private(set) var isGuidePresented = false
@@ -262,6 +264,8 @@ public struct VoiceSetupMicrophone {
             let set = (try? await service.profileSet()) ?? VoiceProfileSet()
             let rows = Self.rows(set)
             if rows != situations { situations = rows }
+            let outdated = !set.outdated(revision: VoiceIdentityService.modelRevision).isEmpty
+            if outdated != needsUpdate { needsUpdate = outdated }
             let kept = store.list()
             if kept != recordings { recordings = kept }
         }
@@ -425,7 +429,7 @@ public struct VoiceSetupMicrophone {
                 guide?.phase = .saving
                 setStatus(VoiceSetupCopy.saving(firstSetup: firstSetup, name: situation.name))
             }
-            try await service.save(embedding: embedding, situation: situation, route: route, keeping: kept)
+            try await service.save(embedding: embedding, situation: situation, route: route, reading: segments, keeping: kept)
             try check(token)
             hasProfile = VoiceIsolationSettings.hasProfile
             if firstSetup { VoiceIsolationSettings.enabled = true }
@@ -596,6 +600,27 @@ public struct VoiceSetupMicrophone {
         clearNotice()
         Task {
             do { try await service.deleteSituation(id: id) } catch { notice = .init(place: .settings, text: error.localizedDescription) }
+            refresh()
+        }
+    }
+
+    /// "Update voice": downloads the new voice model and rebuilds the voice from the kept recordings
+    /// (``VoiceIdentityService/updateProfiles(heard:)``). The notice names the settings that must be recorded again;
+    /// with none rebuilt, Reduce background voices turns off.
+    public func updateVoice() {
+        guard !isBusy else { return }
+        clearNotice()
+        isBusy = true
+        notice = .init(place: .voice, text: VoiceSetupCopy.updating)
+        operation = Task {
+            do {
+                let rebuild = try await service.updateProfiles(heard: VoiceFilterReplay.TokenCache.heard(in:))
+                if rebuild.set.profiles.isEmpty { VoiceIsolationSettings.enabled = false }
+                notice = .init(place: .voice, text: VoiceSetupCopy.updated(remaining: rebuild.set.profiles.count, recordAgain: rebuild.dropped))
+            } catch {
+                notice = Task.isCancelled ? nil : .init(place: .voice, text: VoiceSetupCopy.updateFailed(error))
+            }
+            isBusy = false; operation = nil
             refresh()
         }
     }

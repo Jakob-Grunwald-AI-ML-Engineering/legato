@@ -49,10 +49,14 @@ public struct VoiceProfile: Codable, Sendable, Equatable {
     public var revision: String
     /// The kept recording this profile was computed from, if recordings were kept.
     public var recordingID: String?
+    /// How this setting's voice scored against the profiles saved before it (``VoiceIdentityService/crossFloor(reading:against:)``):
+    /// what the filter can expect where a setting is not recorded. Nil for the first profile and profiles saved before it existed.
+    public var crossFloor: Float?
     public init(situationID: String, situationName: String, route: VoiceInputRoute, embedding: [Float], date: Date,
-                revision: String, recordingID: String? = nil) {
+                revision: String, recordingID: String? = nil, crossFloor: Float? = nil) {
         self.situationID = situationID; self.situationName = situationName; self.route = route
         self.embedding = embedding; self.date = date; self.revision = revision; self.recordingID = recordingID
+        self.crossFloor = crossFloor
     }
 }
 
@@ -98,6 +102,9 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
             .map(\.embedding)
     }
 
+    /// Profiles from another model revision: never matched, rebuilt by ``VoiceIdentityService/updateProfiles(heard:)``.
+    public func outdated(revision: String) -> [VoiceProfile] { profiles.filter { $0.revision != revision } }
+
     /// The best cosine of a normalized `vector` against normalized profile embeddings; nil when nothing is comparable.
     public static func bestScore(_ vector: [Float], among embeddings: [[Float]]) -> Float? {
         embeddings.filter { $0.count == vector.count }
@@ -105,15 +112,20 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
             .max()
     }
 
+    /// The filter's thresholds for this voice: personal once settings have measured cross floors, standard before.
+    public func filterPolicy(revision: String) -> VoiceFilterPolicy {
+        VoiceFilterPolicy.personal(crossFloors: profiles.filter { $0.revision == revision }.compactMap(\.crossFloor))
+    }
+
     /// Below this best cosine to the saved profiles, a new setting recording asks whether someone else was reading.
-    /// An estimate, set low on purpose: the check only asks and never rejects, and the user's own voice on another
-    /// microphone has scored 0.22–0.29 against a profile from a different one, so a stricter value would ask real users.
-    /// It catches only a clearly different voice: between twelve macOS `say` voices reading the setup sentences, the
-    /// median score was 0.39 and only 17% of pairs fell below 0.2 (the same voice reading other text: 0.96–0.99).
-    /// Calibrate it once kept recordings of real users on several microphones exist.
-    public static let differentVoiceScore: Float = 0.2
+    /// The check only asks and never rejects. Measured under ReDimNet2-B3 (#365) with one user: their Mac meeting voice
+    /// scored 0.66–0.79 against their iPhone profiles, other people in those meetings 0.11–0.29, and fifteen macOS
+    /// `say` voices 0.01–0.37.
+    public static let differentVoiceScore: Float = 0.4
     /// The same check against profiles recorded on the same microphone route, where the cross-microphone drift above
-    /// does not apply: the same `say` voice scored 0.96–0.99, different voices a median of 0.39. An estimate; it only asks.
+    /// does not apply. Measured under ReDimNet2-B3 (#365) on one user's six iPhone settings: each setting's best match
+    /// among the others was 0.68–0.97; fifteen macOS `say` voices reading about 25 s scored 0.01–0.37 against them, and
+    /// 10 s of TV or YouTube speech 0.15–0.28. It only asks.
     public static let differentVoiceScoreSameRoute: Float = 0.5
 
     /// Whether a new recording's `embedding` on `route` sounds like someone other than the saved voice: its best match
@@ -137,6 +149,18 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
                                                        route: .unknown, embedding: legacy.embedding, date: date, revision: legacy.revision)])
     }
 
+}
+
+/// What ``VoiceIdentityService/rebuildProfiles(_:from:heard:)`` made of a voice saved with an earlier model.
+public struct VoiceProfileRebuild: Sendable, Equatable {
+    /// The profile set with every profile on the current model: rebuilt ones, ones already current, none dropped.
+    public var set: VoiceProfileSet
+    public var rebuilt: [VoiceProfile]
+    /// Profiles with no kept recording to rebuild from (or too little reading in it): their settings need recording again.
+    public var dropped: [VoiceProfile]
+    public init(set: VoiceProfileSet, rebuilt: [VoiceProfile], dropped: [VoiceProfile]) {
+        self.set = set; self.rebuilt = rebuilt; self.dropped = dropped
+    }
 }
 
 /// The JSON shape of every voice file (profiles, recording sidecars): ISO 8601 dates, sorted keys.
