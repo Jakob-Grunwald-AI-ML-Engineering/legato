@@ -1,10 +1,34 @@
 #if DEBUG && canImport(llama)
-// Opt-in Debug pilot (scripts/dev/local-llama.md): the pilot LoRA cleanup model (Gemma 4 E2B GGUF + the n1000 adapter) on
-// the phone's CPU through llama.cpp. The files are copied onto the phone by hand (`Library/LocalCleanup/gguf/` in the
-// app's data container); nothing here downloads.
+// Opt-in Debug pilot (scripts/dev/local-llama.md): the pilot LoRA cleanup model (Gemma 4 E2B GGUF + the n1000 adapter)
+// through llama.cpp, shared by the iPhone (CPU) and the Mac (Metal) apps. The files are put in place by hand
+// (`LocalCleanupHost.filesRoot`); nothing here downloads.
 import Darwin
 import Foundation
 import Synchronization
+
+/// What differs per app: where the settings, the model files and the logs live. Everything else is shared.
+enum LocalCleanupHost {
+    #if os(iOS)
+    /// The App Group, beside the cleanup model setting the keyboard reads too.
+    static var defaults: UserDefaults { AppGroup.defaults }
+    /// `Library/LocalCleanup/` in the app's data container.
+    static var filesRoot: URL { URL.libraryDirectory.appending(path: "LocalCleanup", directoryHint: .isDirectory) }
+    /// llama.cpp's own log: the app's `Library/Caches/`.
+    static var engineLogDirectory: URL { URL.cachesDirectory }
+    /// The call log: `Library/Caches/` in the App Group.
+    static var callLogDirectory: URL? { AppGroup.containerURL?.appending(path: "Library/Caches", directoryHint: .isDirectory) }
+    #else
+    /// The Mac app's standard defaults, where `DictationSendSetting` keeps the cleanup model.
+    static var defaults: UserDefaults { .standard }
+    /// `~/Library/Application Support/Legato/LocalCleanup/`, beside the app's other data.
+    static var filesRoot: URL {
+        URL.applicationSupportDirectory.appending(path: "Legato/LocalCleanup", directoryHint: .isDirectory)
+    }
+    /// `~/Library/Caches/Legato/` (the app is not sandboxed: the bare caches directory is shared by every app).
+    static var engineLogDirectory: URL { URL.cachesDirectory.appending(path: "Legato", directoryHint: .isDirectory) }
+    static var callLogDirectory: URL? { engineLogDirectory }
+    #endif
+}
 
 /// The two GGUF bases to switch between (Settings → Dictation, below the cleanup model).
 enum LocalCleanupQuant: String, CaseIterable, Sendable {
@@ -21,10 +45,10 @@ enum LocalCleanupQuant: String, CaseIterable, Sendable {
     }
 }
 
-/// Where the hand-copied files live, in the app's data container: `Library/LocalCleanup/gguf/` holds the two bases and
-/// `lora.gguf`. Nothing else is kept there.
+/// Where the hand-copied files live (`LocalCleanupHost.filesRoot`): `gguf/` holds the bases and `lora.gguf`. Nothing else
+/// is kept there.
 enum LocalCleanupFiles {
-    static var root: URL { URL.libraryDirectory.appending(path: "LocalCleanup", directoryHint: .isDirectory) }
+    static var root: URL { LocalCleanupHost.filesRoot }
     static func gguf(_ quant: LocalCleanupQuant) -> URL { root.appending(path: "gguf/\(quant.fileName)") }
     static var lora: URL { root.appending(path: "gguf/lora.gguf") }
     /// Paths relative to `root` that are kept: the bases and the adapter. `local-cleanup-files prune` deletes everything else
@@ -72,7 +96,7 @@ enum LocalCleanupFailure: Error, CustomStringConvertible {
     case missingFiles(String), notLoaded, promptTooLong(Int), engine(String)
     var description: String {
         switch self {
-        case .missingFiles(let what): "missing \(what) in Library/LocalCleanup"
+        case .missingFiles(let what): "missing \(what) in \(LocalCleanupFiles.root.lastPathComponent)"
         case .notLoaded: "not loaded"
         case .promptTooLong(let tokens): "prompt of \(tokens) tokens does not fit"
         case .engine(let message): message
@@ -163,7 +187,7 @@ enum ProcessCPU {
     }
 }
 
-/// The process's jetsam-accounted memory.
+/// The process's footprint (what jetsam counts on the iPhone) and, on the Mac, its resident size.
 enum ProcessMemory {
     static func snapshot() -> [String: Any] {
         var info = task_vm_info_data_t()
@@ -173,8 +197,13 @@ enum ProcessMemory {
         }
         guard result == KERN_SUCCESS else { return ["error": Int(result)] }
         let mib = { (bytes: UInt64) in Double(bytes) / 1_048_576 }
+        #if os(iOS)
         return ["footprintMiB": mib(info.phys_footprint), "peakMiB": mib(UInt64(max(0, info.ledger_phys_footprint_peak))),
                 "availableMiB": mib(UInt64(os_proc_available_memory()))]
+        #else
+        return ["footprintMiB": mib(info.phys_footprint), "peakMiB": mib(UInt64(max(0, info.ledger_phys_footprint_peak))),
+                "residentMiB": mib(info.resident_size)]
+        #endif
     }
 }
 #endif

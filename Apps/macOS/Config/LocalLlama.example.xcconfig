@@ -1,0 +1,9 @@
+// Copy to LocalLlama.xcconfig (git-ignored) and set the path: the "Local (pilot)" cleanup engine then builds into Debug
+// builds (scripts/dev/local-llama.md). Release never links llama.
+LEGATO_LLAMA_SLICE = /absolute/path/to/llama.xcframework/macos-arm64
+FRAMEWORK_SEARCH_PATHS[sdk=macosx*] = $(inherited) $(LEGATO_LLAMA_SLICE)
+OTHER_LDFLAGS[sdk=macosx*] = $(inherited) -framework llama
+// The embed script copies the framework from outside the project.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+// The slice is Apple silicon only.
+ARCHS = arm64

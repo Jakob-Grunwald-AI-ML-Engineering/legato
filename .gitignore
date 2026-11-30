@@ -9,8 +9,9 @@ build/
 .claude/worktrees/
 Apps/iOS/Gen/
 Apps/iOS/*.xcodeproj
-# The iOS Debug opt-in to a local llama.cpp build (scripts/dev/local-llama.md)
+# The iOS and Mac Debug opt-in to a local llama.cpp build (scripts/dev/local-llama.md)
 Apps/iOS/Config/LocalLlama.xcconfig
+Apps/macOS/Config/LocalLlama.xcconfig
 __pycache__/
 
 # Local build output (scripts/dev/prune-build-caches.sh)

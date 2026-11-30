@@ -109,7 +109,14 @@ import OSLog
                 sendMode: { DictationSendSetting.mode() }, supportsLive: true, groupsLiveHistory: true)
             instruction = InstructionSession(runner: MacOfflineInstructionRunner(), history: history)
         } else {
+            #if DEBUG && canImport(llama)
+            // Debug builds with the local llama.cpp opt-in: "Local (pilot)" beside Haiku and Sonnet (Apps/Shared/LocalCleanup).
+            LocalPilot.shared.startMac()
+            pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, supportsLive: true, groupsLiveHistory: true,
+                                         wrapCleaner: { LocalPilot.shared.makeRouter(remote: $0, personalization: $1) })
+            #else
             pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, supportsLive: true, groupsLiveHistory: true)
+            #endif
             instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
         }
         #else
