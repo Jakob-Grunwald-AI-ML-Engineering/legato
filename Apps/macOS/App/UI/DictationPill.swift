@@ -187,12 +187,14 @@ private struct ComposerDeparture {
         position(panel)
         panel.ignoresMouseEvents = !interactive
         RealInput.shared.setOwnArea(interactive ? Self.flipCoordinates(panel.frame) : .null)
-        panel.orderFrontRegardless()
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if !panel.isVisible {
+            // The draft appears with its content: growing from the collapsed, fading island showed an empty pale pill
+            // with faint text for a frame. Lay out the presented content before the panel is ordered in.
             presentation.jump(to: true)
-        } else {
-            presentation.open()
+            panel.contentView?.layoutSubtreeIfNeeded()
+            panel.displayIfNeeded()
         }
+        panel.orderFrontRegardless()
     }
 
     private func updateContent(_ draft: MacComposerDraft, interactive: Bool) {
