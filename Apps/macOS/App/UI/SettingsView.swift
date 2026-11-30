@@ -7,9 +7,19 @@ import LegatoAgent
 import LegatoMac
 
 struct SettingsView: View {
-    private enum Page: String, CaseIterable, Identifiable {
-        case overview = "Overview", voice = "Voice", dictation = "Dictation", meetings = "Meetings", keys = "API Keys", shortcut = "Shortcut"
+    private enum Page: CaseIterable, Identifiable {
+        case overview, voice, dictation, meetings, keys, shortcut
         var id: Self { self }
+        var title: String {
+            switch self {
+            case .overview: "Overview"
+            case .voice: SettingsCopy.Page.voice
+            case .dictation: SettingsCopy.Page.dictation
+            case .meetings: "Meetings"
+            case .keys: SettingsCopy.Page.keys
+            case .shortcut: "Shortcut"
+            }
+        }
         var symbol: String {
             switch self {
             case .voice: "person.wave.2"
@@ -24,9 +34,9 @@ struct SettingsView: View {
             switch self {
             case .voice: "Choose the microphone and quietly reduce background voices."
             case .overview: "Your voice, ready to write."
-            case .dictation: "How your words are cleaned in the draft."
+            case .dictation: SettingsCopy.Page.dictationSubtitle
             case .meetings: "Record, transcribe and summarize your calls."
-            case .keys: "Connect transcription and Magic."
+            case .keys: SettingsCopy.Page.keysSubtitle
             case .shortcut: "Dictate and use Magic anywhere on your Mac."
             }
         }
@@ -59,7 +69,7 @@ struct SettingsView: View {
                     }
                 }.padding(.horizontal, 16).padding(.top, 24)
                 List(Page.allCases, selection: $page) { item in
-                    Label(item.rawValue, systemImage: item.symbol).padding(.vertical, 5).tag(item)
+                    Label(item.title, systemImage: item.symbol).padding(.vertical, 5).tag(item)
                 }.listStyle(.sidebar)
                 Text("Made for your flow.").font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 16).padding(.bottom, 20)
@@ -68,7 +78,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(currentPage.rawValue).font(.largeTitle.weight(.bold))
+                        Text(currentPage.title).font(.largeTitle.weight(.bold))
                         Text(currentPage.subtitle).foregroundStyle(.secondary)
                     }
                     switch currentPage {
@@ -104,7 +114,7 @@ struct SettingsView: View {
             card {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("SETUP").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    readiness("Writing & transcription", detail: "Claude writes your text. Soniox transcribes your voice.", ready: claudeSaved && sonioxSaved, action: "Manage keys") { page = .keys }
+                    readiness("Writing & transcription", detail: SettingsCopy.Page.keysSubtitle, ready: claudeSaved && sonioxSaved, action: "Manage keys") { page = .keys }
                     Divider()
                     readiness("Global shortcuts", detail: "Magic \(controller.settings.hotkey?.displayName ?? "not set"), dictation \(controller.settings.dictationHotkey?.displayName ?? "not set").", ready: controller.settings.hotkey != nil && controller.settings.dictationHotkey != nil, action: "Edit shortcuts") { page = .shortcut }
                 }
@@ -116,38 +126,38 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             card {
                 VStack(alignment: .leading, spacing: 8) {
-                    Toggle(CleanupSettingsCopy.cleanAsISpeak, isOn: Binding(
+                    Toggle(SettingsCopy.cleanAsISpeak, isOn: Binding(
                         get: { liveSend == DictationSendSetting.LiveSend.sentence.rawValue },
                         set: { liveSend = ($0 ? DictationSendSetting.LiveSend.sentence : .manual).rawValue }))
                         .font(.headline).accessibilityIdentifier("settings.cleanAsISpeak")
-                    Text(CleanupSettingsCopy.cleanAsISpeakCaption).font(.callout).foregroundStyle(.secondary)
+                    Text(SettingsCopy.cleanAsISpeakCaption).font(.callout).foregroundStyle(.secondary)
                 }
             }
             card {
                 VStack(alignment: .leading, spacing: 8) {
-                    Picker(CleanupSettingsCopy.cleanupModel, selection: $cleanupModel) {
+                    Picker(SettingsCopy.cleanupModel, selection: $cleanupModel) {
                         ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
                         #if DEBUG && canImport(llama)
-                        Text(CleanupSettingsCopy.localPilot).tag(LocalPilotSetting.engineValue)
+                        Text(SettingsCopy.localPilot).tag(LocalPilotSetting.engineValue)
                         #endif
                     }.font(.headline).accessibilityIdentifier("settings.cleanupModel")
                     #if DEBUG && canImport(llama)
                     if cleanupModel == LocalPilotSetting.engineValue {
-                        Picker(CleanupSettingsCopy.localModel, selection: $localQuant) {
+                        Picker(SettingsCopy.localModel, selection: $localQuant) {
                             ForEach(LocalCleanupQuant.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
                         }.accessibilityIdentifier("settings.localCleanupQuant")
                     }
                     #endif
-                    Text(CleanupSettingsCopy.cleanupModelCaption).font(.callout).foregroundStyle(.secondary)
+                    Text(SettingsCopy.cleanupModelCaption).font(.callout).foregroundStyle(.secondary)
                 }
             }
             card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(CleanupSettingsCopy.personalInstructions).font(.headline)
-                    Text(CleanupSettingsCopy.personalInstructionsCaption).font(.callout).foregroundStyle(.secondary)
+                    Text(SettingsCopy.personalInstructions).font(.headline)
+                    Text(SettingsCopy.personalInstructionsCaption).font(.callout).foregroundStyle(.secondary)
                     ZStack(alignment: .topLeading) {
                         if personalPrompt.isEmpty {
-                            Text(CleanupSettingsCopy.personalInstructionsPlaceholder)
+                            Text(SettingsCopy.personalInstructionsPlaceholder)
                                 .foregroundStyle(.tertiary).padding(.horizontal, 8).padding(.vertical, 8).allowsHitTesting(false)
                         }
                         TextEditor(text: $personalPrompt).font(.body).scrollContentBackground(.hidden)
@@ -162,25 +172,23 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             card {
                 VStack(alignment: .leading, spacing: 20) {
-                    provider("Claude", detail: "Writing and corrections", saved: claudeSaved, key: $claudeKey)
+                    provider(SettingsCopy.claude, detail: SettingsCopy.claudeCaption, saved: claudeSaved, key: $claudeKey)
                     Divider()
-                    provider("Soniox", detail: "Voice transcription", saved: sonioxSaved, key: $sonioxKey)
+                    provider(SettingsCopy.soniox, detail: SettingsCopy.sonioxCaption, saved: sonioxSaved, key: $sonioxKey)
                 }
             }
             HStack {
-                Label("Stored securely in this Mac’s Keychain.", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                Label(SettingsCopy.keysStored, systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Save keys", action: saveKeys).buttonStyle(.borderedProminent)
             }
-            Text("Enter only the keys you want to add or replace. Blank fields keep saved keys. Saved keys are never displayed here.")
+            Text("Blank fields keep the saved keys.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !keyNotice.isEmpty {
                 Label(keyNotice, systemImage: keyError ? "exclamationmark.triangle" : "checkmark.circle")
                     .font(.callout).foregroundStyle(keyError ? Color.orange : Color.secondary)
                     .accessibilityLabel(keyNotice)
             }
-            Text("Saved means a key is present in Keychain; it does not verify the provider account.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
     private var insertionSettings: some View {
@@ -194,8 +202,16 @@ struct SettingsView: View {
             }
         }
     }
+    private static func gestureCaption(_ mode: HotkeyGesture.Mode) -> String {
+        switch mode {
+        case .hybrid: "A tap starts and the next tap stops; a hold talks until you let go."
+        case .toggle: "Each press starts or stops, however long you hold it."
+        case .hold: "Talks while you hold it and stops when you let go."
+        }
+    }
     private var shortcut: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        @Bindable var settings = controller.settings
+        return VStack(alignment: .leading, spacing: 20) {
             card {
                 VStack(alignment: .leading, spacing: 16) {
                     Label("Magic shortcut", systemImage: "command").font(.headline)
@@ -208,7 +224,12 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Label("Dictation shortcut", systemImage: "mic").font(.headline)
                     HotkeyRecorderView(target: .dictation)
-                    Text("Tap to start or stop, or hold to talk. Pausing and stopping leave your words in the composer.")
+                    Picker("Press", selection: $settings.gestureMode) {
+                        Text("Tap or hold").tag(HotkeyGesture.Mode.hybrid)
+                        Text("Tap to start and stop").tag(HotkeyGesture.Mode.toggle)
+                        Text("Hold to talk").tag(HotkeyGesture.Mode.hold)
+                    }.accessibilityIdentifier("settings.gestureMode")
+                    Text(Self.gestureCaption(settings.gestureMode))
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -312,7 +333,7 @@ private struct VoiceSettingsSection: View {
         VStack(alignment: .leading, spacing: 20) {
             SettingsCard {
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("Background voices", systemImage: "person.wave.2").font(.headline)
+                    Label(SettingsCopy.backgroundVoices, systemImage: "person.wave.2").font(.headline)
                     Toggle(VoiceSetupCopy.toggle, isOn: enrollment.optionBinding($onlyMyVoice))
                         .disabled(enrollment.isBusy)
                         .accessibilityIdentifier("settings.onlyMyVoice")

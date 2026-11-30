@@ -6,26 +6,12 @@ import LegatoAgent
 import LegatoAppServices
 import LegatoKeyboardCore
 
+/// Settings: a list of short pages, as on the Mac. Each page is a few settings with a one-line caption each; the words both apps
+/// show come from `SettingsCopy`.
 struct SettingsView: View {
-    @Environment(\.scenePhase) private var scenePhase
     let controller: AppController
-    // `CleanupSettings` reads the personal prompt from the app's standard defaults (the app cleans) and the model from the App Group.
-    @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
-    @AppStorage(DictationSendSetting.liveSendKey, store: AppGroup.defaults) private var liveSend = DictationSendSetting.defaultLiveSend.rawValue
-    @AppStorage(DictationSendSetting.pauseSendsKey, store: AppGroup.defaults) private var pauseSends = DictationSendSetting.defaultPauseSends
-    @AppStorage(DictationSendSetting.cleanupModelKey, store: AppGroup.defaults) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
-    #if DEBUG && canImport(llama)
-    @AppStorage(LocalPilotSetting.quantKey, store: AppGroup.defaults) private var localQuant = LocalCleanupQuant.default.rawValue
-    #endif
     @AppStorage("voiceIsolation.enabled") private var onlyMyVoice = false
     @State private var enrollment = VoiceEnrollmentController.shared
-    @State private var keepMicrophoneActive = ComposerMicrophonePreference.keepActive()
-    @State private var combineMicrophoneInputs = ComposerMicrophonePreference.combineInputs()
-    @AppStorage(ShortcutActionSetting.key, store: AppGroup.defaults) private var shortcutAction = ShortcutActionSetting.Action.meeting.rawValue
-    @AppStorage(DictationKeySide.preferenceKey, store: AppGroup.defaults) private var dictationKeySide = DictationKeySide.standard
-    @State private var haptics = Settings.keyboardHaptics
-    @State private var clicks = Settings.keyboardClicks
-    @State private var microphoneAllowed = AVAudioApplication.shared.recordPermission == .granted
 
     var body: some View {
         Form {
@@ -34,123 +20,42 @@ struct SettingsView: View {
                     .font(.headline).foregroundStyle(.indigo).padding(.vertical, 4)
             }
             Section {
+                NavigationLink { DictationSettingsPage() } label: {
+                    page(SettingsCopy.Page.dictation, "text.badge.checkmark", SettingsCopy.Page.dictationSubtitle)
+                }.accessibilityIdentifier("settings.page.dictation")
                 NavigationLink {
                     BackgroundVoicesView(enrollment: enrollment, microphone: voiceSetupMicrophone)
                 } label: {
-                    LabeledContent("Background voices", value: onlyMyVoice ? "On" : enrollment.hasProfile ? "Off" : "Not set up")
+                    page(SettingsCopy.Page.voice, "person.wave.2",
+                         "\(SettingsCopy.backgroundVoices): \(onlyMyVoice ? "On" : enrollment.hasProfile ? "Off" : "Not set up")")
                 }.accessibilityIdentifier("settings.backgroundVoicesLink")
-            } footer: { Text("Quietly reduces other people’s voices and the TV in your dictation. Experimental.") }
-            Section {
-                Picker(CleanupSettingsCopy.cleanupModel, selection: $cleanupModel) {
-                    ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
-                    #if DEBUG && canImport(llama)
-                    Text(CleanupSettingsCopy.localPilot).tag(LocalPilotSetting.engineValue)
-                    #endif
-                }.accessibilityIdentifier("settings.dictationCleanupModel")
-                #if DEBUG && canImport(llama)
-                if cleanupModel == LocalPilotSetting.engineValue {
-                    Picker(CleanupSettingsCopy.localModel, selection: $localQuant) {
-                        ForEach(LocalCleanupQuant.allCases.filter { LocalCleanupFiles.exists(LocalCleanupFiles.gguf($0)) }, id: \.rawValue) {
-                            Text($0.label).tag($0.rawValue)
-                        }
-                    }.accessibilityIdentifier("settings.localCleanupQuant")
-                }
-                #endif
-                NavigationLink {
-                    PersonalInstructionsView(text: $personalPrompt)
-                } label: {
-                    LabeledContent(CleanupSettingsCopy.personalInstructions, value: personalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Optional" : "Added")
-                }.accessibilityIdentifier("settings.personalInstructionsLink")
-            } header: { Text("Cleanup") } footer: {
-                Text(CleanupSettingsCopy.cleanupModelCaption + " " + CleanupSettingsCopy.personalInstructionsCaption)
+                NavigationLink { KeyboardSettingsPage() } label: {
+                    page("Keyboard", "keyboard", "Practice, the dictation key and feedback.")
+                }.accessibilityIdentifier("settings.page.keyboard")
+                NavigationLink { MicrophoneSettingsPage(controller: controller) } label: {
+                    page("Microphone", "mic", "Access, background use and inputs.")
+                }.accessibilityIdentifier("settings.page.microphone")
+                NavigationLink { KeysSettingsPage() } label: {
+                    page(SettingsCopy.Page.keys, "key.horizontal", SettingsCopy.Page.keysSubtitle)
+                }.accessibilityIdentifier("settings.page.keys")
+                NavigationLink { ActionButtonSettingsPage() } label: {
+                    page("Action Button", "button.horizontal.top.press", "What the Action Button and Control start.")
+                }.accessibilityIdentifier("settings.page.actionButton")
             }
-            Section {
-                Picker("Send to field", selection: $liveSend) {
-                    Text("When I tap the preview").tag(DictationSendSetting.LiveSend.manual.rawValue)
-                    Text("Clean as I speak, send when I tap").tag(DictationSendSetting.LiveSend.sentence.rawValue)
-                }.accessibilityIdentifier("settings.liveSend")
-                Toggle("Pause sends to field", isOn: $pauseSends)
-                    .accessibilityIdentifier("settings.pauseSends")
-            } header: { Text("Dictation") } footer: {
-                Text("Your words wait in the preview above the keys; tapping it sends them to the field, cleaned. Clean as I speak also tidies them in the preview at each pause. Stop keeps the words in the preview, unless Pause sends to field is on.")
-            }
-            Section {
-                ProviderKeyRow(name: "Claude", service: "de.gruenwald.legato.claude")
-                ProviderKeyRow(name: "Soniox", service: SonioxKey.service)
-            } header: { Text("Connections") } footer: {
-                Text("Claude shapes your writing. Soniox transcribes your voice. Keys are stored securely on this device.")
-            }
-            Section {
-                Picker("Action Button and Control", selection: $shortcutAction) {
-                    Text("Meeting").tag(ShortcutActionSetting.Action.meeting.rawValue)
-                    Text("Dictation").tag(ShortcutActionSetting.Action.dictation.rawValue)
-                }.accessibilityIdentifier("settings.shortcutAction")
-            } footer: {
-                Text("To assign the Action Button, open iOS Settings → Action Button → Shortcut and choose Legato’s Toggle recording shortcut. Meeting starts or stops a recording. Dictation starts a take when the keyboard is open and readies the microphone when it’s closed.")
-            }
-            Section {
-                NavigationLink("Practice keyboard") { KeyboardPracticeView() }
-                Picker("Dictation key", selection: $dictationKeySide) {
-                    Text("Left").tag(DictationKeySide.left)
-                    Text("Right").tag(DictationKeySide.right)
-                }
-                .accessibilityIdentifier("settings.dictationKeySide")
-                Toggle("Haptic feedback", isOn: $haptics)
-                Toggle("Key sounds", isOn: $clicks)
-                Button { openSettings() } label: { Label("Set up keyboard", systemImage: "keyboard") }
-            } header: { Text("Keyboard") } footer: {
-                Text("In iOS Settings, open Keyboards, enable Legato and Allow Full Access. Then touch and hold the globe key in any text field to choose Legato. The dictation key sits beside the transcript: tap to dictate or pause, swipe down to shrink the keyboard and up to bring it back, swipe left to undo and right to redo. Haptics, sounds and the dictation key's side require Full Access.")
-            }
-            Section {
-                Toggle("Keep microphone active in background", isOn: $keepMicrophoneActive)
-                    .accessibilityIdentifier("settings.keepMicrophoneActive")
-            } header: { Text("Background microphone") } footer: {
-                Text("Keeps a microphone session you enable available while using the keyboard or other apps. When off, switching away from Legato stops voice input. This switch never starts the microphone. Release microphone ends the hold.")
-            }
-            Section {
-                Toggle("Combine phone and headset microphones", isOn: $combineMicrophoneInputs)
-                    .accessibilityIdentifier("settings.combineMicrophoneInputs")
-                if controller.microphone.isArmed {
-                    Button("Release microphone") { Task { await controller.releaseMicrophone() } }
-                        .accessibilityIdentifier("settings.releaseMicrophone")
-                }
-            } header: { Text("Microphone inputs") } footer: {
-                Text("Combines compatible headset and phone microphones on iOS 26.2 or later. Other apps’ music may pause while both are held. Turn off to use the phone microphone and allow music to continue. Changes apply after releasing and readying the microphone again.")
-            }
-            Section {
-                HStack {
-                    Label("Microphone", systemImage: "mic")
-                    Spacer()
-                    Text(microphoneAllowed ? "Allowed" : "Needs access").foregroundStyle(.secondary)
-                }
-                Button(microphoneAllowed ? "Open iOS settings" : "Allow microphone access") {
-                    if AVAudioApplication.shared.recordPermission == .undetermined {
-                        AVAudioApplication.requestRecordPermission { allowed in Task { @MainActor in microphoneAllowed = allowed } }
-                    } else { openSettings() }
-                }
-            } header: { Text("Setup") } footer: { Text("Microphone access is needed to dictate. You can change permissions in iOS Settings.") }
         }
         .navigationTitle("Settings")
         .onAppear { enrollment.refresh() }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { enrollment.cancel() } }
-        .onChange(of: keepMicrophoneActive) { _, value in
-            ComposerMicrophonePreference.setKeepActive(value)
-            Task { await controller.microphone.setKeepMicrophoneActive(value) }
-        }
-        .onChange(of: combineMicrophoneInputs) { _, value in ComposerMicrophonePreference.setCombineInputs(value) }
-        #if DEBUG && canImport(llama)
-        .onChange(of: cleanupModel) { LocalPilot.shared.settingsChanged() }
-        .onChange(of: localQuant) { LocalPilot.shared.settingsChanged() }
-        #endif
-        .onChange(of: haptics) { _, value in Settings.keyboardHaptics = value }
-        .onChange(of: clicks) { _, value in Settings.keyboardClicks = value }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            microphoneAllowed = AVAudioApplication.shared.recordPermission == .granted
-        }
     }
-    private func openSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+
+    private func page(_ title: String, _ symbol: String, _ subtitle: String) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        } icon: { Image(systemName: symbol).foregroundStyle(.indigo) }
     }
+
     /// A take or a meeting keeps the microphone; a microphone only held ready (the Live Activity's keep-ready lease)
     /// is lent to the voice recording and held again afterwards.
     private var voiceSetupMicrophone: VoiceSetupMicrophone {
@@ -168,7 +73,178 @@ struct SettingsView: View {
     }
 }
 
-/// Settings → Background voices: the option, the guided voice setup, recorded settings and kept test recordings.
+/// Settings → Dictation: how the words are sent and cleaned (`DictationSendSetting`, `CleanupSettings`).
+private struct DictationSettingsPage: View {
+    // `CleanupSettings` reads the personal prompt from the app's standard defaults (the app cleans) and the model from the App Group.
+    @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
+    @AppStorage(DictationSendSetting.liveSendKey, store: AppGroup.defaults) private var liveSend = DictationSendSetting.defaultLiveSend.rawValue
+    @AppStorage(DictationSendSetting.pauseSendsKey, store: AppGroup.defaults) private var pauseSends = DictationSendSetting.defaultPauseSends
+    @AppStorage(DictationSendSetting.cleanupModelKey, store: AppGroup.defaults) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
+    #if DEBUG && canImport(llama)
+    @AppStorage(LocalPilotSetting.quantKey, store: AppGroup.defaults) private var localQuant = LocalCleanupQuant.default.rawValue
+    #endif
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Send to field", selection: $liveSend) {
+                    Text("When I tap").tag(DictationSendSetting.LiveSend.manual.rawValue)
+                    Text(SettingsCopy.cleanAsISpeak).tag(DictationSendSetting.LiveSend.sentence.rawValue)
+                }.accessibilityIdentifier("settings.liveSend")
+            } footer: { Text(SettingsCopy.cleanAsISpeakCaption) }
+            Section {
+                Toggle("Pause sends to field", isOn: $pauseSends)
+                    .accessibilityIdentifier("settings.pauseSends")
+            } footer: { Text("Stop sends your words instead of keeping them in the preview.") }
+            Section {
+                Picker(SettingsCopy.cleanupModel, selection: $cleanupModel) {
+                    ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
+                    #if DEBUG && canImport(llama)
+                    Text(SettingsCopy.localPilot).tag(LocalPilotSetting.engineValue)
+                    #endif
+                }.accessibilityIdentifier("settings.dictationCleanupModel")
+                #if DEBUG && canImport(llama)
+                if cleanupModel == LocalPilotSetting.engineValue {
+                    Picker(SettingsCopy.localModel, selection: $localQuant) {
+                        ForEach(LocalCleanupQuant.allCases.filter { LocalCleanupFiles.exists(LocalCleanupFiles.gguf($0)) }, id: \.rawValue) {
+                            Text($0.label).tag($0.rawValue)
+                        }
+                    }.accessibilityIdentifier("settings.localCleanupQuant")
+                }
+                #endif
+            } footer: { Text(SettingsCopy.cleanupModelCaption) }
+            Section {
+                NavigationLink {
+                    PersonalInstructionsView(text: $personalPrompt)
+                } label: {
+                    LabeledContent(SettingsCopy.personalInstructions, value: personalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Optional" : "Added")
+                }.accessibilityIdentifier("settings.personalInstructionsLink")
+            } footer: { Text(SettingsCopy.personalInstructionsCaption) }
+        }
+        .navigationTitle(SettingsCopy.Page.dictation).navigationBarTitleDisplayMode(.inline)
+        #if DEBUG && canImport(llama)
+        .onChange(of: cleanupModel) { LocalPilot.shared.settingsChanged() }
+        .onChange(of: localQuant) { LocalPilot.shared.settingsChanged() }
+        #endif
+    }
+}
+
+/// Settings → Keyboard: practice, the dictation key's side, haptics and key sounds, and the way to set the keyboard up.
+private struct KeyboardSettingsPage: View {
+    @AppStorage(DictationKeySide.preferenceKey, store: AppGroup.defaults) private var dictationKeySide = DictationKeySide.standard
+    @State private var haptics = Settings.keyboardHaptics
+    @State private var clicks = Settings.keyboardClicks
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink("Practice keyboard") { KeyboardPracticeView() }
+            } footer: { Text("Try the keys and the dictation key here.") }
+            Section {
+                Picker("Dictation key", selection: $dictationKeySide) {
+                    Text("Left").tag(DictationKeySide.left)
+                    Text("Right").tag(DictationKeySide.right)
+                }
+                .accessibilityIdentifier("settings.dictationKeySide")
+                Toggle("Haptic feedback", isOn: $haptics)
+                Toggle("Key sounds", isOn: $clicks)
+            } footer: { Text("These need Full Access.") }
+            Section {
+                Button { openSystemSettings() } label: { Label("Set up keyboard", systemImage: "keyboard") }
+            } footer: { Text("In iOS Settings, enable Legato under Keyboards and allow Full Access.") }
+        }
+        .navigationTitle("Keyboard").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: haptics) { _, value in Settings.keyboardHaptics = value }
+        .onChange(of: clicks) { _, value in Settings.keyboardClicks = value }
+    }
+}
+
+/// Settings → Microphone: access, keeping a session in the background, combined inputs and releasing a held microphone.
+private struct MicrophoneSettingsPage: View {
+    let controller: AppController
+    @State private var keepMicrophoneActive = ComposerMicrophonePreference.keepActive()
+    @State private var combineMicrophoneInputs = ComposerMicrophonePreference.combineInputs()
+    @State private var microphoneAllowed = AVAudioApplication.shared.recordPermission == .granted
+
+    var body: some View {
+        Form {
+            Section {
+                HStack {
+                    Label("Microphone", systemImage: "mic")
+                    Spacer()
+                    Text(microphoneAllowed ? "Allowed" : "Needs access").foregroundStyle(.secondary)
+                }
+                Button(microphoneAllowed ? "Open iOS settings" : "Allow microphone access") {
+                    if AVAudioApplication.shared.recordPermission == .undetermined {
+                        AVAudioApplication.requestRecordPermission { allowed in Task { @MainActor in microphoneAllowed = allowed } }
+                    } else { openSystemSettings() }
+                }
+            } footer: { Text("Needed to dictate.") }
+            Section {
+                Toggle("Keep microphone active in background", isOn: $keepMicrophoneActive)
+                    .accessibilityIdentifier("settings.keepMicrophoneActive")
+            } footer: { Text("A microphone you started stays available in the keyboard and other apps.") }
+            Section {
+                Toggle("Combine phone and headset microphones", isOn: $combineMicrophoneInputs)
+                    .accessibilityIdentifier("settings.combineMicrophoneInputs")
+            } footer: { Text("Other apps’ music may pause while both are held. Applies the next time the microphone starts.") }
+            if controller.microphone.isArmed {
+                Section {
+                    Button("Release microphone") { Task { await controller.releaseMicrophone() } }
+                        .accessibilityIdentifier("settings.releaseMicrophone")
+                } footer: { Text("Ends the microphone Legato is holding.") }
+            }
+        }
+        .navigationTitle("Microphone").navigationBarTitleDisplayMode(.inline)
+        .onChange(of: keepMicrophoneActive) { _, value in
+            ComposerMicrophonePreference.setKeepActive(value)
+            Task { await controller.microphone.setKeepMicrophoneActive(value) }
+        }
+        .onChange(of: combineMicrophoneInputs) { _, value in ComposerMicrophonePreference.setCombineInputs(value) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            microphoneAllowed = AVAudioApplication.shared.recordPermission == .granted
+        }
+    }
+}
+
+/// Settings → API Keys: Claude and Soniox, kept in the Keychain.
+private struct KeysSettingsPage: View {
+    var body: some View {
+        Form {
+            Section {
+                ProviderKeyRow(name: SettingsCopy.claude, detail: SettingsCopy.claudeCaption, service: "de.gruenwald.legato.claude")
+                ProviderKeyRow(name: SettingsCopy.soniox, detail: SettingsCopy.sonioxCaption, service: SonioxKey.service)
+            } footer: { Text(SettingsCopy.keysStored) }
+        }
+        .navigationTitle(SettingsCopy.Page.keys).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings → Action Button: what the Action Button and the Control Center control start.
+private struct ActionButtonSettingsPage: View {
+    @AppStorage(ShortcutActionSetting.key, store: AppGroup.defaults) private var shortcutAction = ShortcutActionSetting.Action.meeting.rawValue
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Action Button and Control", selection: $shortcutAction) {
+                    Text("Meeting").tag(ShortcutActionSetting.Action.meeting.rawValue)
+                    Text("Dictation").tag(ShortcutActionSetting.Action.dictation.rawValue)
+                }.accessibilityIdentifier("settings.shortcutAction")
+            } footer: { Text("Meeting starts or stops a recording; Dictation starts a take or readies the microphone.") }
+            Section {
+                Button { openSystemSettings() } label: { Label("Open iOS Settings", systemImage: "gear") }
+            } footer: { Text("In iOS Settings, choose Action Button → Shortcut → Legato’s Toggle recording.") }
+        }
+        .navigationTitle("Action Button").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+@MainActor private func openSystemSettings() {
+    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+}
+
+/// Settings → Voice: Background voices, the option, the guided voice setup, recorded settings and kept test recordings.
 private struct BackgroundVoicesView: View {
     @Environment(\.scenePhase) private var scenePhase
     let enrollment: VoiceEnrollmentController
@@ -248,7 +324,7 @@ private struct BackgroundVoicesView: View {
                 } footer: { Text(VoiceSetupCopy.deleteVoiceAbout) }
             }
         }
-        .navigationTitle("Background voices").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(SettingsCopy.Page.voice).navigationBarTitleDisplayMode(.inline)
         .onAppear { enrollment.refresh() }
         .onDisappear { enrollment.cancel() }
         .onChange(of: scenePhase) { _, phase in if phase == .background { enrollment.cancel() } }
@@ -309,18 +385,19 @@ private struct PersonalInstructionsView: View {
     var body: some View {
         Form {
             Section {
-                TextField("For example: Use British spelling and keep my tone conversational.", text: $text, axis: .vertical)
+                TextField(SettingsCopy.personalInstructionsPlaceholder, text: $text, axis: .vertical)
                     .lineLimit(8...20).focused($focused)
                     .accessibilityIdentifier("settings.personalInstructions")
-            } footer: { Text("Tell Legato about your tone, spelling or formatting preferences. Saved automatically for your next session.") }
+            } footer: { Text(SettingsCopy.personalInstructionsCaption) }
         }
-        .navigationTitle("Personal instructions").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(SettingsCopy.personalInstructions).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focused = false } } }
     }
 }
 
 private struct ProviderKeyRow: View {
     let name: String
+    let detail: String
     let service: String
     @State private var configured = false
     var body: some View {
@@ -328,7 +405,10 @@ private struct ProviderKeyRow: View {
             ProviderKeyEditor(name: name, service: service, configured: $configured)
         } label: {
             HStack {
-                Text(name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Label(configured ? "Key saved" : "Add key", systemImage: configured ? "checkmark.shield.fill" : "plus.circle")
                     .font(.subheadline).foregroundStyle(configured ? Color.secondary : .indigo)
@@ -363,7 +443,7 @@ private struct ProviderKeyEditor: View {
                 }
                 .disabled(trimmedKey.isEmpty)
                 if let message { Text(message).font(.footnote).accessibilityIdentifier("settings.keyMessage") }
-            } footer: { Text("Your saved key is never displayed. Leave this field empty to keep it. Saving changes only your \(name) key.") }
+            } footer: { Text("Your saved key is never shown. Saving changes only your \(name) key.") }
         }
         .navigationTitle("\(name) API key").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focused = false } } }
