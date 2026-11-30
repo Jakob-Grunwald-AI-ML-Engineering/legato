@@ -9,8 +9,7 @@ import LegatoKeyboardCore
 struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     let controller: AppController
-    // The reader (`ComposerWritingSettings`, the app's standard defaults) owns these keys.
-    @AppStorage(ComposerWritingSettings.modelKey) private var liveModel = ModelChoice.haiku.rawValue
+    // `CleanupSettings` reads the personal prompt from the app's standard defaults (the app cleans) and the model from the App Group.
     @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
     @AppStorage(DictationSendSetting.modeKey, store: AppGroup.defaults) private var dictationSend = DictationSendSetting.defaultMode.rawValue
     @AppStorage(DictationSendSetting.liveSendKey, store: AppGroup.defaults) private var liveSend = DictationSendSetting.defaultLiveSend.rawValue
@@ -44,18 +43,28 @@ struct SettingsView: View {
                 }.accessibilityIdentifier("settings.backgroundVoicesLink")
             } footer: { Text("Quietly reduces other people’s voices and the TV in your dictation. Experimental.") }
             Section {
-                Picker("Instruction model", selection: $liveModel) {
-                    ForEach(ModelChoice.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                Picker(CleanupSettingsCopy.cleanupModel, selection: $cleanupModel) {
+                    ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
+                    #if DEBUG && canImport(llama)
+                    Text(CleanupSettingsCopy.localPilot).tag(LocalPilotSetting.engineValue)
+                    #endif
+                }.accessibilityIdentifier("settings.dictationCleanupModel")
+                #if DEBUG && canImport(llama)
+                if cleanupModel == LocalPilotSetting.engineValue {
+                    Picker(CleanupSettingsCopy.localModel, selection: $localQuant) {
+                        ForEach(LocalCleanupQuant.allCases.filter { LocalCleanupFiles.exists(LocalCleanupFiles.gguf($0)) }, id: \.rawValue) {
+                            Text($0.label).tag($0.rawValue)
+                        }
+                    }.accessibilityIdentifier("settings.localCleanupQuant")
                 }
+                #endif
                 NavigationLink {
                     PersonalInstructionsView(text: $personalPrompt)
                 } label: {
-                    LabeledContent("Personal instructions", value: personalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Optional" : "Added")
+                    LabeledContent(CleanupSettingsCopy.personalInstructions, value: personalPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Optional" : "Added")
                 }.accessibilityIdentifier("settings.personalInstructionsLink")
-            } header: { Text("Instructions") } footer: {
-                Text("The model that follows your spoken instructions: the magic key on the keyboard. "
-                     + (dictationSend == DictationSendSetting.Mode.live.rawValue ? "Dictation cleanup has its own model below. " : "")
-                     + "Changes apply to your next session.")
+            } header: { Text("Cleanup") } footer: {
+                Text(CleanupSettingsCopy.cleanupModelCaption + " " + CleanupSettingsCopy.personalInstructionsCaption)
             }
             Section {
                 Picker("Send dictation", selection: $dictationSend) {
@@ -77,25 +86,9 @@ struct SettingsView: View {
                     }.accessibilityIdentifier("settings.liveSend")
                     Toggle("Pause sends to field", isOn: $pauseSends)
                         .accessibilityIdentifier("settings.pauseSends")
-                    Picker("Dictation cleanup model", selection: $cleanupModel) {
-                        ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.label).tag($0.settingValue) }
-                        #if DEBUG && canImport(llama)
-                        Text("Local (pilot)").tag(LocalPilotSetting.engineValue)
-                        #endif
-                    }.accessibilityIdentifier("settings.dictationCleanupModel")
-                    #if DEBUG && canImport(llama)
-                    if cleanupModel == LocalPilotSetting.engineValue {
-                        Picker("Local model", selection: $localQuant) {
-                            ForEach(LocalCleanupQuant.allCases.filter { LocalCleanupFiles.exists(LocalCleanupFiles.gguf($0)) }, id: \.rawValue) {
-                                Text($0.label).tag($0.rawValue)
-                            }
-                        }.accessibilityIdentifier("settings.localCleanupQuant")
-                    }
-                    #endif
                 }
             } header: { Text("Dictation") } footer: {
-                Text("As you speak keeps your words in the preview above the keys; tapping it sends them to the field, cleaned. Clean as I speak also tidies them in the preview at each pause, so you see the result before you tap. Stop pauses the take and keeps the words in the preview, unless Pause sends to field is on: then Stop sends them. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause."
-                     + (dictationSend == DictationSendSetting.Mode.live.rawValue ? " Haiku is quicker, Sonnet more careful." : ""))
+                Text("As you speak keeps your words in the preview above the keys; tapping it sends them to the field, cleaned. Clean as I speak also tidies them in the preview at each pause, so you see the result before you tap. Stop pauses the take and keeps the words in the preview, unless Pause sends to field is on: then Stop sends them. On stop holds the whole take and types it once, cleaned as one text, when you stop. After a pause also types when you stop speaking for the pause.")
             }
             Section {
                 ProviderKeyRow(name: "Claude", service: "de.gruenwald.legato.claude")
@@ -394,6 +387,3 @@ private struct ProviderKeyEditor: View {
     }
 }
 
-private extension ModelChoice {
-    var label: String { switch self { case .haiku: "Haiku 5.5"; case .sonnet: "Sonnet 5.5"; case .opus: "Opus 5.5" } }
-}

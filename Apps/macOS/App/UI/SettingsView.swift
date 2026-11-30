@@ -8,13 +8,13 @@ import LegatoMac
 
 struct SettingsView: View {
     private enum Page: String, CaseIterable, Identifiable {
-        case overview = "Overview", voice = "Voice", writing = "Writing", meetings = "Meetings", keys = "API Keys", shortcut = "Shortcut"
+        case overview = "Overview", voice = "Voice", dictation = "Dictation", meetings = "Meetings", keys = "API Keys", shortcut = "Shortcut"
         var id: Self { self }
         var symbol: String {
             switch self {
             case .voice: "person.wave.2"
             case .overview: "sparkles"
-            case .writing: "text.alignleft"
+            case .dictation: "text.badge.checkmark"
             case .meetings: "person.2.wave.2"
             case .keys: "key.horizontal"
             case .shortcut: "command"
@@ -24,7 +24,7 @@ struct SettingsView: View {
             switch self {
             case .voice: "Choose the microphone and quietly reduce background voices."
             case .overview: "Your voice, ready to write."
-            case .writing: "Shape text where you write."
+            case .dictation: "How your words are cleaned in the draft."
             case .meetings: "Record, transcribe and summarize your calls."
             case .keys: "Connect transcription and Magic."
             case .shortcut: "Dictate and use Magic anywhere on your Mac."
@@ -32,8 +32,12 @@ struct SettingsView: View {
         }
     }
     @Environment(MacAppController.self) private var controller
-    @AppStorage(ComposerWritingSettings.modelKey) private var liveModel = ModelChoice.haiku.rawValue
     @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
+    @AppStorage(DictationSendSetting.liveSendKey) private var liveSend = DictationSendSetting.macDefaultLiveSend.rawValue
+    @AppStorage(DictationSendSetting.cleanupModelKey) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
+    #if DEBUG && canImport(llama)
+    @AppStorage(LocalPilotSetting.quantKey) private var localQuant = LocalCleanupQuant.default.rawValue
+    #endif
     @State private var page: Page? = .overview
     @State private var claudeKey = ""
     @State private var sonioxKey = ""
@@ -70,7 +74,7 @@ struct SettingsView: View {
                     switch currentPage {
                     case .voice: VStack(alignment: .leading, spacing: 20) { DictationMicrophoneCard(); VoiceSettingsSection() }
                     case .overview: overview
-                    case .writing: writing
+                    case .dictation: dictation
                     case .meetings: SettingsMeetingsPage()
                     case .keys: keys
                     case .shortcut: shortcut
@@ -92,7 +96,7 @@ struct SettingsView: View {
                     Image(systemName: "waveform.circle.fill").font(.system(size: 38)).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Speak. Shape. Send.").font(.title2.weight(.semibold))
-                        Text("Dictate into a draft beside the cursor. Click Magic to revise the whole draft, then Insert when you’re ready.")
+                        Text("Dictate into a draft beside the cursor; it is cleaned as you speak. Magic revises the whole draft, Insert puts it in.")
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -108,36 +112,48 @@ struct SettingsView: View {
             permissions
         }
     }
-    private var writing: some View {
+    private var dictation: some View {
         VStack(alignment: .leading, spacing: 20) {
             card {
-                VStack(alignment: .leading, spacing: 14) {
-                    Label("Writing model", systemImage: "sparkles").font(.headline)
-                    Picker("Writing model", selection: $liveModel) {
-                        ForEach(ModelChoice.allCases, id: \.rawValue) { model in
-                            Text(modelName(model)).tag(model.rawValue)
-                        }
-                    }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Magic uses this model to revise your draft.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(CleanupSettingsCopy.cleanAsISpeak, isOn: Binding(
+                        get: { liveSend == DictationSendSetting.LiveSend.sentence.rawValue },
+                        set: { liveSend = ($0 ? DictationSendSetting.LiveSend.sentence : .manual).rawValue }))
+                        .font(.headline).accessibilityIdentifier("settings.cleanAsISpeak")
+                    Text(CleanupSettingsCopy.cleanAsISpeakCaption).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            card {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker(CleanupSettingsCopy.cleanupModel, selection: $cleanupModel) {
+                        ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
+                        #if DEBUG && canImport(llama)
+                        Text(CleanupSettingsCopy.localPilot).tag(LocalPilotSetting.engineValue)
+                        #endif
+                    }.font(.headline).accessibilityIdentifier("settings.cleanupModel")
+                    #if DEBUG && canImport(llama)
+                    if cleanupModel == LocalPilotSetting.engineValue {
+                        Picker(CleanupSettingsCopy.localModel, selection: $localQuant) {
+                            ForEach(LocalCleanupQuant.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                        }.accessibilityIdentifier("settings.localCleanupQuant")
+                    }
+                    #endif
+                    Text(CleanupSettingsCopy.cleanupModelCaption).font(.callout).foregroundStyle(.secondary)
                 }
             }
             card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Personal instructions").font(.headline)
-                    Text("Add your preferred tone, spelling, or formatting. Magic follows them when editing your text.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(CleanupSettingsCopy.personalInstructions).font(.headline)
+                    Text(CleanupSettingsCopy.personalInstructionsCaption).font(.callout).foregroundStyle(.secondary)
                     ZStack(alignment: .topLeading) {
                         if personalPrompt.isEmpty {
-                            Text("For example: Use British spelling and keep sentences concise.")
+                            Text(CleanupSettingsCopy.personalInstructionsPlaceholder)
                                 .foregroundStyle(.tertiary).padding(.horizontal, 8).padding(.vertical, 8).allowsHitTesting(false)
                         }
                         TextEditor(text: $personalPrompt).font(.body).scrollContentBackground(.hidden)
                             .padding(4).accessibilityLabel("Personal instructions")
                     }.frame(minHeight: 190).background(.background, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                    Label("Changes save automatically and apply to your next instruction.", systemImage: "checkmark.circle")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -259,9 +275,6 @@ struct SettingsView: View {
     }
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         SettingsCard { content() }
-    }
-    private func modelName(_ model: ModelChoice) -> String {
-        switch model { case .haiku: "Claude Haiku 5.5"; case .sonnet: "Claude Sonnet 5.5"; case .opus: "Claude Opus 5.5" }
     }
     private func refreshKeys() {
         do {

@@ -89,12 +89,4 @@ public extension ModelChoice {
         case .opus: "opus"
         }
     }
-    /// The name a settings picker shows.
-    var displayName: String {
-        switch self {
-        case .haiku: "Haiku"
-        case .sonnet: "Sonnet"
-        case .opus: "Opus"
-        }
-    }
 }
