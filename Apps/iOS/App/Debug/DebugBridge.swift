@@ -33,7 +33,6 @@ import UIKit
         DebugLearningExport.register(harness)
         #if canImport(llama)
         LocalCleanupBench.register(harness)
-        LocalCleanupCoreML.register(harness)
         #endif
         DebugVoiceBench.register(harness)
         harness.register("dictation-vocabulary") { _ in

@@ -1,13 +1,11 @@
 // Spike (ane-gemma4): Gemma 4 E2B cleanup on Core ML (stateful 3-chunk bundle from CoreML-LLM's converter, built by
-// spikes/ane-gemma4/tools/build_bundle.py). Platform-neutral: Foundation + Core ML only, token IDs in and out, so the
-// same file runs in the Mac CLI (spikes/ane-gemma4/mac-cli) and the iOS Debug bench (LocalCleanupCoreML.swift). The iOS
-// app compiles it only in the pilot's Debug device builds (dev/phone-local-cleanup, never merged).
+// spikes/ane-gemma4/tools/build_bundle.py). Platform-neutral: Foundation + Core ML only, token IDs in and out. It ran in
+// this Mac CLI and, for the phone measurement, in an iOS Debug bench that was removed once llama.cpp won (README).
 //
 // Contract (CoreML-LLM Gemma4StatefulEngine I/O): chunk_1 and chunk_2 own MLState KV caches, chunk_3 is stateless and
 // returns the argmax `token_id`. Each chunk carries an `infer` (T=1) and a `prefill_b<T>` function sharing weights.
 // Two changes for cleanup: the system-prompt prefix is prefilled once and its KV states are copied into fresh states per
 // request (prefix snapshot), and prefill windows start at multiples of T so no window wraps the sliding ring.
-#if os(macOS) || (DEBUG && canImport(llama))
 import CoreML
 import Foundation
 
@@ -354,4 +352,3 @@ public final class Gemma4CoreMLEngine {
         return array
     }
 }
-#endif

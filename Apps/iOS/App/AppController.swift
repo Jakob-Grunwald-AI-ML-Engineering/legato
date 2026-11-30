@@ -62,7 +62,7 @@ final class AppController {
                                                              instruction: InstructionSession(runner: IOSOfflineInstructionRunner(), history: history))
         } else {
             #if DEBUG && canImport(llama)
-            // dev/phone-local-cleanup: "Local (pilot)" beside Haiku and Sonnet.
+            // Debug device builds with the local llama.cpp opt-in: "Local (pilot)" beside Haiku and Sonnet.
             dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                           recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
                                           supportsLive: true, groupsLiveHistory: true, stagedLive: true,

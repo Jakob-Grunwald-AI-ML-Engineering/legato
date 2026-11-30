@@ -1,5 +1,5 @@
 #if DEBUG && canImport(llama)
-// dev/phone-local-cleanup only (never merged): drives and measures the "Local (pilot)" cleanup engine on the phone.
+// Opt-in Debug pilot (scripts/dev/local-llama.md): drives and measures the "Local (pilot)" cleanup engine on the phone.
 import Foundation
 import LegatoAgent
 import LegatoAppServices
@@ -10,7 +10,7 @@ import UIKit
 /// Bridge commands. Fixtures are synthetic JSON lines (`name`, `language`, `input`, `vocabulary`, `mode` line|take) in
 /// the bridge directory as `local-cleanup-fixtures.jsonl` (`ctl.sh put`). Results go to `Library/Caches/` in the App Group.
 /// - `local-cleanup-state`: selection, loaded base, memory and the last events.
-/// - `local-cleanup-select <haiku|sonnet|local> [q6k|q4_0]`: the Settings pickers, as if tapped (loads or unloads).
+/// - `local-cleanup-select <haiku|sonnet|local> [q5km|q6k]`: the Settings pickers, as if tapped (loads or unloads).
 /// - `local-cleanup-unload`: drops the model now (the next call pays a cold load).
 /// - `local-cleanup-files [prune]`: lists `Library/LocalCleanup/`; `prune` deletes all but the two bases and the adapter.
 /// - `local-cleanup-bench [label] [limit]`: the engine alone with phase 1's prompts (token hashes comparable), one JSON line

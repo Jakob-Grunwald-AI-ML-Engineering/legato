@@ -1,5 +1,5 @@
 #if DEBUG && canImport(llama)
-// dev/phone-local-cleanup only (never merged): the pilot cleanup model through llama.cpp b12843 on the CPU only.
+// Opt-in Debug pilot (scripts/dev/local-llama.md): the pilot cleanup model through llama.cpp b12843 on the CPU only.
 import Accelerate
 import Foundation
 import llama

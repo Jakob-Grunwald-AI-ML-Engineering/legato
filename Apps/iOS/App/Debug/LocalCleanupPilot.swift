@@ -1,5 +1,5 @@
 #if DEBUG && canImport(llama)
-// dev/phone-local-cleanup only (never merged): "Local (pilot)", a third dictation cleanup engine beside Haiku and Sonnet.
+// Opt-in Debug pilot (scripts/dev/local-llama.md): "Local (pilot)", a third dictation cleanup engine beside Haiku and Sonnet.
 import Foundation
 import LegatoAgent
 import LegatoAppServices

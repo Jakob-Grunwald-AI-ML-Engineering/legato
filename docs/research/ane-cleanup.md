@@ -361,7 +361,7 @@ Swift engine (the same file the phone uses), Neural Engine via `.cpuAndNeuralEng
 
 ### Phone run (iPhone 17, 2026-11-29)
 
-iPhone 17 (A19), Debug build of `dev/phone-local-cleanup` with [`LocalCleanupCoreML.swift`](../../Apps/iOS/App/Debug/LocalCleanupCoreML.swift) and the engine in `Apps/iOS/App/Debug/`. The bundle was loaded in the foreground. The calls ran with the Legato keyboard open in a Safari test field, Legato in the background with the microphone armed and no take running. The fixtures are the pilot's 8 lines + 4 takes and its 8-take set, with a 1.5 s gap between calls. The llama.cpp rows ran in the same block, with the recommended setting: Q5_K_M, 4 threads, pre-warm on, draft 4 for takes only.
+iPhone 17 (A19), Debug device build with the local pilot and a Core ML bench around [the engine](../../spikes/ane-gemma4/mac-cli/Gemma4CoreMLEngine.swift) (the bench left the app after this run). The bundle was loaded in the foreground. The calls ran with the Legato keyboard open in a Safari test field, Legato in the background with the microphone armed and no take running. The fixtures are the pilot's 8 lines + 4 takes and its 8-take set, with a 1.5 s gap between calls. The llama.cpp rows ran in the same block, with the recommended setting: Q5_K_M, 4 threads, pre-warm on, draft 4 for takes only.
 
 **What the A19 Neural Engine accepts:**
 

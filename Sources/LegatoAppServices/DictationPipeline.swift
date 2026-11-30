@@ -901,20 +901,18 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// `supportsLive`: the iOS keyboard link is there to carry the live mode.
     public convenience init(vocabularyURL: URL, recentTakesURL: URL? = nil, recentTakes: RecentTakesStore? = nil, history: (any HistoryStore)? = nil, defaults: UserDefaults = .standard,
                             supportsLive: Bool = false, groupsLiveHistory: Bool = false, stagedLive: Bool = false,
-                            wrapCleaner: ((any SentenceCleaning, @escaping @Sendable (String) async -> CleanupPersonalization) -> any SentenceCleaning)? = nil,
-                            takeTimeout: (@Sendable (Int) -> Duration)? = nil) {
+                            wrapCleaner: ((any SentenceCleaning, @escaping @Sendable (String) async -> CleanupPersonalization) -> any SentenceCleaning)? = nil) {
         // `UserDefaults` is thread-safe by contract; the model is read on the cleanup call's thread.
         nonisolated(unsafe) let store = defaults
         let preferences = RequestVocabulary(fileURL: vocabularyURL, settings: EngineSettings(defaults: defaults), history: history)
         let personalization: @Sendable (String) async -> CleanupPersonalization = { await preferences.cleanup(for: $0) }
         let claude = SentenceCleanupClient(client: MessagesStream(keyStore: KeychainKeyStore()), model: { DictationSendSetting.cleanupModel(in: store) },
                                            personalization: personalization)
-        // dev/phone-local-cleanup: a Debug host may put another engine in front of Claude (`wrapCleaner`) and give it its
-        // own take timeout.
+        // A Debug host may put another engine in front of Claude (`wrapCleaner`: the iPhone's opt-in local pilot).
         self.init(recentTakes: recentTakes ?? RecentTakesStore(fileURL: recentTakesURL), history: history,
                   cleaner: wrapCleaner?(claude, personalization) ?? claude,
                   sendMode: { DictationSendSetting.mode(in: defaults) }, pauseSeconds: { DictationSendSetting.pause(in: defaults) },
-                  takeTimeout: takeTimeout, supportsLive: supportsLive, liveSend: { DictationSendSetting.liveSend(in: defaults) },
+                  supportsLive: supportsLive, liveSend: { DictationSendSetting.liveSend(in: defaults) },
                   pauseSends: { DictationSendSetting.pauseSends(in: defaults) }, groupsLiveHistory: groupsLiveHistory, stagedLive: stagedLive)
         if stagedLive { connectionWarmer = { await KeyboardSession.warmClaudeConnection() } }
     }

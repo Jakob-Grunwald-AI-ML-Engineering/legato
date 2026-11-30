@@ -1,23 +1,23 @@
 #if DEBUG && canImport(llama)
-// dev/phone-local-cleanup only (never merged): the pilot LoRA cleanup model (Gemma 4 E2B GGUF + the n1000 adapter) on
+// Opt-in Debug pilot (scripts/dev/local-llama.md): the pilot LoRA cleanup model (Gemma 4 E2B GGUF + the n1000 adapter) on
 // the phone's CPU through llama.cpp. The files are copied onto the phone by hand (`Library/LocalCleanup/gguf/` in the
 // app's data container); nothing here downloads.
 import Darwin
 import Foundation
 import Synchronization
 
-/// The two GGUF bases Jakob can switch between (Settings → Dictation, below the cleanup model).
+/// The two GGUF bases to switch between (Settings → Dictation, below the cleanup model).
 enum LocalCleanupQuant: String, CaseIterable, Sendable {
-    case q6k, q5km, q4km, q4_0
+    case q6k, q5km
     /// Q6_K keeps the adapter's quality gain best but its takes run past the take timeout; Q5_K_M stays within about
-    /// 1.5 points of it (Mac term recall) at about 200 MB less and faster takes. Q4_K_M and Q4_0 are quicker still but
-    /// lose 4–5 points on takes.
+    /// 1.5 points of it (Mac term recall) at about 200 MB less and faster takes. Q4_K_M and Q4_0 were quicker still but
+    /// lost 4–5 points on takes.
     static let `default` = LocalCleanupQuant.q5km
     var fileName: String {
-        switch self { case .q6k: "model-q6k.gguf"; case .q5km: "model-q5km.gguf"; case .q4km: "model-q4km.gguf"; case .q4_0: "model.gguf" }
+        switch self { case .q6k: "model-q6k.gguf"; case .q5km: "model-q5km.gguf" }
     }
     var label: String {
-        switch self { case .q6k: "Q6_K"; case .q5km: "Q5_K_M"; case .q4km: "Q4_K_M"; case .q4_0: "Q4_0" }
+        switch self { case .q6k: "Q6_K"; case .q5km: "Q5_K_M" }
     }
 }
 
@@ -27,9 +27,9 @@ enum LocalCleanupFiles {
     static var root: URL { URL.libraryDirectory.appending(path: "LocalCleanup", directoryHint: .isDirectory) }
     static func gguf(_ quant: LocalCleanupQuant) -> URL { root.appending(path: "gguf/\(quant.fileName)") }
     static var lora: URL { root.appending(path: "gguf/lora.gguf") }
-    /// Paths relative to `root` that are kept: the two bases in use (Q5_K_M, Q6_K) and the adapter. `local-cleanup-files prune`
-    /// deletes everything else (the Q4 bases and the Core ML spike's bundle went on 2026-11-29).
-    static var kept: Set<String> { Set([LocalCleanupQuant.q5km, .q6k].map { "gguf/\($0.fileName)" } + ["gguf/lora.gguf"]) }
+    /// Paths relative to `root` that are kept: the bases and the adapter. `local-cleanup-files prune` deletes everything else
+    /// (older bases, earlier experiments' files).
+    static var kept: Set<String> { Set(LocalCleanupQuant.allCases.map { "gguf/\($0.fileName)" } + ["gguf/lora.gguf"]) }
     static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 }
 
