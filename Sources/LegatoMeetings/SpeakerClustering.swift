@@ -3,10 +3,11 @@ import Foundation
 /// Groups voice embeddings (unit-length vectors, e.g. `VoiceIdentityService`'s) into speakers: agglomerative clustering
 /// with average linkage on cosine similarity. The vectors stay in memory; nothing here is saved.
 public enum SpeakerClustering {
-    /// Two groups whose average cosine similarity is at least this are one voice. An estimate made for the earlier
-    /// CAM++ model on stretches of 1.5–10 s within one meeting (the research suggests starting at 0.5–0.6), not yet
-    /// recalibrated for ReDimNet2-B3; calibrate with `legato meetings speakers`.
-    public static let defaultThreshold: Float = 0.5
+    /// Two groups whose average cosine similarity is at least this are one voice. Measured under ReDimNet2-B3 (#365)
+    /// with `legato meetings speakers --replay` on four of the owner's Mac meetings (45–88 min): 0.4 and 0.5 gave the
+    /// same people in three, 0.4 fewer words on the wrong track in the fourth (0.7% against 1.3%, as CAM++ at 0.5);
+    /// 0.3 merged two people into one, 0.6 split the user and lost Me.
+    public static let defaultThreshold: Float = 0.4
 
     /// A cluster label per embedding, `0..<k`, numbered in order of first appearance. Average linkage: two groups join
     /// while the mean similarity of their members is at least `threshold`.

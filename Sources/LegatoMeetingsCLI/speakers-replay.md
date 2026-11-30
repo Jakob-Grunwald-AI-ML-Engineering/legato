@@ -9,7 +9,7 @@ swift build -c release --product legato
 
 Options:
 
-- `--threshold <x>`: the cosine similarity at which two stretches count as one voice (default `SpeakerClustering.defaultThreshold`, 0.5).
+- `--threshold <x>`: the cosine similarity at which two stretches count as one voice (default `SpeakerClustering.defaultThreshold`, 0.4).
 - `--no-profile`: ignores the voice profile. On a Mac meeting "Me" is then the one voice that is loud on the microphone.
 - `--voice-root <dir>`: where the voice model (`ReDimNet2B3.mlmodelc`) and the profile are. The default is the Mac app's folder under `~/Library/Application Support/Legato/VoiceIdentity`, else the first folder there that has a profile, else one that has the model. A profile from an earlier voice model is not compared until the app updates it (Settings → Voice → Update voice).
 - `--root <dir>`: the meetings folder used to resolve an id.

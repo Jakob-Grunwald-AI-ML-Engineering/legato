@@ -118,11 +118,10 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
     }
 
     /// Below this best cosine to the saved profiles, a new setting recording asks whether someone else was reading.
-    /// An estimate, set low on purpose: the check only asks and never rejects. Under the earlier model (CAM++) the
-    /// user's own voice on another microphone scored 0.22–0.29 against a profile from a different one; under
-    /// ReDimNet2-B3 that drift is unmeasured (no kept recordings of one user on two microphones yet), while other
-    /// voices score 0.01–0.37 against the user's. Calibrate it once such recordings exist.
-    public static let differentVoiceScore: Float = 0.2
+    /// The check only asks and never rejects. Measured under ReDimNet2-B3 (#365) with one user: their Mac meeting voice
+    /// scored 0.66–0.79 against their iPhone profiles, other people in those meetings 0.11–0.29, and fifteen macOS
+    /// `say` voices 0.01–0.37.
+    public static let differentVoiceScore: Float = 0.4
     /// The same check against profiles recorded on the same microphone route, where the cross-microphone drift above
     /// does not apply. Measured under ReDimNet2-B3 (#365) on one user's six iPhone settings: each setting's best match
     /// among the others was 0.68–0.97; fifteen macOS `say` voices reading about 25 s scored 0.01–0.37 against them, and

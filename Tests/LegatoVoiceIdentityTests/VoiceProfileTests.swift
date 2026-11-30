@@ -52,16 +52,19 @@ import Testing
         // Somebody else: unlike both profiles.
         let other = unit([-0.1, 0.05, 1])
         #expect(score(other) < VoiceProfileSet.differentVoiceScore && set.soundsDifferent(other, route: .unknown, revision: "r"))
-        // The user on another microphone scores low against one profile (0.22–0.29 measured), but not below the
-        // threshold, and only the best match counts.
-        let crossMic = unit([0.26, -0.3, 0.92])
-        #expect(score(crossMic) >= 0.22 && score(crossMic) < 0.3)
+        // Another person in the room scored 0.11–0.29 against the user's profiles: asks.
+        let roommate = unit([0.29, -0.2, 0.94])
+        #expect(score(roommate) > 0.2 && score(roommate) < 0.3)
+        #expect(set.soundsDifferent(roommate, route: .unknown, revision: "r"))
+        // The user on another microphone (0.66–0.79 measured) does not, and only the best match counts.
+        let crossMic = unit([0.7, 0.2, 0.68])
+        #expect(score(crossMic) >= 0.66 && score(crossMic) < 0.8)
         #expect(!set.soundsDifferent(crossMic, route: .unknown, revision: "r"))
         #expect(!set.soundsDifferent(unit([0.9, 0.2, 0.3]), route: .unknown, revision: "r"))
         // Nothing to compare against (the first setup, or profiles of another model revision): never asks.
         #expect(!VoiceProfileSet().soundsDifferent(other, route: .unknown, revision: "r"))
         #expect(!set.soundsDifferent(other, route: .unknown, revision: "newer"))
-        #expect(VoiceProfileSet.differentVoiceScore <= 0.22)
+        #expect(VoiceProfileSet.differentVoiceScore > 0.29 && VoiceProfileSet.differentVoiceScore < 0.66)
     }
 
     @Test func onTheSameMicrophoneADifferentVoiceIsCheckedMoreStrictly() {
@@ -78,8 +81,13 @@ import Testing
         #expect(VoiceProfileSet.bestScore(whisper, among: [me])! < 0.75)
         #expect(!set.soundsDifferent(whisper, route: builtIn, revision: "r"))
         #expect(!set.soundsDifferent(unit([0.95, 0.2, 0.05]), route: builtIn, revision: "r"))
-        // On a microphone with no profile yet, only the lenient cross-microphone threshold applies.
-        #expect(!set.soundsDifferent(other, route: airPods, revision: "r"))
+        // On a microphone with no profile yet, only the lenient cross-microphone threshold applies: a score between
+        // the two thresholds asks on the same microphone but not on another.
+        let between = unit([0.35, 0.92, 0])
+        let betweenScore = VoiceProfileSet.bestScore(between, among: [me])!
+        #expect(betweenScore >= VoiceProfileSet.differentVoiceScore && betweenScore < VoiceProfileSet.differentVoiceScoreSameRoute)
+        #expect(set.soundsDifferent(between, route: builtIn, revision: "r"))
+        #expect(!set.soundsDifferent(between, route: airPods, revision: "r"))
     }
 
     @Test func matchableSkipsOtherRevisionsSizesAndNonFiniteVectors() {
