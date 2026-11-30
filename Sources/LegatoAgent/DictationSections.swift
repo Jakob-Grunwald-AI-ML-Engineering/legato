@@ -2,7 +2,8 @@ import Foundation
 
 /// Dictated text in sections a small local model cleans one by one with the compact line prompt, exactly as it was
 /// trained (`scripts/dev/cleanup-train`: lines of at most 25 words, no previous lines, no text before the cursor, no
-/// recent takes). A section is a whole sentence or a few sentences up to `maxWords`; a sentence is cut only when it
+/// recent takes), or with a short continuous context (`Context`, not trained for yet). A section is a whole sentence or a
+/// few sentences up to `maxWords`; a sentence is cut only when it
 /// alone is longer than `longSentenceWords`, and then at a clause boundary. Used by the iPhone's Debug-only local
 /// cleanup pilot and by the cleanup eval's `--sections` arm; Claude's path never sections.
 public enum DictationSections {
@@ -176,9 +177,71 @@ public enum DictationSections {
 
     /// The line request for one section, as the compact line prompt was trained: style `line`, no previous lines and no
     /// text before the cursor. Vocabulary terms are kept. The ID and sequence are fixed, so the same section always reads
-    /// the same prompt (a section cleaned ahead at a pause is the one a later send needs).
-    public static func lineInput(_ section: String, vocabulary: [String]) -> SentenceCleanupInput {
-        .init(sentenceID: "line", sequence: 0, text: section, vocabulary: vocabulary, dictation: .init(style: .line))
+    /// the same prompt (a section cleaned ahead at a pause is the one a later send needs). With a `context` it carries the
+    /// continuous conversation a line to Claude carries (`DictationCleanupContext`), kept short: the last `contextSentences`
+    /// sentences before it as previous lines and the last `contextCharacters` of the text before it.
+    public static func lineInput(_ section: String, vocabulary: [String], context: Context? = nil) -> SentenceCleanupInput {
+        guard let context else {
+            return .init(sentenceID: "line", sequence: 0, text: section, vocabulary: vocabulary, dictation: .init(style: .line))
+        }
+        return .init(sentenceID: "line", sequence: 0, text: section, vocabulary: vocabulary,
+                     dictation: .init(previousLines: context.previousLines, textBeforeCursor: context.textBeforeCursor, style: .line))
+    }
+
+    // MARK: Context
+
+    /// A section's context holds at most this many sentences as previous lines, and at most this many characters of the text
+    /// before it: the local model's prefill grows with every token (estimates, to tune against the latency they add).
+    public static let contextSentences = 2
+    public static let contextCharacters = 200
+
+    /// The continuous context of a section, as the caller's request carried it (`DictationCleanupContext`: its previous lines,
+    /// such as a chunk pass's frozen sentences, and the text before the cursor, which already holds them), plus the sections of
+    /// the same call that stand before it.
+    public struct Context: Sendable, Equatable {
+        /// The caller's previous lines, oldest first.
+        public var previous: [String]
+        /// The text before the cursor (what stands before the call's words).
+        public var before: String
+        /// The sections of this call before this one, as they stand (cleaned or raw).
+        public var sections: [String] = []
+        public init(previous: [String] = [], before: String = "") { self.previous = previous; self.before = before }
+
+        /// The previous lines a section reads: the last `contextSentences` sentences of the earlier text.
+        public var previousLines: [String] {
+            let text = (previous + sections).filter { !$0.isEmpty }.joined(separator: " ")
+            let words = DictationSections.words(text)
+            return DictationSections.sentenceWords(text).suffix(DictationSections.contextSentences).map { range in
+                String(text[words[range.lowerBound].range.lowerBound..<words[range.upperBound - 1].range.upperBound])
+            }
+        }
+
+        /// The text before the section: the text before the cursor and the earlier text, its last `contextCharacters` from a
+        /// word start.
+        public var textBeforeCursor: String {
+            let all = ([before] + sections).filter { !$0.isEmpty }.joined(separator: " ")
+            guard all.count > DictationSections.contextCharacters else { return all }
+            let tail = all.suffix(DictationSections.contextCharacters)
+            guard let space = tail.firstIndex(where: \.isWhitespace) else { return String(tail) }
+            return String(tail[space...]).trimmingCharacters(in: .whitespaces)
+        }
+
+        /// The context of the next section once `piece` stands (cleaned or raw): its text joins the earlier text.
+        func after(_ piece: Piece) -> Context {
+            var next = self
+            next.sections.append(piece.text)
+            return next
+        }
+
+        /// The texts an echo would repeat (`DictationCleanupGuard.echoes`): the previous lines and the last sentence of the
+        /// text before the cursor.
+        var echoable: [String] {
+            let before = textBeforeCursor, words = DictationSections.words(before)
+            let last = DictationSections.sentenceWords(before).last.map {
+                String(before[words[$0.lowerBound].range.lowerBound..<words[$0.upperBound - 1].range.upperBound])
+            }
+            return previousLines + [last].compactMap { $0 }
+        }
     }
 
     /// What stands for one section.
@@ -202,12 +265,17 @@ public enum DictationSections {
     /// Cleans `sections` in order, one at a time (the local engine runs one call at a time), each within its own
     /// `timeout`. A section that fails, times out or is rejected by the line guard stands as its raw words; the others
     /// keep their cleanup. `landed` gets each piece as soon as it is settled, in order. A cancelled caller gets the
-    /// remaining sections raw (`cancelled`) at once.
-    public static func clean(_ sections: [Section], timeout: @Sendable (Section) -> Duration = DictationSections.timeout,
-                             clean: @escaping @Sendable (_ index: Int, _ text: String) async throws -> String,
+    /// remaining sections raw (`cancelled`) at once. With a `context`, each section gets it (`clean`'s third argument)
+    /// with the sections before it in the earlier text, and a result that repeats it (`DictationCleanupGuard.echoes`) is
+    /// rejected; nil: every section is cleaned alone (nil too).
+    public static func clean(_ sections: [Section], context: Context? = nil,
+                             timeout: @Sendable (Section) -> Duration = DictationSections.timeout,
+                             clean: @escaping @Sendable (_ index: Int, _ text: String, _ context: Context?) async throws -> String,
                              landed: @Sendable (Piece) async -> Void = { _ in }) async -> [Piece] {
         var pieces: [Piece] = []
+        var context = context
         for (index, section) in sections.enumerated() {
+            let sectionContext = context
             let started = ContinuousClock.now
             let budget = timeout(section)
             let outcome: (String?, String?)
@@ -215,7 +283,7 @@ public enum DictationSections {
             else {
                 outcome = await withTaskGroup(of: (String?, String?).self) { group in
                     group.addTask {
-                        do { return (try await clean(index, section.text), nil) }
+                        do { return (try await clean(index, section.text, sectionContext), nil) }
                         catch { return (nil, Task.isCancelled ? "cancelled" : "failed") }
                     }
                     group.addTask {
@@ -230,11 +298,13 @@ public enum DictationSections {
             var piece = Piece(index: index, section: section, text: section.text, fallback: outcome.1,
                               milliseconds: Int(started.duration(to: .now) / .milliseconds(1)))
             if let cleaned = outcome.0 {
-                if DictationCleanupGuard.accepts(raw: section.text, cleaned: cleaned, style: .line) {
+                if DictationCleanupGuard.accepts(raw: section.text, cleaned: cleaned, style: .line),
+                   !DictationCleanupGuard.echoes(raw: section.text, cleaned: cleaned, context: sectionContext?.echoable ?? []) {
                     piece.text = cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !cleaned.contains(where: \.isNewline) ? "" : cleaned
                 } else { piece.fallback = "rejected" }
             }
             pieces.append(piece)
+            context = context?.after(piece)
             await landed(piece)
         }
         return pieces

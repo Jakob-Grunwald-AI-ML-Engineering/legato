@@ -36,7 +36,7 @@ struct CleanupEval {
     cleanup-eval run [--engines haiku,sonnet,on-device,chat] [--splits dev,heldout,send] [--modes line,take]
                      [--prompt full|compact] [--env-file PATH] [--out DIR] [--limit N] [--fixtures-dir DIR]
                      [--chat-url URL --chat-model ID [--name LABEL] [--chat-extra JSON] [--temperature T|none] [--parallel N]]
-                     [--sections]
+                     [--sections [--section-context]]
     cleanup-eval prompt-size [--prompt full|compact] [--out DIR]
     cleanup-eval prompts --splits S --fixtures-dir DIR [--modes line,take] [--prompt full|compact] --out FILE.jsonl
 
@@ -48,6 +48,8 @@ struct CleanupEval {
     is not single-call latency). `prompts` writes the chat arm's exact system and user messages per fixture and mode.
     --sections runs the iPhone local pilot's flow (`DictationSections`): lines and takes cut into sections of whole
     sentences up to about 25 words, each cleaned alone with the line prompt; the engine label gets `+sections`.
+    --section-context gives each section the pilot's short continuous context (`DictationSections.Context`), the sections
+    before it in the same text chained in; the label gets `+context` and the report the prompt tokens and time per call.
     """
 
     struct Options {
@@ -66,11 +68,13 @@ struct CleanupEval {
         var fixturesDir: URL?
         var parallel = 1
         var sections = false
+        var sectionContext = false
         init(_ arguments: [String]) throws {
             var rest = arguments[...]
             func list(_ value: String) -> [String] { value.split(separator: ",").map(String.init) }
             while let flag = rest.popFirst() {
                 if flag == "--sections" { sections = true; continue }
+                if flag == "--section-context" { sections = true; sectionContext = true; continue }
                 guard let value = rest.popFirst() else { throw EvalError("\(flag) needs a value") }
                 switch flag {
                 case "--engines": engines = list(value)
@@ -128,7 +132,7 @@ struct CleanupEval {
     static func label(_ engine: String, options: Options) -> String {
         let base = engine == "chat" ? options.name ?? options.chatModel ?? "chat" : engine
         let label = options.prompt == .full || engine == "haiku" || engine == "sonnet" ? base : "\(base)+\(options.prompt.rawValue)"
-        return options.sections ? label + "+sections" : label
+        return options.sections ? label + "+sections" + (options.sectionContext ? "+context" : "") : label
     }
 
     static func cleaner(_ engine: String, options: Options, sizes: SizeLog, usage: UsageLog) throws -> any SentenceCleaning {
@@ -173,7 +177,7 @@ struct CleanupEval {
         let loadBefore = loadAverage()
         for engine in options.engines {
             let arm = try cleaner(engine, options: options, sizes: sizes, usage: usage)
-            let cleaner: any SentenceCleaning = options.sections ? SectionedCleaner(inner: arm) : arm
+            let cleaner: any SentenceCleaning = options.sections ? SectionedCleaner(inner: arm, context: options.sectionContext, usage: usage) : arm
             let name = label(engine, options: options)
             var cold = true
             for split in options.splits {

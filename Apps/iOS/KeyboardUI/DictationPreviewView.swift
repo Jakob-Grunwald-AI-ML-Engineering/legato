@@ -380,7 +380,9 @@ private struct PreviewRenderer: TextRenderer {
                         drawn += 1
                     }
                 case .waiting?:
-                    drawPlain(run, trackSurvivors: false, shimmer: shimmers && animateLine, in: &context)
+                    // During a chunk pass's transition its glyphs move from where they were, as plain ones do.
+                    drawPlain(run, trackSurvivors: animateLine && poof < 1 && reference?.bottom != nil,
+                              shimmer: shimmers && animateLine, in: &context)
                 case .poof?:
                     position += run.count
                     if animateLine { MagicPreviewEffects.drawPoof(run, progress: poof, in: poofContext) }
@@ -513,7 +515,12 @@ private struct PreviewRow: View {
                 return styled(MagicPreviewEffects.marked(originalDisplay) { change.removed.contains($0) ? PreviewRole.poof : .hidden }, size: size)
             }
             let body = styled(transition.map { change in
-                MagicPreviewEffects.marked(text) { change.inserted.contains($0) ? PreviewRole.entering : nil }
+                // A chunk pass's transition keeps the shimmer of the words the next pass is cleaning (it often starts meanwhile).
+                let marks = change.whole ? layout?.marks(for: text) : nil
+                return MagicPreviewEffects.marked(text) { index in
+                    if change.inserted.contains(index) { return PreviewRole.entering }
+                    return marks.flatMap { index < $0.count && $0[index] == .waiting ? PreviewRole.waiting : nil }
+                }
             } ?? composed, size: size)
             let directions = Text(verbatim: instructionSuffix)
                 .font(.system(size: CGFloat(size)))
@@ -786,13 +793,14 @@ private struct PreviewRow: View {
     /// The text with its roles marked (`PreviewRole`); a plain text when no staged take owns it.
     private var composed: Text {
         if draft != nil { return Text(text.isEmpty ? "\u{200B}" : text) }
-        let prefix = text.hasPrefix("…") ? "…" : ""
-        guard let layout, layout.text == String(text.dropFirst(prefix.count)) else { return Text(text) }
-        let body = Array(layout.text)
-        var roles = [PreviewRole?](repeating: nil, count: body.count)
-        for range in layout.waiting { for index in range.clamped(to: 0..<body.count) { roles[index] = .waiting } }
-        for index in layout.leaving.clamped(to: 0..<body.count) { roles[index] = .leaving }
-        return Text("\(Text(prefix))\(MagicPreviewEffects.marked(layout.text) { roles[$0] })")
+        guard let marks = layout?.marks(for: text) else { return Text(text) }
+        return MagicPreviewEffects.marked(text) { index -> PreviewRole? in
+            switch marks[index] {
+            case .leaving?: .leaving
+            case .waiting?: .waiting
+            case nil: nil
+            }
+        }
     }
 
     private func styled(_ text: Text, size: Double) -> Text {

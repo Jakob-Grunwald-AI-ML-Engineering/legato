@@ -36,6 +36,7 @@ Two warnings:
   - `--fixtures-dir DIR`: read a split from `DIR/<split>.jsonl` when present.
   - `--parallel N`: keep N chat calls in flight after the cold first call (bulk labelling; latency is then not single-call latency).
   - `--sections`: the iPhone local pilot's flow (`DictationSections`): lines and takes are cut into sections of whole sentences up to about 25 words, each cleaned alone with the line prompt; the label gets `+sections` and `report.md` counts sections and raw fallbacks.
+  - `--section-context`: sections as above, each with the pilot's short continuous context (`DictationSections.Context`: the last two sentences before it and about 200 characters of text before it, the sections before it in the same text chained in); a result that repeats its context stands raw. The label gets `+sections+context`; `report.md` adds each section call's time and prompt tokens.
 - `prompts --splits S --fixtures-dir DIR --out FILE.jsonl`: writes the chat arm's exact system and user messages per fixture and mode.
 - `prompt-size`: measures the on-device prompt against the model's context window.
 

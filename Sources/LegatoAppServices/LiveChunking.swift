@@ -19,21 +19,42 @@ public enum LiveChunking {
     /// A held sentence shorter than this keeps the unsent sentence before it in the window: it is likely a fragment.
     public static let shortSentenceWords = 6
 
-    /// A pass starts on its own, without a pause, once this many final raw words came after the last pass's end (an estimate,
-    /// to be tuned on the phone).
-    public static let triggerWords = 10
+    // When a pass starts while the person speaks: two signals together, or one of two fallbacks. All three values are guesses,
+    // to be tuned on the phone (`live2.chunk.trigger` logs which signals combined).
+    /// The normal rule: at least this many new final words since the last pass's end, and an admitted endpoint or a sentence end.
+    public static let minWords = 8
+    /// Long run-on speech: this many new final words start a pass on their own.
+    public static let maxWords = 20
+    /// A long pause: this long after the last word heard or admitted endpoint, a pass cleans any new final words, even fewer
+    /// than `minWords`.
+    public static let longPause = Duration.seconds(2)
 
-    /// What started a pass: an admitted pause, or final words that ended a sentence or reached `triggerWords` since the last pass.
-    public enum Trigger: String, Sendable { case endpoint, sentence, words }
+    /// A signal that took part in starting a pass.
+    public enum Signal: String, Sendable { case endpoint, sentence, words, longPause }
 
-    /// Whether final words start a pass while the person speaks on: `text` is the open unit's raw words (finals only, starting at
-    /// run word `start`), `since` the run word where the last pass (running or landed) ended. `.sentence` when the words after it
-    /// end a sentence, `.words` when there are `triggerWords` of them, else nil.
-    public static func trigger(text: String, start: Int, since: Int) -> Trigger? {
+    /// What started a pass: the signals that combined, in this order.
+    public struct Trigger: Sendable, Equatable {
+        public var signals: [Signal]
+        public init(_ signals: [Signal]) { self.signals = signals }
+        /// For the log: the signals joined by `+` (`words+endpoint`).
+        public var reason: String { signals.map(\.rawValue).joined(separator: "+") }
+    }
+
+    /// Whether the new final words start a pass: `text` is the open unit's raw words (finals only, starting at run word
+    /// `start`), `since` the run word where the last pass (running or landed) ended. `endpoint`: an admitted pause came now;
+    /// `longPause`: `longPause` passed since the last word or endpoint. Nil when no rule holds (or nothing is new).
+    public static func trigger(text: String, start: Int, since: Int, endpoint: Bool = false, longPause: Bool = false) -> Trigger? {
         let new = words(from: max(0, since - start), of: text)
-        guard !new.isEmpty else { return nil }
-        if DictationSections.endsWithSentenceEnd(new) || DictationSections.sentenceWords(new).count > 1 { return .sentence }
-        return new.split(whereSeparator: \.isWhitespace).count >= triggerWords ? .words : nil
+        let count = new.split(whereSeparator: \.isWhitespace).count
+        guard count > 0 else { return nil }
+        let sentence = DictationSections.endsWithSentenceEnd(new) || DictationSections.sentenceWords(new).count > 1
+        var signals: [Signal] = []
+        if endpoint { signals.append(.endpoint) }
+        if sentence { signals.append(.sentence) }
+        if count >= minWords { signals.append(.words) }
+        if longPause { return Trigger(signals + [.longPause]) }
+        if count >= maxWords { return Trigger(signals) }
+        return count >= minWords && (endpoint || sentence) ? Trigger(signals) : nil
     }
 
     /// A sentence of a pass's cleaned text and the raw words it came from.

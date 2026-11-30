@@ -91,6 +91,19 @@ public enum DictationCleanupGuard {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
+    /// A context text an echo repeats has at least this many words (a shorter one is too likely said again).
+    static let echoWords = 2
+    /// Whether `cleaned` repeats one of the `context` texts the request carried (a previous line, the end of the text before
+    /// the cursor) that `raw` does not hold: the model wrote the context back into the result, which a cleanup never does.
+    public static func echoes(raw: String, cleaned: String, context: [String]) -> Bool {
+        let said = tokens(raw), result = tokens(cleaned)
+        func holds(_ haystack: [String], _ needle: [String]) -> Bool {
+            guard needle.count <= haystack.count else { return false }
+            return (0...(haystack.count - needle.count)).contains { haystack[$0..<($0 + needle.count)].elementsEqual(needle) }
+        }
+        return context.map(tokens).contains { $0.count >= echoWords && holds(result, $0) && !holds(said, $0) }
+    }
+
     /// How a model's text left the speaker's words in a way no cleanup does, in any style: what `accepts` and
     /// `DictationTakeGuard.accepts` reject first (the cleanup eval reports both for every engine).
     public enum Drift: String, Sendable, Equatable {
@@ -237,9 +250,8 @@ public actor DictationCleanupPipeline {
         let before = String(textBefore.suffix(600))
         if let current = speculation, current.raw == raw, current.textBefore == before { return false }
         speculation?.task.cancel()
-        let previous = known.filter { $0.key < sequence }.sorted { $0.key < $1.key }.map(\.value).filter { !$0.isEmpty }.suffix(2).map { $0 }
         let input = SentenceCleanupInput(sentenceID: lineID, sequence: sequence, text: raw, vocabulary: vocabulary,
-                                         dictation: .init(previousLines: previous, textBeforeCursor: before, style: style))
+                                         dictation: .init(previousLines: previousLines(before: sequence), textBeforeCursor: before, style: style))
         let id = UUID()
         let task = Task<ValidatedSentence, any Error> { [weak self, cleaner] in
             do {
@@ -266,12 +278,22 @@ public actor DictationCleanupPipeline {
         tasks = [:]; delivering = false; queue = []; inFlight = []; finished = [:]; known = [:]; firstSequence = nil; nextDelivery = 0
     }
 
+    /// How many earlier lines a line's request carries as context (`DictationCleanupContext.previousLines`).
+    public static let previousLineCount = 2
+
+    /// The context lines of the line `sequence`: the best known text of the lines before it, then `earlier` (text of its own
+    /// that is already cleaned: a chunk pass's frozen sentences), the last `previousLineCount`, empty ones left out. The one
+    /// derivation for lines, speculative requests and chunk passes.
+    private func previousLines(before sequence: Int, earlier: [String] = []) -> [String] {
+        let lines = known.filter { $0.key < sequence }.sorted { $0.key < $1.key }.map(\.value) + earlier
+        return Array(lines.filter { !$0.isEmpty }.suffix(Self.previousLineCount))
+    }
+
     private func pump() {
         while inFlight.count < concurrency, !queue.isEmpty {
             let line = queue.removeFirst()
             inFlight.insert(line.sequence)
-            let previous = known.filter { $0.key < line.sequence }.sorted { $0.key < $1.key }.map(\.value).filter { !$0.isEmpty }.suffix(2).map { $0 }
-            let context = DictationCleanupContext(previousLines: line.includePreviousLines ? previous : [],
+            let context = DictationCleanupContext(previousLines: line.includePreviousLines ? previousLines(before: line.sequence) : [],
                                                   textBeforeCursor: line.textBefore, style: style,
                                                   instructions: line.instructions)
             let token = generation
@@ -345,14 +367,15 @@ public actor DictationCleanupPipeline {
     }
 
     /// A chunk pass (live chunk mode, `LiveChunking`): cleans `raw` now, outside the speaking order and without delivering it,
-    /// as a line with this `sequence` would be (its previous lines, the guard, the timeout) and returns the result: its raw
-    /// words when the call failed, was rejected or ran out of time. A speculative request is left alone.
-    public func cleanAhead(lineID: String, sequence: Int, raw: String, textBefore: String) async -> DictationCleanedLine {
+    /// as a line with this `sequence` would be (the guard, the timeout, and the same continuous context: the lines before it,
+    /// then `earlier`, its unit's sentences already cleaned and frozen, and `textBefore`) and returns the result: its raw words
+    /// when the call failed, was rejected or ran out of time. A speculative request is left alone.
+    public func cleanAhead(lineID: String, sequence: Int, raw: String, textBefore: String, earlier: [String] = []) async -> DictationCleanedLine {
         let line = Pending(sequence: sequence, lineID: lineID, raw: raw, textBefore: String(textBefore.suffix(600)), allowsEmpty: true,
                            instructions: nil, includePreviousLines: true, enqueued: .now)
-        let previous = known.filter { $0.key < sequence }.sorted { $0.key < $1.key }.map(\.value).filter { !$0.isEmpty }.suffix(2).map { $0 }
         let input = SentenceCleanupInput(sentenceID: lineID, sequence: sequence, text: raw, vocabulary: vocabulary,
-                                         dictation: .init(previousLines: previous, textBeforeCursor: line.textBefore, style: style))
+                                         dictation: .init(previousLines: previousLines(before: sequence, earlier: earlier),
+                                                          textBeforeCursor: line.textBefore, style: style))
         return cleanedLine(line, outcome: await Self.race(cleaner: cleaner, timeout: timeout, input: input))
     }
 

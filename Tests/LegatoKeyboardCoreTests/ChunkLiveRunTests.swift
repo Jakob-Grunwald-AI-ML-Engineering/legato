@@ -46,6 +46,14 @@ struct ChunkLiveRunTests {
         take.receive(run.snapshot)
         #expect(take.previewLayout.waiting == [marked], "Only the words in the pass wait, on the open unit")
         #expect(take.previewLayout.kept == 0, "A clear still takes the whole open unit")
+        // The row marks the same characters, with its start cut off too (`…`); a text that is not the layout's has no marks.
+        let layout = take.previewLayout
+        let cut = 9
+        let tail = "…" + String(layout.text.dropFirst(cut))
+        let marks = try #require(layout.dropping(cut).marks(for: tail))
+        #expect(String(Array(tail).indices.filter { marks[$0] == .waiting }.map { Array(tail)[$0] }) == "Bring the charts. please")
+        #expect(marks.first == .some(nil) && !marks.contains(.leaving))
+        #expect(layout.marks(for: layout.text + " more") == nil)
         // The pass landed: nothing is marked.
         run.setCleaning(start: 0, nil)
         take.receive(run.snapshot)
