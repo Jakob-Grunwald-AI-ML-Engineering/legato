@@ -9,8 +9,6 @@ public enum PromptLayers {
     public static func dictationTakeCleanup() -> String { read("dictation-take-cleanup") }
     /// A short line and take cleanup prompt for small local models (cleanup eval only; `DictationCleanupPrompt.Variant`).
     public static func dictationCleanupCompact() -> String { read("dictation-cleanup-compact") }
-    /// The keyboard's instruction mode: one spoken instruction rewrites one scope of the field (`InstructionRunner`).
-    public static func instructionMode() -> String { read("instruction") }
     static func applyingPreferences(_ personal: String, to prompt: String) -> String {
         let preference = personal.trimmingCharacters(in: .whitespacesAndNewlines)
         return preference.isEmpty ? prompt : prompt + "\n\nPersonal preferences:\n" + preference

@@ -98,25 +98,30 @@ import OSLog
         let recentTakes = RecentTakesStore(fileURL: root.appending(path: "recent-takes.json"))
         history = LearningHistoryStore(JSONLHistoryStore(fileURL: root.appending(path: "history.jsonl")), vocabulary: vocabulary, recentTakes: recentTakes, styleDiagnostics: styleLog)
         let vocabularyURL = root.appending(path: "vocabulary.json")
+        // One cleanup model: an old "Writing model" becomes it once.
+        CleanupSettings().migrate()
         meetings = MeetingController(root: Self.meetingsRoot(in: root), vocabularyURL: vocabularyURL)
         let pipeline: DictationPipeline
-        let instruction: InstructionSession
         #if LEGATO_INTERNAL
         let offlineFixture = UserDefaults.standard.bool(forKey: "LegatoOfflineFixture")
         if offlineFixture {
             pipeline = DictationPipeline(recentTakes: recentTakes,
                 history: history, cleaner: DebugStreamingCleaner(chunkMilliseconds: 0),
-                sendMode: { DictationSendSetting.mode() }, supportsLive: true, groupsLiveHistory: true)
-            instruction = InstructionSession(runner: MacOfflineInstructionRunner(), history: history)
+                groupsLiveHistory: true)
         } else {
-            pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, supportsLive: true, groupsLiveHistory: true)
-            instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
+            #if DEBUG && canImport(llama)
+            // Debug builds with the local llama.cpp opt-in: "Local (pilot)" beside the Claude models (Apps/Shared/LocalCleanup).
+            LocalPilot.shared.startMac()
+            pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true,
+                                         wrapCleaner: { LocalPilot.shared.makeRouter(remote: $0, personalization: $1) })
+            #else
+            pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true)
+            #endif
         }
         #else
-        pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, supportsLive: true, groupsLiveHistory: true)
-        instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
+        pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true)
         #endif
-        dictation = MacDictationSession(pipeline: pipeline, instruction: instruction,
+        dictation = MacDictationSession(pipeline: pipeline,
             microphone: AutomaticInputSource(preference: { MicrophonePreference.dictation() }),
             vocabularyURL: vocabularyURL, composer: MacComposerDraft(styleDiagnostics: styleLog))
         dictation.onPrepare = { [weak self] in
@@ -290,9 +295,6 @@ import OSLog
             magicTask = nil
         }
     }
-    func instructionAction(_ action: InstructionIntent.Action) {
-        dictation.instruction.handle(.init(action: action, instructionID: dictation.instruction.strip.instructionID))
-    }
     private func microphoneReady() -> Bool {
         if MacDictationSession.offlineFixture { return true }
         switch permissions.mic {
@@ -395,12 +397,6 @@ import OSLog
             perform(action)
             return
         }
-        if event.kind == .keyDown {
-            let shortcut = sample.isCaptured || settings.hotkey?.triggerEvent(for: event) == .pressed || settings.dictationHotkey?.triggerEvent(for: event) == .pressed
-            if !shortcut {
-                if dictation.instruction.strip.phase == .result || dictation.instruction.strip.phase == .undone { instructionAction(.accept) }
-            }
-        }
         if let trigger = settings.hotkey?.triggerEvent(for: event) {
             magicGesture.feed(trigger, at: sample.time, mode: .hold) { [weak self] in self?.dispatch($0) }
         }
@@ -410,7 +406,6 @@ import OSLog
     }
     private func dispatchDictation(_ action: HotkeyGesture.Action?) {
         // A held trigger stops listening on release. Draft actions are separate.
-        defer { dictation.setHeld(dictationGesture.gesture.isHolding && action != .cancel) }
         switch action {
         case .start: startDictation()
         case .stop: stopDictation()
@@ -543,7 +538,7 @@ import OSLog
         let isPrivate = secureOrigin != nil || witness.isPassword
         guard let pid, let start = witness.insertionStart(), start.pid == pid,
               secureOrigin.map({ witness.isSamePasswordField(as: $0) }) ?? true else {
-            return .init(isPrivate: isPrivate) { _ in false }
+            return .noTarget(isPrivate: isPrivate)
         }
 
         let ownsInput: @MainActor @Sendable () -> Bool = {

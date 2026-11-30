@@ -14,12 +14,6 @@ public enum AudioPolicy: String, Sendable, CaseIterable, Codable {
 
     public static let `default`: AudioPolicy = .duckOthers
 
-    /// Policies the UI may offer. `pauseOthers` stays hidden until verified on device.
-    public static let offeredPolicies: [AudioPolicy] = [.duckOthers, .mixWithOthers]
-
-    /// Policies hidden from the UI unless a debug switch offers them.
-    public static let experimentalPolicies: [AudioPolicy] = [.pauseOthers, .duckMusicPauseSpoken]
-
     /// `pauseOthers` is `.playAndRecord` with neither mix nor duck: non-mixable, so other audio pauses.
     public var sessionConfig: SessionConfig {
         let common: SessionConfig.Options = [.allowBluetoothA2DP, .defaultToSpeaker]

@@ -309,32 +309,14 @@ final class KeyboardController {
         syncRowTakeover()
     }
 
-    /// The held take's phase while one is held (`cleaning`, `failed`), else nil.
-    private var takePhase: DictationTakePhase? {
-        guard let phase = dictationPresentation.dictationTakePhase, phase != .buffering else { return nil }
-        return phase
-    }
-    /// A failed take cleanup: the word row offers Retry and Insert as-is.
-    var takeFailed: Bool { takePhase == .failed }
-    /// The countdown rim over the word row (after-a-pause mode), host uptime.
-    var takeCountdown: (start: Double, deadline: Double)? {
-        guard let start = dictationPresentation.dictationCountdownStart, let deadline = dictationPresentation.dictationCountdownDeadline else { return nil }
-        return (start, deadline)
-    }
-    /// The take's cleanup runs, or failed and holds the raw text: the word row says so.
+    /// The take's field cleanup runs at its stop: the word row says so.
     private var takeStatus: String? {
-        switch takePhase {
-        case .cleaning: return Self.cleaningUp
-        case .failed: return "Couldn't clean up. Text held."
-        default: return nil
-        }
+        dictationPresentation.dictationTakePhase == .cleaning ? Self.cleaningUp : nil
     }
-    func retryTake() { sendDictationControl(.retry) }
-    func insertTakeRaw() { sendDictationControl(.insertAsIs) }
 
     /// While dictating, the words not in the field yet take the word row's place: the one derivation of that text.
     /// A staged take (#312) shows its undelivered units, cleaned text replacing raw in place, then the speaking head, and
-    /// goes on after the stop until the last unit is typed. Buffered modes show the take held so far plus the live tail.
+    /// goes on after the stop until the last unit is typed. Otherwise the live tail.
     /// Hands the row `Self.listening` when nothing is said yet.
     var dictationPreview: String? {
         if stagedTake.runID != nil, !stagedTake.isFinished {
@@ -348,8 +330,7 @@ final class KeyboardController {
         }
         guard routeOpen else { return nil }
         let tail = (dictationPresentation.dictationTail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let spoken = [(dictationPresentation.dictationTake ?? "").trimmingCharacters(in: .whitespacesAndNewlines), tail].filter { !$0.isEmpty }.joined(separator: " ")
-        return spoken.isEmpty ? Self.listening : Self.previewTail(spoken)
+        return tail.isEmpty ? Self.listening : Self.previewTail(tail)
     }
     /// The preview's parts for the row's exit and shimmer, offsets into `dictationPreview` without its leading ellipsis.
     /// Nil unless a staged take owns the preview.

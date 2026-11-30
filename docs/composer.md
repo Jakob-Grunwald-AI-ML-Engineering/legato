@@ -1,6 +1,6 @@
 # Dictation, Magic and the iOS companion
 
-On Mac, dictate into a floating draft near the caret, apply Magic on demand, then insert or discard the draft. On iPhone, use the keyboard preview for dictation and Magic. The iOS companion has History, Meetings and Settings tabs. See [Dictation and Magic on Mac](mac-field-magic.md) for the desktop controls.
+On Mac, dictate into a floating draft near the caret that cleans as you speak (chunk mode, shared with the iPhone through `LiveChunkDriver`), apply Magic on demand, then insert or discard the draft. On iPhone, use the keyboard preview for dictation and Magic. The iOS companion has History, Meetings and Settings tabs. See [Dictation and Magic on Mac](mac-field-magic.md) for the desktop controls.
 
 ## Runtime ownership
 
@@ -8,13 +8,13 @@ On Mac, dictate into a floating draft near the caret, apply Magic on demand, the
 
 `Room` orders ASR envelopes, publishes partial and final speech, tracks consumer acknowledgements during transcription draining and writes redacted session events. It has no mutable composition document, document tools, writer conversation, provisional edits or hint binder. Its historical channel and participant values remain decodable for old logs; document publication is rejected. `Word` remains the shared ASR word contract, including confidence and language.
 
-`LegatoAgent` retains cleanup, recent-take context, `InstructionRunner`, `ModelChoice` and the confidence-mark stripping helper. Bundled prompts cover line cleanup, whole-take cleanup and field instructions. Composition modes and document-writing prompts are removed. `LegatoComposerDoc` contains `Word`. `LegatoComposerUI` owns the shared countdown rim and Magic preview effects used by iPhone and Mac.
+`LegatoAgent` retains cleanup, recent-take context, `ModelChoice` and the confidence-mark stripping helper. Bundled prompts cover line cleanup, the staged send and whole-take cleanup. Composition modes and document-writing prompts are removed. `LegatoComposerDoc` contains `Word`. `LegatoComposerUI` owns the Magic preview effects used by iPhone and Mac.
 
 ## Keyboard delivery and Magic
 
-Typed-line dictation uses `DictationLink`; live dictation and revisions use `LiveDictationLink`. `DictationStatusLink` carries microphone route, errors, tail, take progress, countdown and notices, with Stop, Retry and Insert as-is controls. It carries no document snapshot or animation history. Magic keeps its separate instruction presentation and intent protocol.
+Typed-line dictation uses `DictationLink`; live dictation and revisions use `LiveDictationLink`. `DictationStatusLink` carries microphone route, errors, tail, take phase and notices, with a Stop control. Dictation always sends as you speak: the retired On stop and After a pause modes (`dictation.send`, `dictation.pause`) are removed at launch (`DictationSendSetting.removeRetiredKeys`). It carries no document snapshot or animation history. Magic keeps its separate instruction presentation and intent protocol.
 
-The keyboard mic starts and stops ordinary dictation. The Magic key supports tap-to-latch and hold-to-talk; speech while Magic is active becomes an instruction about readable text in the field. Turning Magic off runs the instruction after its last words arrive. The keyboard shows the instruction, reading and editing progress, and result actions. `InstructionRunner` edits a verified selection or field scope; `FieldQueue` owns application and confirmation. Dictation cleanup and Magic retain separate model settings.
+The keyboard mic starts and stops ordinary dictation. The iPhone keyboard has no Magic key since #315; the field-edit instruction path (a spoken instruction rewriting a field scope) was removed, and the bridge's `instruction-mode` only routes speech away from the field. On the Mac, holding the Magic shortcut makes speech an instruction for the draft: `InstructionSession` collects it and hands it to `MacComposerDraft.correct` (`onDraftInstruction`). One cleanup model and one personal prompt (`CleanupSettings`: `DictationSendSetting.cleanupModel`, `composer.personalPrompt`) drive every Claude cleanup on both platforms: automatic passes, a tap or Magic, a hold or spoken instruction. The old Writing/Instruction model (`composer.liveModel`) is adopted once as the cleanup model and then removed. The local pilot keeps its trained prompt without personal instructions ([local-cleanup.md](research/local-cleanup.md)).
 
 ## History and recovery
 

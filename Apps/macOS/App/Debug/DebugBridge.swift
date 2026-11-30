@@ -101,9 +101,6 @@ import ApplicationServices
             try await Task.sleep(for: .milliseconds(300))
             return MacAppController.shared.dictation.debugState
         }
-        harness.register("magic-undo") { _ in MacAppController.shared.instructionAction(.undo); return nil }
-        harness.register("magic-accept") { _ in MacAppController.shared.instructionAction(.accept); return nil }
-        harness.register("magic-dismiss") { _ in MacAppController.shared.instructionAction(.dismiss); return nil }
         harness.register("magic-state") { _ in MacAppController.shared.dictation.instruction.debugState }
         harness.register("field-fixture-state") { _ in
             let app = MacAppController.shared

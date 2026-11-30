@@ -15,8 +15,10 @@ public struct DictationCleanupPrompt: Sendable, Equatable {
     /// (cleanup eval); it covers lines and takes, so a staged send and the composer's copyedit keep their own prompt.
     public enum Variant: String, Sendable, CaseIterable { case full, compact }
 
-    /// A dictated line in its style, or the composer's sentence copyedit when `input.dictation` is nil.
-    public static func line(_ input: SentenceCleanupInput, context: CleanupPersonalization, variant: Variant = .full) throws -> Self {
+    /// A dictated line in its style, or the composer's sentence copyedit when `input.dictation` is nil. `personal`: the person's
+    /// own instructions, appended to a dictation prompt (Claude's; none for the local model).
+    public static func line(_ input: SentenceCleanupInput, context: CleanupPersonalization, variant: Variant = .full,
+                            personal: String? = nil) throws -> Self {
         let style = input.dictation?.style ?? .line
         var fields: [String: JSONValue] = ["sentenceID": .string(input.sentenceID), "sequence": .number(Double(input.sequence)),
             "text": .string(input.text)]
@@ -27,19 +29,21 @@ public struct DictationCleanupPrompt: Sendable, Equatable {
             if style == .send, let instructions = dictation.instructions { fields["instructions"] = .string(instructions) }
         }
         let system = input.dictation == nil ? context.systemPrompt(copyeditInstruction)
-            : PromptLayers.applyingPreferences(input.writingSettings?.personalPrompt ?? "", to: context.systemPrompt(system(style, variant)))
+            : PromptLayers.applyingPreferences(personal ?? "", to: context.systemPrompt(system(style, variant)))
         return .init(system: system, user: try json(.object(fields)))
     }
 
-    /// A whole take (`DictationTakeInput`).
-    public static func take(_ input: DictationTakeInput, context: CleanupPersonalization, variant: Variant = .full) throws -> Self {
+    /// A whole take (`DictationTakeInput`), with the person's own instructions (`personal`) appended like a line's.
+    public static func take(_ input: DictationTakeInput, context: CleanupPersonalization, variant: Variant = .full,
+                            personal: String = "") throws -> Self {
         var fields: [String: JSONValue] = ["text": .string(input.text), "fieldDocument": .bool(input.fieldDocument),
             "recentTakes": .array(input.recentTakes.map { .object(["raw": .string($0.raw), "cleaned": .string($0.cleaned)]) }),
             "textBeforeCursor": .string(String(input.textBeforeCursor.suffix(600)))]
         fields.merge(context.fields) { _, selected in selected }
         // A whole-take pass over field text: the take's words as recognized, reference only (the prompt says how to use them).
         if let raw = input.rawWords { fields["rawWords"] = .string(raw) }
-        return .init(system: context.systemPrompt(variant == .compact ? compactPrompt : takePrompt), user: try json(.object(fields)))
+        return .init(system: PromptLayers.applyingPreferences(personal, to: context.systemPrompt(variant == .compact ? compactPrompt : takePrompt)),
+                     user: try json(.object(fields)))
     }
 
     /// The personalization a request carries: the user's own (vocabulary and reviewed examples for this text), or only

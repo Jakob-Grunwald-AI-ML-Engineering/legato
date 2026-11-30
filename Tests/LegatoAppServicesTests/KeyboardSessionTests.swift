@@ -443,8 +443,7 @@ private final class HeldCleaner: SentenceCleaning {
     private func session(_ cleaner: any SentenceCleaning, manual: Bool, pauseSends: Bool = false,
                          clock: VirtualSleep? = nil) async throws -> (DictationPipeline, KeyboardSession) {
         // Without a virtual clock the hold bound waits in real time, past any test.
-        let pipeline = DictationPipeline(history: history, cleaner: cleaner, sendMode: { .live }, supportsLive: true,
-                                         liveSend: { manual ? .manual : .sentence }, pauseSends: { pauseSends },
+        let pipeline = DictationPipeline(history: history, cleaner: cleaner, liveSend: { manual ? .manual : .sentence }, pauseSends: { pauseSends },
                                          liveTimeout: .seconds(30), groupsLiveHistory: true, stagedLive: true)
         let logged = self.logged
         pipeline.diagnostics = { event, _ in logged.add(event) }
@@ -518,7 +517,7 @@ private final class HeldCleaner: SentenceCleaning {
         #expect(!logged.has("live2.run.end") && !logged.has("live2.run.drop"), "The take is neither ended nor dropped")
     }
 
-    /// Manual send with "Pause sends to field" off pauses at the Stop; chunk mode with it on ends the take.
+    /// Manual send with "Stop sends to field" off pauses at the Stop; chunk mode with it on ends the take.
     @Test(arguments: [true, false]) func aStopBeforeTheHideStillDecidesTheTake(manual: Bool) async throws {
         let (pipeline, keyboard) = try await session(HeldCleaner(), manual: manual, pauseSends: !manual)
         try await keyboard.debugDictationLine("bring the laptop")
@@ -531,7 +530,7 @@ private final class HeldCleaner: SentenceCleaning {
             #expect(pipeline.isPaused && pipeline.liveRun?.runID == runID)
             #expect(!logged.has("live2.run.end"))
         } else {
-            // Pause sends to field: Stop ended it; its units stay published for the keyboard to type when it comes back.
+            // Stop sends to field: Stop ended it; its units stay published for the keyboard to type when it comes back.
             try await cleanedHistory("Bring the laptop")
             try await until { self.logged.has("live2.run.end") }
             #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.complete == true)
@@ -550,9 +549,36 @@ private final class HeldCleaner: SentenceCleaning {
         try await keyboard.debugDictationLine("delta echo foxtrot")
         #expect(pipeline.liveRun?.runID == runID && !pipeline.isPaused)
         #expect(pipeline.liveRun?.wholeRaw.text == "alpha bravo charlie delta echo foxtrot")
+        // The bridge's stop is the mic key's Stop: the take pauses; ending it writes the continued take whole.
         try keyboard.debugDictationStop()
+        try await until { pipeline.isPaused }
+        await pipeline.finishTake()
         try await cleanedHistory("Alpha bravo charlie delta echo foxtrot")
         #expect(!logged.has("live2.run.drop"))
+    }
+
+    /// Tap mode and "Clean as I speak, send when I tap": a take ending with the keyboard there (a replay's end, the bridge's
+    /// stop) never puts words in the field while "Stop sends to field" is off. They stay in the preview, the run pauses, and
+    /// nothing in it is ready for the keyboard to type.
+    enum TakeEnd: CaseIterable { case replay, stop }
+    @Test(arguments: [true, false], TakeEnd.allCases) func aTakeEndingNeverSendsToTheFieldWhilePauseSendsIsOff(manual: Bool, end: TakeEnd) async throws {
+        let (pipeline, keyboard) = try await session(HeldCleaner(), manual: manual)
+        switch end {
+        case .replay:
+            let timeline = DictationReplayTimeline(frames: [
+                .init(at: 0.05, json: #"{"tokens":[{"text":"we ship on friday","is_final":true},{"text":"<end>","is_final":true}]}"#),
+                // Quiet after the words, as in a recording: the replay's end comes after its last segment reached the sink.
+                .init(at: 5, json: #"{"tokens":[]}"#)])
+            try await keyboard.debugDictationReplay(timeline, speed: 10)
+        case .stop:
+            try await keyboard.debugDictationLine("we ship on friday")
+            try keyboard.debugDictationStop()
+        }
+        try await until { pipeline.isPaused }
+        let run = try #require(pipeline.liveRun)
+        #expect(!run.complete && run.wholeRaw.text == "we ship on friday")
+        #expect(!run.snapshot.segments.contains { $0.ready == true }, "Nothing is ready for the field without a gesture")
+        #expect(!logged.has("live2.run.end"))
     }
 
     /// #343's bound: a kept take whose keyboard never comes back ends as the old hide did once the hold limit passed.

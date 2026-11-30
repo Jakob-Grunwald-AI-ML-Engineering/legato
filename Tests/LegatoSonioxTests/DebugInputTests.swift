@@ -26,6 +26,22 @@ import LegatoComposerDoc
         try await room.cancel()
         #expect(await speech.next() == nil)
     }
+    /// A replayed tap mid-sentence: the cut finalizes the partial words, and the recording (which never saw that finalize) sends
+    /// them again as partial and then final with what follows. They are final once, as Soniox would send them.
+    @Test func aRecordingNeverRepeatsWordsAFinalizeAlreadyMadeFinal() async throws {
+        let room = Room()
+        let segments = await room.subscribe(participant: .logger, channels: [.asrSegment])
+        var speech = segments.makeAsyncIterator()
+        let client = SonioxClient(room: room)
+        try await client.startDebug()
+        try await client.injectDebugFrame(#"{"tokens":[{"text":"send the draft to","is_final":false,"start_ms":100,"end_ms":900}]}"#)
+        #expect(try await client.finalizeChunk())
+        #expect(try await segmentText(speech.next()) == "send the draft to")
+        try await client.injectDebugFrame(#"{"tokens":[{"text":"send the draft to","is_final":false,"start_ms":100,"end_ms":900},{"text":" Anna.","is_final":false,"start_ms":950,"end_ms":1200}]}"#)
+        try await client.injectDebugFrame(#"{"tokens":[{"text":"send the draft to","is_final":true,"start_ms":100,"end_ms":900},{"text":" Anna.","is_final":true,"start_ms":950,"end_ms":1200},{"text":"<end>","is_final":true}]}"#)
+        #expect(try await segmentText(speech.next()) == "Anna.")
+        await client.cancel()
+    }
     @Test func cancellingDebugInputRejectsFramesAndProductionStillRequiresKey() async throws {
         let client = SonioxClient(room: Room())
         try await client.startDebug()

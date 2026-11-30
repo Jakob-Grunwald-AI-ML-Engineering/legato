@@ -6,7 +6,7 @@ import Testing
     @Test func sharedRouteKeepsMagicSpeechOutOfDictationAndResetsForNextTake() async {
         let sink = DiscardingDictationSink()
         let sockets = SocketBox()
-        let instruction = InstructionSession(vocabularyURL: URL(fileURLWithPath: "/nonexistent/vocabulary.json"))
+        let instruction = InstructionSession()
         let route = DictationRouteSession(sink: sink, instruction: instruction, sonioxKey: { "" },
                                          makeSocket: { sockets.make() }, vocabularyURL: URL(fileURLWithPath: "/nonexistent/vocabulary.json"))
         #expect(await route.engine.debugLine("words for the field"))

@@ -37,23 +37,13 @@ final class KeyboardLinkHost {
     private var previewDiagnosticCursor = PreviewDiagnosticCursor()
     private var lastPreviewHistory: (operationID: UUID, saved: Bool)?
     #endif
-    /// Instruction mode's end of the link (reads, scoped edits, the strip); the session holds it weakly.
-    private var instructionChannel: InstructionFieldChannel?
     func attach(_ microphone: MicrophoneHost, keyboardSession: KeyboardSession, dictation: DictationPipeline) {
         self.keyboardSession = keyboardSession
         dictation.contextBefore = { [weak self] in self?.link.keyboardPresence()?.contextBefore ?? "" }
         guard let backing = UserDefaultsLinkStore() else { return }
         let channel = DictationStatusLink(store: LinkStore(backing))
-        let instructionChannel = InstructionFieldChannel(store: LinkStore(backing))
-        self.instructionChannel = instructionChannel
-        keyboardSession.instruction.field = instructionChannel
         // Live dictation is staged (#312): no field-pass cleanup is attached, so nothing edits text already typed.
         let liveChannel = LiveDictationLink(store: LinkStore(backing))
-        let publishDictation: @MainActor () -> Void = { [weak self, weak dictation] in
-            guard let self, let dictation, dictation.mode != .live else { return }
-            self.publishLive(dictation.deliverySnapshot, through: liveChannel, diagnostics: dictation.diagnostics)
-        }
-        dictation.onChange = publishDictation
 
         dictation.onLiveChange = { [weak self, weak dictation] snapshot in
             self?.publishLive(snapshot, through: liveChannel, diagnostics: dictation?.diagnostics)
@@ -75,33 +65,25 @@ final class KeyboardLinkHost {
                     session.update(visible: presence != nil, surface: .dictation)
                     // A keyboard that went away says nothing about the toggle: closing the session drops the instruction.
                     if let presence { session.magicReported(presence.magic ?? .off) }
-                    for intent in instructionChannel.drainIntents() { session.handle(intent) }
                 }
                 do {
                     let liveAck = liveChannel.acknowledged()
                     if let liveAck { dictation.acknowledgeDelivery(liveAck) }
                     self.logLiveAck(liveAck, diagnostics: dictation.diagnostics)
                     self.logLiveNotes(liveChannel.notes(), diagnostics: dictation.diagnostics)
-                    publishDictation()
                 }
                 for intent in channel.drainIntents() {
                     switch intent.action {
                     case .stop: await self.keyboardSession?.closeGate()
-                    case .retry: Task { await dictation.retry() }
-                    case .insertAsIs: Task { await dictation.insertRaw() }
                     }
                 }
                 var value = DictationStatus()
-                value.fieldCleanupOutcome = dictation.fieldCleanupOutcome
                 value.speechRunID = dictation.liveRun?.runID
                 value.speechActivity = dictation.liveRun == nil ? nil : dictation.speechIsActive
 
                 value.audioRoute = self.keyboardSession?.route ?? .idle
                 value.dictationTail = self.keyboardSession?.dictationTail
-                value.dictationTake = dictation.takeDisplay
                 value.dictationTakePhase = dictation.takePhase
-                value.dictationCountdownStart = dictation.countdownStart
-                value.dictationCountdownDeadline = dictation.countdownDeadline
                 value.voiceIsolationStatus = self.keyboardSession?.dictationVoiceIsolationStatus
                 value.dictationNotice = self.keyboardSession?.dictationNotice
                 value.dictationNoticeID = self.keyboardSession?.dictationNoticeID
@@ -235,11 +217,8 @@ final class KeyboardLinkHost {
             DarwinObserver(name: LinkChannel.Note.choice) { [weak self] in
                 Task { @MainActor in self?.drainChoices() }
             },
-            // The magic key and the strip's taps act at once, not at the next pass of the loop.
+            // The magic toggle acts at once, not at the next pass of the loop.
             DarwinObserver(name: LinkChannel.Note.presence) { [weak self] in
-                Task { @MainActor in self?.instructionNote() }
-            },
-            DarwinObserver(name: LinkChannel.Note.instructionIntent) { [weak self] in
                 Task { @MainActor in self?.instructionNote() }
             },
         ]
@@ -249,7 +228,6 @@ final class KeyboardLinkHost {
     private func instructionNote() {
         guard let session = keyboardSession, session.isOpen else { return }
         if let presence = link.keyboardPresence() { session.magicReported(presence.magic ?? .off) }
-        for intent in instructionChannel?.drainIntents() ?? [] { session.handle(intent) }
     }
 
     /// Reads the queued choices now (the app came to the foreground; the Darwin note can be missed in the background).

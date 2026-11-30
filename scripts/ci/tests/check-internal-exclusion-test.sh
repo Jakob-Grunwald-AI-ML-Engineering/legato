@@ -14,13 +14,11 @@ for platform in iOS macOS; do
   printf '%s\n' 'struct DebugOverlayView' > "$work/sources/Apps/$platform/App/Debug/DebugOverlay.swift"
   printf '%s\n' 'enum SessionProbe' 'Session probe:' > "$work/sources/Apps/$platform/App/Internal/SessionProbe.swift"
 done
-printf '%s\n' MacOfflineInstructionRunner > "$work/sources/Apps/macOS/App/Debug/MacOfflineInstructionRunner.swift"
 printf '%s\n' LegatoDataRoot LegatoOfflineFixture > "$work/sources/Apps/macOS/App/MacAppController.swift"
 printf '%s\n' MeetingFixtures offline-fixture meetings-real-microphone > "$work/sources/Apps/iOS/App/Debug/IOSMeetingFixture.swift"
 printf '%s\n' history-entry 'enum DebugHistory' > "$work/sources/Apps/iOS/App/Debug/DebugHistory.swift"
 printf '%s\n' clipboard-status clipboard-preserve clipboard-fixture clipboard-restore 'enum DebugClipboard' > "$work/sources/Apps/iOS/App/Debug/DebugClipboard.swift"
 printf '%s\n' keyboard-probe "enum KeyboardProbe" FieldProbeLink > "$work/sources/Apps/iOS/App/Debug/KeyboardProbe.swift"
-printf '%s\n' IOSOfflineInstructionRunner > "$work/sources/Apps/iOS/App/Debug/IOSOfflineInstructionRunner.swift"
 printf '%s\n' LegatoOfflineFixture > "$work/sources/Apps/iOS/App/AppController.swift"
 make_object() {
   local destination="$1" literal="$2"

@@ -72,12 +72,12 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct StagedLiveTests {
     private func staged(_ cleaner: any SentenceCleaning, timeout: Duration = .milliseconds(200)) -> DictationPipeline {
-        DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: timeout, stagedLive: true)
+        DictationPipeline(cleaner: cleaner, liveTimeout: timeout, stagedLive: true)
     }
 
     private func manual(_ cleaner: any SentenceCleaning, clock: any Clock<Duration> = ContinuousClock(),
                         pauseSends: Bool = false) -> DictationPipeline {
-        DictationPipeline(cleaner: cleaner, sendMode: { .live }, clock: clock, supportsLive: true, liveSend: { .manual },
+        DictationPipeline(cleaner: cleaner, clock: clock, liveSend: { .manual },
                           pauseSends: { pauseSends }, liveTimeout: .milliseconds(200), stagedLive: true)
     }
 
@@ -284,9 +284,12 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     // MARK: Chunk mode (clean as I speak, send when I tap)
 
     /// `longPause`: short by default, so a pause after a few words still passes soon (`LiveChunking.longPause`).
-    private func chunked(_ cleaner: any SentenceCleaning, pauseSends: Bool = false, longPause: Duration = .milliseconds(20)) -> DictationPipeline {
-        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveSend: { .sentence },
-                                         pauseSends: { pauseSends }, liveTimeout: .milliseconds(500), stagedLive: true,
+    /// `timeout` only guards a hang: these cleaners all answer once their gate opens, and at the start of a full parallel run the
+    /// pool stalls for seconds, so a short one races the gate it waits for. Tests of the timeout itself pass a short one.
+    private func chunked(_ cleaner: any SentenceCleaning, pauseSends: Bool = false, longPause: Duration = .milliseconds(20),
+                         timeout: Duration = .seconds(30), cutWait: Duration = DictationPipeline.sendCutWait) -> DictationPipeline {
+        let pipeline = DictationPipeline(cleaner: cleaner, liveSend: { .sentence },
+                                         pauseSends: { pauseSends }, liveTimeout: timeout, sendCutWait: cutWait, stagedLive: true,
                                          chunkLongPause: longPause)
         pipeline.cutRecognizer = { false }
         return pipeline
@@ -363,7 +366,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     /// the raw words said since), never all raw words, and no word is lost.
     @Test(arguments: [false, true]) func chunkModeATapWhoseWholePassFailsKeepsThePreviewsCleanedText(timesOut: Bool) async throws {
         let cleaner = Gated()
-        let pipeline = chunked(cleaner)
+        let pipeline = chunked(cleaner, timeout: .milliseconds(500))
         try await spokenWithThreePauses(cleaner.punct, pipeline)
         await pipeline.receive(line(3, "thanks"))
         let displayed = try shown(pipeline)
@@ -382,7 +385,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     /// when it lands, and should the tap's whole pass fail, the draft is exactly what the preview showed.
     @Test func chunkModeATapNeverRevealsAPassThePreviewDidNotShow() async throws {
         let cleaner = Stepped()
-        let pipeline = chunked(cleaner, longPause: .seconds(3600))
+        let pipeline = chunked(cleaner, longPause: .seconds(3600), timeout: .milliseconds(500))
         var dropped: [String] = []
         pipeline.diagnostics = { event, fields in if event == "live2.chunk.dropped" { dropped.append(fields["reason"] as? String ?? "") } }
         pipeline.beginTake()
@@ -427,9 +430,11 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     }
 
     /// A pass landing while a tap's cut still waits for the recognizer shows at once, and the tap starts from it.
+    /// The cut ends only at the finalize below: at the start of a full parallel run the pool stalls for seconds, and a cut that
+    /// gave up (1.5 s) before the pass landed drops the pass, which this test is not about.
     @Test func chunkModeAPassLandingDuringATapsCutShows() async throws {
         let cleaner = Stepped()
-        let pipeline = chunked(cleaner, longPause: .seconds(3600))
+        let pipeline = chunked(cleaner, longPause: .seconds(3600), cutWait: .seconds(30))
         pipeline.cutRecognizer = { true }
         pipeline.beginTake()
         await pipeline.receive(line(0, "we leave at five. then bring the charts."))
@@ -1009,7 +1014,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    /// "Pause sends to field" on: Stop ends the take and delivers what is left, in tap mode and in chunk mode.
+    /// "Stop sends to field" on: Stop ends the take and delivers what is left, in tap mode and in chunk mode.
     @Test(arguments: [true, false]) func withPauseSendsAStopEndsTheTakeAndDelivers(manual: Bool) async throws {
         let cleaner = Punct()
         let pipeline = manual ? self.manual(cleaner, pauseSends: true) : chunked(cleaner, pauseSends: true)
@@ -1022,7 +1027,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    /// Chunk mode, "Pause sends to field" off (the default): Stop pauses like tap mode. Nothing goes to the field, a pass over
+    /// Chunk mode, "Stop sends to field" off (the default): Stop pauses like tap mode. Nothing goes to the field, a pass over
     /// the words no pass saw shows them cleaned in the preview, and the next start continues the same run.
     @Test func aChunkModeStopPausesKeepsTheCleanedPreviewAndTheNextStartContinues() async throws {
         let cleaner = Punct()

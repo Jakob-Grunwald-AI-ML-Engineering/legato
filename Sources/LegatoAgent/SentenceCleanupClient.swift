@@ -30,10 +30,7 @@ public struct SentenceCleanupInput: Sendable {
     /// Set for line-by-line dictation into a field: selects the cleanup-only prompt (cacheable, spoken
     /// formatting commands, line breaks kept) instead of the composer's copyedit.
     public let dictation: DictationCleanupContext?
-    public let writingSettings: ComposerWritingSettings?
-    public init(sentenceID: String, sequence: Int, text: String, vocabulary: [String], dictation: DictationCleanupContext? = nil,
-                writingSettings: ComposerWritingSettings? = nil) {
-        self.writingSettings = writingSettings
+    public init(sentenceID: String, sequence: Int, text: String, vocabulary: [String], dictation: DictationCleanupContext? = nil) {
         self.sentenceID = sentenceID; self.sequence = sequence; self.text = text; self.vocabulary = vocabulary; self.dictation = dictation
     }
 }
@@ -139,14 +136,18 @@ public struct SentenceCleanupClient: SentenceCleaning {
     private let onUsage: @Sendable (String, Int, JSONValue) async -> Void
     /// The model for dictation cleanup, read per request so a settings change applies to the next sentence.
     private let model: @Sendable () -> ModelChoice
+    /// The person's own instructions, appended to every dictation prompt (lines, sends, takes), read per request
+    /// (`CleanupSettings`, their one owner).
+    private let personalPrompt: @Sendable () -> String
     private static let maximumToolBytes = 65_536
     /// Reports cumulative numeric token metadata once for each attempted provider request,
     /// including partial counters on failure. Empty counters mean unavailable, not zero cost.
     /// `model` only applies to dictation (lines and takes); the composer's sentence copyedit stays on Haiku.
     public init(client: any MessagesStreaming, model: @escaping @Sendable () -> ModelChoice = { .haiku },
+                personalPrompt: @escaping @Sendable () -> String = { "" },
                 personalization: (@Sendable (String) async -> CleanupPersonalization)? = nil,
                 onUsage: @escaping @Sendable (String, Int, JSONValue) async -> Void = { _, _, _ in }) {
-        self.client = client; self.model = model; self.onUsage = onUsage
+        self.client = client; self.model = model; self.personalPrompt = personalPrompt; self.onUsage = onUsage
         self.personalization = personalization
     }
 
@@ -160,9 +161,11 @@ public struct SentenceCleanupClient: SentenceCleaning {
         try Task.checkCancellation()
         let wholeDraft = input.dictation?.style == .send && onPreview != nil
         try DictationCleanupValidation.checkLine(input, wholeDraft: wholeDraft)
-        let chosen = input.writingSettings?.model ?? (input.dictation == nil ? .haiku : model())
+        let chosen = input.dictation == nil ? .haiku : model()
         let context = await requestContext(text: input.text, vocabulary: input.vocabulary, warming: input.sentenceID == "warm")
-        let (submitted, metrics) = try await submission(of: try Self.request(input, model: chosen, wholeDraft: wholeDraft, context: context), tool: "submit_sentence", maxToolBytes: Self.maximumToolBytes,
+        let personal = personalPrompt()
+        let request = try Self.request(input, model: chosen, wholeDraft: wholeDraft, context: context, personal: personal)
+        let (submitted, metrics) = try await submission(of: request, tool: "submit_sentence", maxToolBytes: Self.maximumToolBytes,
                                                         usageID: input.sentenceID, usageSequence: input.sequence, model: chosen.rawValue, onPreview: onPreview)
         guard case .object(let fields) = submitted,
               Set(fields.keys) == ["sentenceID", "sequence", "text"],
@@ -370,7 +373,7 @@ public struct SentenceCleanupClient: SentenceCleaning {
         try DictationCleanupValidation.checkTake(input)
         var trimmer = StreamTrimmer()
         let context = await requestContext(text: input.text, vocabulary: input.vocabulary, warming: input.takeID == "warm")
-        let output = try await reply(to: try Self.takeRequest(input, model: model(), context: context), usageID: input.takeID, onFragment: onDelta == nil ? nil : { fragment in
+        let output = try await reply(to: try Self.takeRequest(input, model: model(), context: context, personal: personalPrompt()), usageID: input.takeID, onFragment: onDelta == nil ? nil : { fragment in
             let delta = trimmer.push(fragment)
             if !delta.isEmpty { onDelta?(delta) }
         })
@@ -385,8 +388,8 @@ public struct SentenceCleanupClient: SentenceCleaning {
         await DictationCleanupPrompt.personalization(text: text, vocabulary: vocabulary, warming: warming, using: personalization)
     }
 
-    private static func takeRequest(_ input: DictationTakeInput, model: ModelChoice, context: CleanupPersonalization) throws -> Data {
-        let prompt = try DictationCleanupPrompt.take(input, context: context)
+    private static func takeRequest(_ input: DictationTakeInput, model: ModelChoice, context: CleanupPersonalization, personal: String) throws -> Data {
+        let prompt = try DictationCleanupPrompt.take(input, context: context, personal: personal)
         let request: JSONValue = .object([
             "model": .string(model.rawValue), "max_tokens": .number(Double(DictationTakeLimits.maxTokens(characters: input.text.count))),
             "stream": .bool(true), "thinking": Self.thinking(model),
@@ -421,7 +424,8 @@ public struct SentenceCleanupClient: SentenceCleaning {
     static func lineMaxTokens(characters: Int, style: DictationCleanupStyle = .line) -> Int {
         min(4096, max(384, max(0, characters) / 2 + (style == .send ? 384 : 256)))
     }
-    private static func request(_ input: SentenceCleanupInput, model: ModelChoice, wholeDraft: Bool, context: CleanupPersonalization) throws -> Data {
+    private static func request(_ input: SentenceCleanupInput, model: ModelChoice, wholeDraft: Bool, context: CleanupPersonalization,
+                                personal: String) throws -> Data {
         typealias Schema = ToolSchema.Schema
         let style = input.dictation?.style ?? .line
         // Dictation keeps the tool byte-identical between requests (the identity enum would change the cached prefix).
@@ -429,7 +433,7 @@ public struct SentenceCleanupClient: SentenceCleaning {
             properties: ["sentenceID": Schema(type: "string", enumValues: input.dictation == nil ? [input.sentenceID] : nil),
                          "sequence": Schema(type: "integer"), "text": Schema(type: "string", description: input.dictation == nil ? nil : textDescription(style))],
             required: ["sentenceID", "sequence", "text"])
-        let prompt = try DictationCleanupPrompt.line(input, context: context)
+        let prompt = try DictationCleanupPrompt.line(input, context: context, personal: personal)
         let characters = input.text.count + (input.dictation?.instructions?.count ?? 0)
         let budget = wholeDraft ? DictationTakeLimits.maxTokens(characters: characters) : Self.lineMaxTokens(characters: characters, style: style)
         let request: JSONValue = .object([

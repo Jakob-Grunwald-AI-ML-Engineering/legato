@@ -1,20 +1,21 @@
 #if DEBUG && canImport(llama)
-// Opt-in Debug pilot (scripts/dev/local-llama.md): "Local (pilot)", a third dictation cleanup engine beside Haiku and Sonnet.
+// Opt-in Debug pilot (scripts/dev/local-llama.md): "Local (pilot)", a third dictation cleanup engine beside Haiku and Sonnet,
+// shared by the iPhone and Mac apps (their own start-up: `LocalPilot+iOS.swift`, `LocalPilot+Mac.swift`).
 import Foundation
 import LegatoAgent
 import LegatoAppServices
-import Observation
 import Synchronization
-import UIKit
 
-/// The pilot's settings, in the App Group beside the cleanup model: `dictation.cleanupModel == "local"` selects it (a
-/// build without the pilot reads that value as the default, Haiku) and `dictation.localCleanupQuant` picks the base.
+/// The pilot's settings, beside the cleanup model (`LocalCleanupHost.defaults`: the App Group on the iPhone, the Mac
+/// app's standard defaults): `dictation.cleanupModel == "local"` selects it (a build without the pilot reads that value as
+/// the default, Haiku) and `dictation.localCleanupQuant` picks the base.
 enum LocalPilotSetting {
     static let engineValue = "local"
     static let quantKey = "dictation.localCleanupQuant"
-    static var isSelected: Bool { AppGroup.defaults.string(forKey: DictationSendSetting.cleanupModelKey) == engineValue }
+    private static var defaults: UserDefaults { LocalCleanupHost.defaults }
+    static var isSelected: Bool { defaults.string(forKey: DictationSendSetting.cleanupModelKey) == engineValue }
     static var quant: LocalCleanupQuant {
-        AppGroup.defaults.string(forKey: quantKey).flatMap(LocalCleanupQuant.init(rawValue:)) ?? .default
+        defaults.string(forKey: quantKey).flatMap(LocalCleanupQuant.init(rawValue:)) ?? .default
     }
     /// Experiment switches (bridge `local-cleanup-config`): threads and flash attention apply at load; prompt-lookup
     /// draft lengths per call. Defaults are the phone measurements of 2026-11-29: 4 threads match 6 at less heat; prompt
@@ -22,39 +23,55 @@ enum LocalPilotSetting {
     /// `draft` applies only to the engine bench's take prompts (`local-cleanup-bench`).
     static let threadsKey = "dictation.localCleanup.threads", flashKey = "dictation.localCleanup.flashAttention"
     static let draftKey = "dictation.localCleanup.draft", lineDraftKey = "dictation.localCleanup.lineDraft"
-    static var threads: Int32 { Int32(AppGroup.defaults.object(forKey: threadsKey) as? Int ?? 4) }
+    static var threads: Int32 { Int32(defaults.object(forKey: threadsKey) as? Int ?? 4) }
     /// -1 auto (llama.cpp decides; phase 1 ran this way), 0 off, 1 on.
-    static var flashAttention: Int { AppGroup.defaults.object(forKey: flashKey) as? Int ?? -1 }
+    static var flashAttention: Int { defaults.object(forKey: flashKey) as? Int ?? -1 }
     /// Draft tokens for take prompts (`draft`) and for line prompts (`lineDraft`).
-    static var draft: Int { AppGroup.defaults.object(forKey: draftKey) as? Int ?? 4 }
-    static var lineDraft: Int { AppGroup.defaults.object(forKey: lineDraftKey) as? Int ?? 0 }
+    static var draft: Int { defaults.object(forKey: draftKey) as? Int ?? 4 }
+    static var lineDraft: Int { defaults.object(forKey: lineDraftKey) as? Int ?? 0 }
     static let ubatchKey = "dictation.localCleanup.ubatch"
-    static var ubatch: Int { AppGroup.defaults.object(forKey: ubatchKey) as? Int ?? 512 }
+    static var ubatch: Int { defaults.object(forKey: ubatchKey) as? Int ?? 512 }
     /// Sections carry the continuous context (`DictationSections.Context`): 1 on (the default), 0 off (as trained).
     static let contextKey = "dictation.localCleanup.context"
-    static var context: Bool { (AppGroup.defaults.object(forKey: contextKey) as? Int ?? 1) != 0 }
+    static var context: Bool { (defaults.object(forKey: contextKey) as? Int ?? 1) != 0 }
     /// How long a call waits for the model to load before it gives up (the load is not counted in a section's timeout).
     static let loadWait: Duration = .seconds(30)
-    static var loadConfig: LocalCleanupLoadConfig { .init(quant: quant, threads: threads, flashAttention: flashAttention, ubatch: ubatch) }
+    /// Layers on Metal: none on the iPhone (a background app cannot use the GPU), all on the Mac.
+    static let gpuLayersKey = "dictation.localCleanup.gpuLayers"
+    #if os(iOS)
+    static let defaultGPULayers: Int32 = 0
+    #else
+    static let defaultGPULayers: Int32 = 999
+    #endif
+    static var gpuLayers: Int32 { Int32(defaults.object(forKey: gpuLayersKey) as? Int ?? Int(defaultGPULayers)) }
+    static var loadConfig: LocalCleanupLoadConfig {
+        .init(quant: quant, threads: threads, flashAttention: flashAttention, ubatch: ubatch, gpuLayers: gpuLayers)
+    }
     static func decodeConfig(take: Bool) -> LocalCleanupDecodeConfig { .init(draft: take ? draft : lineDraft) }
     /// The compact system text lines and takes share (no personalization layer): the cached prefix.
     static let system: String = (try? DictationCleanupPrompt.take(.init(takeID: "warm", text: "warm"), context: .init(vocabulary: []),
                                                                   variant: .compact).system) ?? ""
 }
 
-/// Keeps the local model loaded while it can be needed: it loads when the engine is selected or the microphone arms (and
-/// on demand), stays while armed, and unloads on a memory warning, when deselected, and 15 s after the microphone is
-/// released or the app goes to the background unarmed. Loading runs on the engine's own queue, never the main thread.
+/// Keeps the local model loaded while it can be needed: it loads when the engine is selected or dictation warms up (and on
+/// demand), and unloads on memory pressure, when deselected, and once idle. The iPhone also loads when the microphone arms,
+/// keeps it while armed and unloads 15 s after the microphone is released or the app goes to the background unarmed
+/// (`LocalPilot+iOS.swift`); the Mac has no armed microphone and unloads 5 minutes after the last use (`LocalPilot+Mac.swift`).
+/// Loading runs on the engine's own queue, never the main thread.
 @MainActor final class LocalPilot {
     static let shared = LocalPilot()
     private let engine = LocalCleanupLlama.shared
-    private weak var microphone: MicrophoneHost?
+    /// The host's armed microphone (the iPhone's); while true the model stays loaded.
+    var isArmed: @MainActor () -> Bool = { false }
     private var loading: (config: LocalCleanupLoadConfig, task: Task<LocalCleanupLoadReport?, any Error>)?
     private var idleUnload: Task<Void, Never>?
-    private var started = false
+    var started = false
     /// The router the dictation pipeline cleans with (set when the pipeline is built), for the bridge's run command.
     private(set) var router: LocalPilotCleaner?
-    static let idleGrace: Duration = .seconds(15)
+    /// How long an unused model stays loaded, and whether each call restarts that wait (the Mac: no armed microphone keeps
+    /// it).
+    var idleGrace: Duration = .seconds(15)
+    var idleRestartsOnUse = false
 
     func makeRouter(remote: any SentenceCleaning,
                     personalization: @escaping @Sendable (String) async -> CleanupPersonalization) -> any SentenceCleaning {
@@ -63,34 +80,8 @@ enum LocalPilotSetting {
         return router
     }
 
-    func start(microphone: MicrophoneHost) {
-        guard !started else { return }
-        started = true
-        self.microphone = microphone
-        observeArming()
-        let center = NotificationCenter.default
-        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { LocalPilot.shared.unload(reason: "memoryWarning") }
-        }
-        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { LocalPilot.shared.scheduleIdleUnloadIfUnarmed() }
-        }
-        if microphone.isArmed, LocalPilotSetting.isSelected { preload(reason: "armed") }
-    }
-
-    private func observeArming() {
-        guard let microphone else { return }
-        withObservationTracking { _ = microphone.isArmed } onChange: {
-            Task { @MainActor in
-                LocalPilot.shared.armingChanged()
-                LocalPilot.shared.observeArming()
-            }
-        }
-    }
-
-    private func armingChanged() {
-        guard let microphone else { return }
-        if microphone.isArmed {
+    func armingChanged() {
+        if isArmed() {
             idleUnload?.cancel(); idleUnload = nil
             if LocalPilotSetting.isSelected { preload(reason: "armed") }
         } else {
@@ -149,30 +140,40 @@ enum LocalPilotSetting {
     }
 
     func scheduleIdleUnloadIfUnarmed() {
-        guard microphone?.isArmed != true, idleUnload == nil, loading != nil || engine.loadedQuant != nil else { return }
+        guard !isArmed(), idleUnload == nil, loading != nil || engine.loadedQuant != nil else { return }
+        let grace = idleGrace
         idleUnload = Task { @MainActor in
-            do { try await Task.sleep(for: Self.idleGrace) } catch { return }
+            do { try await Task.sleep(for: grace) } catch { return }
             self.idleUnload = nil
-            guard self.microphone?.isArmed != true else { return }
+            guard !self.isArmed() else { return }
             self.unload(reason: "unarmed")
         }
+    }
+
+    /// A cleanup call ran: where the idle wait restarts on use (the Mac), it starts over.
+    func used() {
+        guard idleRestartsOnUse, let pending = idleUnload else { return }
+        pending.cancel()
+        idleUnload = nil
+        scheduleIdleUnloadIfUnarmed()
     }
 
     var state: [String: Any] {
         ["selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft,
          "lineDraft": LocalPilotSetting.lineDraft, "flow": "sections", "context": LocalPilotSetting.context,
          "loaded": engine.loadedConfig?.label ?? "none", "loading": loading?.config.label ?? "none",
-         "armed": microphone?.isArmed ?? false, "idleUnloadPending": idleUnload != nil, "events": LocalPilotLog.recent(12)]
+         "armed": isArmed(), "idleUnloadPending": idleUnload != nil, "events": LocalPilotLog.recent(12)]
             .merging(ProcessMemory.snapshot()) { a, _ in a }
     }
 }
 
-/// Numbers only (never text): `Library/Caches/local-cleanup-calls.jsonl` in the App Group, plus the last 256 in memory.
+/// Numbers only (never text): `local-cleanup-calls.jsonl` in `LocalCleanupHost.callLogDirectory` (the App Group's
+/// `Library/Caches/` on the iPhone), plus the last 256 in memory.
 enum LocalPilotLog {
     private static let queue = DispatchQueue(label: "de.gruenwald.legato.local-cleanup.log", qos: .utility)
     /// The last 256 rows and how many were ever recorded (the ring drops the oldest).
     private static let lines = Mutex<(rows: [Data], total: Int)>(([], 0))
-    static var url: URL? { AppGroup.containerURL?.appending(path: "Library/Caches/local-cleanup-calls.jsonl") }
+    static var url: URL? { LocalCleanupHost.callLogDirectory?.appending(path: "local-cleanup-calls.jsonl") }
     /// Rows recorded so far: a position for `rows(after:)`.
     static var count: Int { lines.withLock { $0.total } }
     static func recent(_ count: Int) -> [Any] {
@@ -222,7 +223,7 @@ struct LocalPilotCleaner: SentenceCleaning {
     static let maxTerms = 40
 
     private static func local(_ input: SentenceCleanupInput) -> Bool {
-        LocalPilotSetting.isSelected && input.dictation != nil && input.dictation?.instructions == nil && input.writingSettings == nil
+        LocalPilotSetting.isSelected && input.dictation != nil && input.dictation?.instructions == nil
     }
 
     func boundsItself(_ input: SentenceCleanupInput) -> Bool { Self.local(input) || remote.boundsItself(input) }
@@ -319,6 +320,7 @@ struct LocalPilotCleaner: SentenceCleaning {
         // The system text leads (the engine's cached prefix). The user message keeps the shared sorted-key layout the adapter
         // was trained on (previous lines first); its context and terms change from section to section, so no longer prefix
         // could be reused.
+        await LocalPilot.shared.used()
         let pieces = await DictationSections.clean(sections, context: context, clean: { _, section, context in
             let terms = await terms(section, warming: warming, fallback: vocabulary)
             let line = DictationSections.lineInput(section, vocabulary: terms, context: context)
@@ -333,6 +335,7 @@ struct LocalPilotCleaner: SentenceCleaning {
                                              "sinceStartMs": Date().timeIntervalSince(started) * 1000])
             await landed?(piece)
         })
+        await LocalPilot.shared.used()
         return (pieces, timings.withLock { $0 })
     }
 

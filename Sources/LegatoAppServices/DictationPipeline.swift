@@ -7,102 +7,32 @@ import LegatoCore
 import LegatoKeyboardCore
 import LegatoVocabulary
 
-/// A cleaned line waiting for the keyboard to type it.
-public struct DictationDelivery: Sendable, Equatable {
-    public var lineID: String
-    public var sequence: Int
-    public var raw: String
-    public var text: String
-    public var cleaned: Bool
-    /// The whole text is here. A take streams: the same delivery grows (`text` only ever appends) until it is final.
-    public var final = true
-    /// Set on a growing take whose cleanup then failed: the typed part stays until the user chooses (`retracted`).
-    public var failed = false
-    /// The streamed text is taken back (Retry or Insert as-is on a failed take, or the guard rejected it): whoever
-    /// typed it erases it (if the field still shows exactly that) and acknowledges. The delivery is final.
-    public var retracted = false
-    /// A whole-take delivery (the take modes), as opposed to a line of line-by-line dictation.
-    public var isTake = false
-    public var evidenceID: UUID?
-}
-
-/// A whole-text snapshot plus the buffered cleaner's recovery state.
-public struct DictationSnapshotState: Sendable, Equatable {
-    public var snapshot: LiveDictationSnapshot
-    public var stalled: Bool
-    public var retracted: Bool
-    public var text: String { snapshot.text }
-    public var isFinal: Bool { snapshot.complete }
-    public init(snapshot: LiveDictationSnapshot, stalled: Bool = false, retracted: Bool = false) {
-        self.snapshot = snapshot; self.stalled = stalled; self.retracted = retracted
-    }
-}
-
-/// Where a take is: collecting lines, cleaning them in one call, or holding them raw after cleanup failed twice.
+/// Where a take is: collecting words, or its field cleanup running at the stop.
 public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
 
-/// The host's end of dictation. Per the send setting, either the whole take is held while the user speaks and
-/// cleaned in ONE cleanup-only call (on stop, or after a pause), or (line by line) every finalized line goes
-/// through its own call (`DictationCleanupPipeline`). Either way the result waits in an ordered outbox until the
-/// writer or keyboard acknowledges having typed it. The keyboard session resets it when the keyboard disappears.
-///
-/// In `live` (iOS keyboard only) nothing waits: the run's target text (raw words as spoken, then the speaking head)
+/// The host's end of dictation, always "As you speak": the run's target text (raw words as spoken, then the speaking head)
 /// is published as a `LiveDictationRun` snapshot, and the keyboard types it and edits it. The run's segments are
 /// grouped into cleanup units (whole sentences, not the endpointer's pause fragments); each closed unit is cleaned in
-/// the background (the line pipeline's, which may drop an all-filler unit); the cleaned units go into the target
-/// once, when the take ends (`finishLive`).
+/// the background (`DictationCleanupPipeline`, which may drop an all-filler unit); the cleaned units go into the target
+/// once, when the take ends (`finishLive`). The keyboard session resets it when the keyboard disappears.
 @MainActor @Observable public final class DictationPipeline: DictationRouteSink {
     /// Names this keyboard session on the link; lines count from 0 within it.
     public private(set) var sessionID = UUID().uuidString
-    /// Lines not yet acknowledged, in speaking order.
-    public private(set) var outbox: [DictationDelivery] = []
-    @ObservationIgnored private var deliveryStates: [String: (DictationDelivery, LiveDictationSnapshot)] = [:]
-    /// Buffered and live takes use the same whole-text contract. Only the first unacknowledged take is published.
-    public var deliverySnapshot: LiveDictationSnapshot? { outbox.first.map { snapshot(for: $0) } }
-    public func snapshot(for delivery: DictationDelivery) -> LiveDictationSnapshot {
-        if let previous = deliveryStates[delivery.lineID], previous.0 == delivery { return previous.1 }
-        let version = (deliveryStates[delivery.lineID]?.1.version ?? 0) + 1
-        var snapshot = LiveDictationSnapshot(runID: delivery.lineID, version: version,
-            segments: [.init(id: 0, text: delivery.retracted ? "" : delivery.text, cleaned: delivery.cleaned, final: delivery.final)],
-            complete: delivery.final, stopped: true, rawText: delivery.raw)
-        snapshot.evidenceID = delivery.evidenceID?.uuidString
-        snapshot.text = delivery.retracted ? "" : delivery.text
-        deliveryStates[delivery.lineID] = (delivery, snapshot)
-        return snapshot
-    }
+    /// The keyboard's receipt for the live run: what it typed, and whether it stopped following the run.
     public func acknowledgeDelivery(_ ack: LiveDictationAck) {
         if ack.ended == true, ack.runID == liveRun?.runID { keyboardLeftRun(ack.runID) }
         if ack.runID == liveRun?.runID, ack.delivered != nil, let version = ack.version,
            version >= (liveDeliveryAck?.version ?? -1) { liveDeliveryAck = ack }
-        guard ack.complete, let first = outbox.first, first.lineID == ack.runID,
-              first.final, snapshot(for: first).version == ack.version else { return }
-        deliveryStates[first.lineID] = nil
-        acknowledge(sessionID: sessionID, upTo: first.sequence)
     }
 
-    /// Lines received and not yet delivered to the outbox (in cleanup).
+    /// Units sent to cleanup whose result has not landed yet.
     public private(set) var pending = 0
     /// Why lines went raw, newest last (no dictated text), for diagnostics.
     public private(set) var fallbacks: [String] = []
-    /// The take phase (take modes). `buffering` also holds while nothing is buffered.
+    /// What the keyboard's status shows of the take (`buffering`: no field pass runs any more).
     public private(set) var takePhase = DictationTakePhase.buffering
-    /// Lines of the take received and not yet sent, in speaking order.
-    public private(set) var takeLines: [String] = []
-    /// The text being cleaned now (nil unless `takePhase == .cleaning`).
-    public private(set) var cleaningText: String?
-    /// The raw text held after cleanup failed twice (nil unless `takePhase == .failed`): `retry()` or `insertRaw()`.
-    public private(set) var failedText: String?
-    /// The pause countdown over the buffered take (host `systemUptime`); nil when none runs.
-    public private(set) var countdownStart: Double?
-    public private(set) var countdownDeadline: Double?
     /// Counts writes to history, so history views can reload.
     public private(set) var historyRevision = 0
-    /// Everything the take holds, for display: failed or cleaning text first, then the buffer.
-    public var takeDisplay: String {
-        ([failedText ?? cleaningText] + takeLines).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
-    }
-    /// Characters in `takeDisplay`.
-    public var takeLength: Int { takeDisplay.count }
     /// Background text for Soniox at take start: the recent written takes.
     public var backgroundText: String { recentTakes.backgroundText() }
     public func vocabularyTopicContext(since: Date) -> VocabularyTopicContext {
@@ -112,7 +42,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
     /// The field's text before the cursor now (the keyboard reports it with its presence).
     @ObservationIgnored public var contextBefore: @MainActor () -> String = { "" }
-    /// Called when the outbox changed.
+    /// Called when the take phase changed.
     @ObservationIgnored public var onChange: (@MainActor () -> Void)?
     /// The last takes across sessions: cleanup context and Soniox background text. Survives `reset()`.
     @ObservationIgnored public let recentTakes: RecentTakesStore
@@ -125,51 +55,27 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     @ObservationIgnored private var liveHistoryWrite: Task<Void, Never>?
     @ObservationIgnored private var lastLiveHistory: DictationEntry?
     @ObservationIgnored private var liveHistoryFallbacks: Set<Int> = []
-    /// The history entry of the last take: a retry of the same text updates it instead of adding another.
     @ObservationIgnored private var liveRecognitionHints: Set<String> = []
-    @ObservationIgnored private var bufferedRecognitionHints: Set<String> = []
-    @ObservationIgnored private var takeRecognitionHints: [String] = []
-    @ObservationIgnored private var takeEntry: (raw: String, id: UUID)?
     @ObservationIgnored private let cleaner: any SentenceCleaning
     @ObservationIgnored private let vocabulary: @Sendable () async -> [String]
-    @ObservationIgnored private let timeout: Duration
-    /// How long a live sentence's cleanup may take before its raw words stand: the sentence lands as a small
-    /// edit whenever it is ready, so it may take longer than a line of the other modes waits.
+    /// How long a live unit's cleanup may take before its raw words stand: the unit lands as a small edit whenever it is ready.
     @ObservationIgnored private let liveTimeout: Duration
     /// How long the stop waits for the final segment of words still being spoken.
     @ObservationIgnored private let speakingGrace: Duration
     @ObservationIgnored private var pipeline: DictationCleanupPipeline?
     @ObservationIgnored private var terms: [String]?
     @ObservationIgnored private var lastWarm: Date?
-    @ObservationIgnored private let sendMode: @MainActor () -> DictationSendSetting.Mode
     /// What sends a staged run's words (#313), read when the run starts: its unit rules stay fixed for the run.
     @ObservationIgnored private let liveSend: @MainActor () -> DictationSendSetting.LiveSend
     /// `DictationSendSetting.pauseSends`: the mic key's Stop ends a staged take instead of pausing it. Read at each Stop.
     @ObservationIgnored private let pauseSends: @MainActor () -> Bool
-    @ObservationIgnored private let pauseSeconds: @MainActor () -> Double
     @ObservationIgnored private let clock: any Clock<Duration>
     /// `LiveChunking.longPause`, shorter in tests.
     @ObservationIgnored private let chunkLongPause: Duration
     @ObservationIgnored private let takeTimeout: (@Sendable (Int) -> Duration)?
-    @ObservationIgnored private var quietTask: Task<Void, Never>?
-    @ObservationIgnored private var takeTask: Task<Void, Never>?
+    /// Counts sessions: work of an earlier session gives up.
     @ObservationIgnored private var takeGeneration = 0
-    @ObservationIgnored private var takeTextBefore = ""
-    /// The growing delivery of the take being cleaned (nil until its first delta), and the text streamed so far.
-    @ObservationIgnored private var streamSeq: Int?
-    @ObservationIgnored private var streamed = ""
-    /// The delivery of a take whose cleanup failed after text was streamed: `retry()` / `insertRaw()` retract it.
-    @ObservationIgnored private var partialSeq: Int?
-    @ObservationIgnored private var notifyTask: Task<Void, Never>?
     @ObservationIgnored private let streamTime: @Sendable () -> Duration
-    @ObservationIgnored private var lastNotify: Duration = .zero
-    /// Growth of a streaming delivery is announced at most this often (App Group writes and Darwin notes).
-    private static let streamInterval = Duration.milliseconds(30)
-    private static let log = Logger(subsystem: "de.gruenwald.legato", category: "dictation-pipeline")
-    @ObservationIgnored private var nextTakeSequence = 0
-    @ObservationIgnored private var suppressed = false
-    /// Whether `live` may run here: the iOS keyboard link publishes it. Elsewhere (the Mac) `live` acts as `onStop`.
-    @ObservationIgnored private let supportsLive: Bool
     /// iPhone (#312): a live run is staged. Cleaned units are published as they land and the keyboard types each into the
     /// field once; no field-pass cleanup runs (it would edit text already typed). Needs no attached cleanup field.
     @ObservationIgnored private let stagedLive: Bool
@@ -178,163 +84,15 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The run's snapshot changed (nil: no run, remove it from the link). Called on every change; the host throttles.
     @ObservationIgnored public var onLiveChange: (@MainActor (LiveDictationSnapshot?) -> Void)?
     @ObservationIgnored public var onSpeechActivity: (@MainActor (Bool) -> Void)?
-    @ObservationIgnored public private(set) var fieldCleanup: FieldCleanupSession?
     @ObservationIgnored private var voiceActive = true
     public var speechIsActive: Bool { voiceActive }
 
-    @ObservationIgnored private var cleanupDuringPauses = false
-    /// Each sentence is cleaned when it ends (iPhone, #299), besides the pause passes and the stop's final pass.
-    @ObservationIgnored private var cleanupSentences = false
-    @ObservationIgnored private var waitsForLiveDelivery = false
     @ObservationIgnored private var liveDeliveryAck: LiveDictationAck?
-    @ObservationIgnored public var cleanupFieldAvailable: @MainActor () -> Bool = { true }
-    @ObservationIgnored private var fieldEntry: (id: UUID, raw: String)?
-    public private(set) var fieldCleanupOutcome: CleanupFieldOutcome?
-
-    /// Production field hosts use the same field cleanup owner. Hosts without a readable field
-    /// retain transcript cleanup (buffered delivery and panel-only integrations).
-    /// `perSentence`: a sentence is cleaned as soon as it ends, with the sentence before it as context, and its result
-    /// lands in the next gap between words (`canApply`); the stop's final pass stays.
-    public func attachCleanupField(_ field: any InstructionField, duringPauses: Bool, waitsForLiveDelivery: Bool = false,
-                                   perSentence: Bool = false) {
-        let cleanup = FieldCleanupSession()
-        cleanup.field = field
-        cleanupDuringPauses = duringPauses
-        cleanupSentences = perSentence
-        self.waitsForLiveDelivery = waitsForLiveDelivery
-        cleanup.awaitDelivery = { [weak self] in
-            guard let self else { return false }
-            guard self.waitsForLiveDelivery, self.mode == .live, let run = self.liveRun, run.complete else { return true }
-            return await self.waitForLiveDelivery(runID: run.runID, generation: self.takeGeneration)
-        }
-        cleanup.canApply = { [weak self] in
-            guard let self else { return false }
-            return self.mode != .live || self.liveRun?.complete == true || (self.cleanupDuringPauses && !self.voiceActive)
-        }
-        if perSentence {
-            // iPhone: a pass starts from the keyboard's shadow of the field (no read), asked with the run's snapshot.
-            cleanup.shadow = { [weak self] id in await self?.askShadow(id) }
-        }
-        // A whole-take pass gets the take's raw words as recognized (the finals, before any cleanup).
-        cleanup.rawWords = { [weak self] in
-            guard let self, self.mode == .live, let run = self.liveRun, !run.isSplit else { return nil }
-            let raw = run.wholeRaw.text
-            return raw.isEmpty ? nil : raw
-        }
-        cleanup.clean = { [weak self] text, whole, before, raw in
-            guard let self else { return nil }
-            var client: any SentenceCleaning = self.cleaner
-            #if DEBUG || LEGATO_INTERNAL
-            if self.debugFailTakes > 0 { self.debugFailTakes -= 1; return nil }
-            if let scripted = self.debugStreamCleaner { client = scripted }
-            #endif
-            let cleaner = DictationTakeCleaner(cleaner: client, timeout: self.takeTimeout ?? { DictationTakeLimits.timeout(characters: $0) })
-            let terms = Array(await self.loadTerms().prefix(200))
-            var calls = 0
-            let attempt: @MainActor (String, String) async -> FieldCleanupChunks.Attempt = { part, context in
-                // The whole text gets the retry; its halves after a rejection one call each. Only the whole text gets
-                // the raw words: a half would read words of the other half in them.
-                let result = await cleaner.clean(.init(takeID: UUID().uuidString, text: part, vocabulary: terms,
-                                                       textBeforeCursor: context, fieldDocument: true, rawWords: calls == 0 ? raw : nil),
-                                                 attempts: calls == 0 ? 2 : 1)
-                calls += 1
-                switch result {
-                case .cleaned(let text): return .cleaned(text)
-                case .unavailable: return .cleaned(part)
-                case .failed(let reason): return reason == "rejected" ? .rejected : .failed(reason)
-                }
-            }
-            // A guard rejection concerns part of the text: that part stays as typed, the rest is cleaned.
-            let clean: @MainActor (String, String) async -> String? = { [weak cleanup] part, context in
-                calls = 0
-                let split = await FieldCleanupChunks.cleanSplitting(part, before: context, using: attempt)
-                cleanup?.refusedSentences.formUnion(split.refused)
-                if split.calls > 1 || split.keptRaw > 0 {
-                    self.diagnostics?("field.cleanup.split", ["calls": split.calls, "keptRaw": split.keptRaw,
-                                                              "landed": { if case .cleaned = split.result { true } else { false } }()])
-                }
-                switch split.result {
-                case .cleaned(let text): return text
-                case .rejected: cleanup?.cleanFailure = "rejected"; return nil
-                case .failed(let reason): cleanup?.cleanFailure = reason; return nil
-                }
-            }
-            return whole ? await clean(text, before) : await FieldCleanupChunks.clean(text, before: before, using: clean)
-        }
-        cleanup.onResult = { [weak self, weak cleanup] source, confirmed, status in
-            guard let self else { return }
-            let capture = self.fieldEntry ?? self.liveRun.flatMap { run in UUID(uuidString: run.runID).map { (id: $0, raw: run.wholeRaw.text) } }
-            guard let capture else { return }
-            let id = capture.id, raw = capture.raw
-            self.fieldCleanupOutcome = .init(runID: id.uuidString, revision: (self.fieldCleanupOutcome?.revision ?? 0) + 1, status: status)
-            self.onChange?()
-            guard let history = self.history, self.keepsTakes() else { return }
-            await self.liveHistoryWrite?.value
-            guard self.fieldEntry?.id == id || self.liveRun?.runID == id.uuidString else { return }
-            var entry = (self.lastLiveHistory?.id == id ? self.lastLiveHistory : nil) ?? DictationEntry(id: id, date: Date(), text: raw,
-                localeIdentifier: Locale.current.identifier, engineID: "dictation", duration: 0)
-            guard entry.id == id else { return }
-            entry.rawText = raw
-            entry.text = raw
-            entry.cleanupSourceText = source.isEmpty ? nil : source
-            entry.cleanupResultText = confirmed.isEmpty ? nil : confirmed
-            entry.cleanupRecoveryText = cleanup?.recoveryTarget
-            entry.cleanupFieldStatus = status
-            if self.fieldEntry?.id == id {
-                entry.recognitionHints = self.takeRecognitionHints
-                entry.provisional = false
-            }
-            self.lastLiveHistory = entry
-            try? await history.upsert(entry)
-            self.historyRevision += 1
-        }
-        cleanup.diagnostics = { [weak self] event, fields in self?.diagnostics?(event, fields) }
-        fieldCleanup = cleanup
-    }
-
-    /// The keyboard's shadow of the field (`FieldShadow`), taken from the link by pass id (the iPhone keyboard link sets it).
-    @ObservationIgnored public var takeFieldShadow: (@MainActor (_ id: String) -> FieldShadow?)?
-    /// How long a pass waits for the keyboard's shadow: its snapshot's words are typed first.
-    static let shadowWait = Duration.seconds(3)
-
-    /// A cleanup pass asks the keyboard for the field's text with the live run's next snapshot (`shadowAsk`) and waits for
-    /// its shadow: no field read (#299 round 4). Nil when no live run carries the ask (the pass reads the field).
-    private func askShadow(_ id: String) async -> FieldShadow? {
-        guard mode == .live, let take = takeFieldShadow, var run = liveRun else { return nil }
-        let generation = takeGeneration
-        run.askShadow(id)
-        publishLive(run)
-        let started = streamTime()
-        while generation == takeGeneration, !Task.isCancelled {
-            if let shadow = take(id) { return shadow }
-            guard streamTime() - started < Self.shadowWait else { break }
-            do { try await clock.sleep(for: .milliseconds(10)) } catch { break }
-        }
-        return FieldShadow(id: id, runID: run.runID, refused: "noAnswer")
-    }
-
-    /// A final snapshot can still be waiting for its transport's coalesced publication, or for the host queue.
-    /// Its exact acknowledgement orders cleanup reads after those writes without holding the user's cursor.
-    private func waitForLiveDelivery(runID: String, generation: Int) async -> Bool {
-        let started = streamTime()
-        var budget = liveTimeout
-        while generation == takeGeneration, let run = liveRun, run.runID == runID, !Task.isCancelled {
-            if let ack = liveDeliveryAck, ack.runID == runID, ack.complete, ack.version == run.snapshot.version { return ack.delivered == true }
-            // The pending snapshot may correct every previously spoken character. Reuse the scoped-edit playback
-            // bound for that conservative case; provider timeout alone is too short for verified character edits.
-            let characters = max(run.snapshot.text.count, run.wholeRaw.text.count)
-            budget = max(budget, .milliseconds(FieldQueue.budgetMs(sourceCharacters: characters, targetCharacters: characters)))
-            guard streamTime() - started < budget else { return false }
-            do { try await clock.sleep(for: .milliseconds(20)) } catch { return false }
-        }
-        return false
-    }
 
     public func boundary(_ reason: String) {
         if reason == "finalize" { sendCutThrough("finalize") }
-        guard mode == .live, reason == "endpoint" else { return }
+        guard reason == "endpoint" else { return }
         setVoiceActive(false)
-        if cleanupDuringPauses { fieldCleanup?.request() }
         schedulePauseTimer()
         closeUnitAtPause()
         chunkOnWords(endpoint: true)
@@ -344,7 +102,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// Counts only: each pause the recognizer reported during a staged run, whether it was admitted (only an admitted endpoint
     /// is a chunk pass's `endpoint` signal) and how long the audio had been quiet then.
     public func pauseHeard(_ reason: String, admitted: Bool, quietSeconds: Double) {
-        guard stagedLive, mode == .live, let run = liveRun, !run.complete else { return }
+        guard stagedLive, let run = liveRun, !run.complete else { return }
         diagnostics?("live2.boundary", ["run": String(run.runID.prefix(8)), "reason": reason, "admitted": admitted,
                                         "quietMs": Int((quietSeconds * 1000).rounded())])
     }
@@ -362,7 +120,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// is cleaned afresh. At most one speculative request is in flight (the newest wins) and none for fewer than
     /// `speculationMinWords` words; each costs one request that a miss wastes.
     private func speculateOpenUnit() {
-        guard stagedLive, mode == .live, let run = liveRun, run.manual, !run.complete, sendCut == nil, previewHoldRunID == nil, let open = run.peekOpen(),
+        guard stagedLive, let run = liveRun, run.manual, !run.complete, sendCut == nil, previewHoldRunID == nil, let open = run.peekOpen(),
               !run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough),
               open.text.split(whereSeparator: \.isWhitespace).count >= Self.speculationMinWords,
               liveSpeculation?.text != open.text || liveSpeculation?.runID != run.runID else { return }
@@ -391,202 +149,89 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         Task { [weak self] in await self?.submitLive(open.text, key: open.key, run: run) }
     }
 
-    // MARK: Chunk mode (`LiveChunking`)
+    // MARK: Chunk mode (`LiveChunking`, run by `LiveChunkDriver`)
 
-    /// The chunk state of the run in progress: its open unit's frozen sentences and last pass (`unit`, which applies while the open
-    /// unit starts at `unit.start`) and the pass running over the raw words `start..<end`. `again`: a pause came while one ran;
-    /// the next pass starts when it lands. Nothing here sends: the preview shows it, and a tap, the stop or a hold closes the unit.
-    private struct ChunkState {
-        let runID: String
-        var unit: LiveChunking.Unit
-        var running: (start: Int, end: Int, task: Task<LiveChunking.Pass?, Never>)?
-        var again = false
-    }
-    @ObservationIgnored private var chunk: ChunkState?
+    /// The chunk run's driver: its open unit is the run's open unit (`openWords`), keyed by the run ID. Nothing here sends: the
+    /// preview shows it, and a tap, the stop or a hold closes the unit.
+    @ObservationIgnored private lazy var chunks = LiveChunkDriver(host: chunkHost(), longPause: chunkLongPause, clock: clock)
 
     private static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
-    /// The chunk state of the run's open unit (a fresh one when the open unit changed: a tap, a discard or a raw insert closed
-    /// the last one).
-    private func chunkState(for run: LiveDictationRun, start: Int) -> ChunkState {
-        if let chunk, chunk.runID == run.runID, chunk.unit.start == start { return chunk }
-        return ChunkState(runID: run.runID, unit: .init(start: start))
+    private func chunkHost() -> LiveChunkDriver.Host {
+        LiveChunkDriver.Host(
+            current: { [weak self] in
+                guard let self, self.stagedLive, let run = self.liveRun, run.chunked, !run.complete else { return nil }
+                let open = run.openWords.flatMap { words in run.peekOpen() == nil ? nil : LiveChunkDriver.Open(start: words.start, text: words.text) }
+                return (run.runID, open)
+            },
+            blocked: { [weak self] in
+                guard let self else { return nil }
+                if self.sendCut != nil { return "sendCut" }
+                if self.previewHoldRunID != nil { return "previewHold" }
+                if let run = self.liveRun, run.hasPendingPreview(after: self.liveDeliveryAck?.deliveredThrough) { return "pendingPreview" }
+                return nil
+            },
+            holdsLanding: { [weak self] in self?.previewHoldRunID != nil ? "previewHold" : nil },
+            before: { [weak self] in
+                guard let self, let run = self.liveRun, let key = run.peekOpen()?.key else { return "" }
+                return self.textBeforeUnit(key: key, run: run)
+            },
+            clean: { [weak self] raw, start, before, earlier in
+                let sequence = self?.liveCleanupSequence ?? 0, lineID = "\(self?.sessionID ?? "")-chunk-\(start)"
+                return { [weak self] in
+                    guard let self else { return nil }
+                    return await self.current().cleanAhead(lineID: lineID, sequence: sequence, raw: raw, textBefore: before, earlier: earlier)
+                }
+            },
+            cleaning: { [weak self] owner, start, mark in
+                guard let self, var run = self.liveRun, run.runID == owner, run.openWords?.start == start,
+                      run.setCleaning(start: start, mark) else { return }
+                self.publishLive(run)
+            },
+            show: { [weak self] owner, start, _ in
+                guard let self, var run = self.liveRun, run.runID == owner else { return }
+                run.setCleaning(start: start, nil)
+                self.showChunk(&run)
+                self.publishLive(run)
+            },
+            log: { [weak self] event, fields in self?.diagnostics?(event, fields) })
     }
 
-    /// The run word where the chunk state's last pass ended: the one running, else the last that landed, else the frozen end.
-    private static func passEnd(_ state: ChunkState) -> Int { state.running?.end ?? state.unit.last?.end ?? state.unit.frozenEnd }
+    /// Final words arrived in a chunk run, an admitted pause came or the long pause ran out (`LiveChunkDriver.onWords`).
+    private func chunkOnWords(endpoint: Bool = false, longPause: Bool = false) { chunks.onWords(endpoint: endpoint, longPause: longPause) }
 
-    /// Final words arrived in a chunk run, an admitted pause came (`endpoint`) or the pause timer ran out (`longPause`): a pass
-    /// starts when the final words since the last pass meet `LiveChunking.trigger`'s rule. Words still being recognised (the
-    /// head, cut-short parts) are not in the open unit's raw words, so the pass window ends at the last final word.
-    private func chunkOnWords(endpoint: Bool = false, longPause: Bool = false) {
-        guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete, let open = run.openWords else { return }
-        let since = Self.passEnd(chunkState(for: run, start: open.start))
-        guard let trigger = LiveChunking.trigger(text: open.text, start: open.start, since: since, endpoint: endpoint,
-                                                 longPause: longPause) else {
-            // Counts only: an admitted pause after too few new words (the long pause will take them).
-            let new = open.start + Self.wordCount(open.text) - since
-            if endpoint, new > 0 {
-                diagnostics?("live2.chunk.skip", ["run": String(run.runID.prefix(8)), "guard": "fewWords", "words": new])
-            }
-            return
-        }
-        chunkAtPause(trigger)
-    }
-
-    /// A pass of a chunk run (an admitted pause, final words piling up, or a Stop: `trigger` nil, as for the follow-up a pass's
-    /// landing starts): the valve freezes sentences so the window stays within the cap, then a pass cleans the open unit's raw
-    /// words after the frozen ones and, when it lands, the preview shows it (`chunkLanded`). One pass at a time: a trigger
-    /// while one runs queues one follow-up (`again`).
-    private func chunkAtPause(_ trigger: LiveChunking.Trigger? = nil) {
-        guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete else { return }
-        if let trigger {
-            // Counts only: what started a pass, how many final words it found since the last pass, and whether one was running.
-            var fields: [String: Any] = ["run": String(run.runID.prefix(8)), "reason": trigger.reason,
-                                         "running": chunk?.runID == run.runID && chunk?.running != nil]
-            if let open = run.openWords {
-                fields["words"] = open.start + Self.wordCount(open.text) - Self.passEnd(chunkState(for: run, start: open.start))
-            }
-            diagnostics?("live2.chunk.trigger", fields)
-        }
-        // Counts only: why a pause or a trigger started no pass.
-        func skip(_ reason: String) { diagnostics?("live2.chunk.skip", ["run": String(run.runID.prefix(8)), "guard": reason]) }
-        if sendCut != nil { return skip("sendCut") }
-        if previewHoldRunID != nil { return skip("previewHold") }
-        if run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough) { return skip("pendingPreview") }
-        guard let open = run.openWords, let key = run.peekOpen()?.key else { return skip("noOpenUnit") }
-        var state = chunkState(for: run, start: open.start)
-        defer { chunk = state }
-        guard state.running == nil else { state.again = true; return skip("running") }
-        let end = open.start + Self.wordCount(open.text)
-        guard let froze = state.unit.prepare(end: end) else { return skip("nothingNew") }
-        if froze > 0 {
-            diagnostics?("live2.chunk.valve", ["run": String(run.runID.prefix(8)), "frozen": froze, "words": end - state.unit.frozenEnd])
-        }
-        let windowStart = state.unit.frozenEnd
-        let raw = LiveChunking.words(from: windowStart - open.start, of: open.text)
-        // The same continuous context as a line: the take's earlier text (its frozen sentences too) before the words.
-        let before = [textBeforeUnit(key: key, run: run), state.unit.frozenText].filter { !$0.isEmpty }.joined(separator: " ")
-        let earlier = state.unit.frozen.map(\.text)
-        let sequence = liveCleanupSequence, runID = run.runID, lineID = "\(sessionID)-chunk-\(windowStart)"
-        let task = Task { [weak self] () -> LiveChunking.Pass? in
-            guard let self else { return nil }
-            let started = ContinuousClock.now
-            let line = await self.current().cleanAhead(lineID: lineID, sequence: sequence, raw: raw, textBefore: before, earlier: earlier)
-            var pass = LiveChunking.pass(start: windowStart, raw: raw, cleaned: line.text)
-            pass.cleaned = line.status == .cleaned
-            self.diagnostics?("live2.chunk.pass", ["run": String(runID.prefix(8)), "words": end - windowStart,
-                                                   "sentences": pass.sentences.count, "landed": pass.cleaned, "reason": line.reason ?? "",
-                                                   "ms": Self.milliseconds(since: started)])
-            return pass
-        }
-        state.running = (windowStart, end, task)
-        // The preview shimmers the words in the pass (not the frozen sentences, not words said after it) until it lands.
-        if var current = liveRun, current.runID == runID,
-           current.setCleaning(start: open.start, .init(skip: Self.wordCount(state.unit.frozenText), end: end)) { publishLive(current) }
-        Task { [weak self] in
-            let pass = await task.value
-            self?.chunkLanded(pass, runID: runID, task: task)
-        }
-    }
-
-    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
-        let parts = start.duration(to: .now).components
-        return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
-    }
-
-    /// A pass landed: the sentences it settled (`LiveChunking.settled`, against the pass before) are frozen, and the preview shows
-    /// the frozen sentences and the rest of the pass cleaned, then the raw words said since, at once: words said meanwhile and a
-    /// tap's cut still waiting for the recognizer do not hold it back. Nothing in chunk mode is kept to apply later: a pass that
-    /// cannot show now (the run moved past it: the tap closed the unit, the stop ended it, a hold is on the text) is dropped
-    /// (`live2.chunk.dropped`), and a tap only ever starts from what the preview showed.
-    private func chunkLanded(_ pass: LiveChunking.Pass?, runID: String, task: Task<LiveChunking.Pass?, Never>) {
-        guard var state = chunk, state.runID == runID, state.running?.task == task else {
-            return chunkDropped("superseded", runID: runID)
-        }
-        state.running = nil
-        defer {
-            if chunk?.again == true { chunk?.again = false; chunkAtPause() }
-        }
-        // Why the pass cannot show now, if it cannot.
-        func dropReason() -> String? {
-            guard let pass else { return "noResult" }
-            guard let run = liveRun, run.runID == runID, !run.complete else { return "runEnded" }
-            if previewHoldRunID != nil { return "previewHold" }
-            guard let open = run.openWords, open.start == state.unit.start else { return "unitClosed" }
-            if pass.end > open.start + Self.wordCount(open.text) { return "wordsChanged" }
-            return pass.start == state.unit.frozenEnd ? nil : "otherWords"
-        }
-        let dropped = dropReason()
-        guard dropped == nil, let pass, var run = liveRun, let froze = state.unit.land(pass) else {
-            chunkDropped(dropped ?? "otherWords", runID: runID)
-            chunk = state
-            // Still the open unit: nothing is cleaning it now. A unit a tap or the stop closed keeps the mark they set.
-            if var run = liveRun, run.runID == runID, run.openWords?.start == state.unit.start,
-               run.setCleaning(start: state.unit.start, nil) { publishLive(run) }
-            return
-        }
-        chunk = state
-        run.setCleaning(start: state.unit.start, nil)
-        showChunk(&run)
-        publishLive(run)
-        diagnostics?("live2.chunk.show", ["run": String(runID.prefix(8)), "frozen": state.unit.frozen.count, "froze": froze,
-                                          "held": state.unit.last?.sentences.count ?? 0])
-    }
-
-    /// Counts only: a pass that landed and was not shown, and why (`chunkLanded`).
-    private func chunkDropped(_ reason: String, runID: String) {
-        diagnostics?("live2.chunk.dropped", ["run": String(runID.prefix(8)), "reason": reason])
-    }
+    /// A pass of a chunk run now (a pause): `LiveChunkDriver.pass`.
+    private func chunkAtPause() { chunks.pass() }
 
     /// The preview shows the frozen sentences and the last pass cleaned, then the raw words said since.
     private func showChunk(_ run: inout LiveDictationRun) {
-        guard let state = chunk, state.runID == run.runID, run.openWords?.start == state.unit.start, let shown = state.unit.shown else { return }
-        run.setOpenPreview(start: state.unit.start, end: shown.end, text: shown.text)
+        guard let open = run.openWords, let shown = chunks.unit(owner: run.runID, start: open.start)?.shown else { return }
+        run.setOpenPreview(start: open.start, end: shown.end, text: shown.text)
     }
 
     /// Chunk mode: a tap or the stop closed the open unit (`open`), which the preview showed as `shown`: it keeps showing that and
     /// shimmers what is cleaned now. A tap (`whole`): all of it (`chunkWhole`). The stop: what `chunkText` still cleans, the
     /// words after the frozen sentences, or none when the last pass covers them all. True when the run changed.
     private func markChunkRest(_ run: inout LiveDictationRun, open: (key: Int, text: String), shown: String?, whole: Bool = false) -> Bool {
-        guard run.chunked, let state = chunk, state.runID == run.runID, let start = run.wordStart(key: open.key),
-              start == state.unit.start else { return false }
+        guard run.chunked, let start = run.wordStart(key: open.key), let unit = chunks.unit(owner: run.runID, start: start) else { return false }
         let end = start + Self.wordCount(open.text)
-        guard state.unit.frozenEnd <= end else { return false }
+        guard unit.frozenEnd <= end else { return false }
         let skip = whole ? 0
-            : state.unit.text(through: end) != nil ? Self.wordCount(shown ?? open.text) : Self.wordCount(state.unit.frozenText)
+            : unit.text(through: end) != nil ? Self.wordCount(shown ?? open.text) : Self.wordCount(unit.frozenText)
         return run.setCleaning(start: start, .init(skip: skip, end: end, shown: shown))
     }
 
-    /// A chunk run's unit closed by the stop (`unit`: its raw words): the frozen sentences and the last pass's text when
-    /// they cover it (or the pass running over the rest, awaited); otherwise the frozen sentences and the rest cleaned once more,
-    /// a window of about `LiveChunking.capWords`. Nil when nothing is frozen and no pass covers it (the unit is cleaned as usual),
-    /// or when that last call failed.
+    /// A chunk run's unit closed by the stop (`unit`: its raw words): `LiveChunkDriver.rest`.
     private func chunkText(for unit: String, key: Int, run: LiveDictationRun) async -> String? {
-        guard let state = chunk, state.runID == run.runID, let start = run.wordStart(key: key), start == state.unit.start else { return nil }
-        let end = start + Self.wordCount(unit)
-        let frozenEnd = state.unit.frozenEnd
-        guard frozenEnd <= end else { return nil }
-        if let text = state.unit.text(through: end) { return text }
-        if let running = state.running, running.start == frozenEnd, running.end == end {
-            if let pass = await running.task.value, pass.cleaned { return LiveSegment.joined([state.unit.frozenText, pass.text]) }
-            return nil
-        }
-        guard !state.unit.frozen.isEmpty else { return nil }
-        let raw = LiveChunking.words(from: frozenEnd - start, of: unit)
-        let before = [textBeforeUnit(key: key, run: run), state.unit.frozenText].filter { !$0.isEmpty }.joined(separator: " ")
-        let started = ContinuousClock.now
-        let line = await current().cleanAhead(lineID: "\(sessionID)-chunk-\(frozenEnd)", sequence: liveCleanupSequence, raw: raw,
-                                              textBefore: before, earlier: state.unit.frozen.map(\.text))
-        diagnostics?("live2.chunk.rest", ["run": String(run.runID.prefix(8)), "words": end - frozenEnd, "landed": line.status == .cleaned,
-                                          "ms": Self.milliseconds(since: started)])
-        guard line.status == .cleaned else { return nil }
-        return LiveSegment.joined([state.unit.frozenText, line.text])
+        guard let start = run.wordStart(key: key) else { return nil }
+        return await chunks.rest(owner: run.runID, start: start, unit: unit, before: textBeforeUnit(key: key, run: run))
     }
 
     /// How long `sendNow()` waits for the recognizer's `finalize` boundary before it sends what it has. An estimate: the
     /// latency is logged (`live2.send`) to be measured on the phone.
     public static let sendCutWait = Duration.milliseconds(1500)
+    /// `sendCutWait` here; tests whose recognizer answers pass a hang guard so a loaded runner cannot outrun their finalize.
+    @ObservationIgnored private let cutWait: Duration
     /// A `sendNow()` cut in flight: the run it belongs to, when it began (on the pipeline's clock) and the fallback timer.
     /// `raw`: the user swiped (`sendRawNow()`): the unit stands as its raw words instead of going to cleanup.
     /// `discard`: the user swiped it away (`discardNow()`): the unit is kept for the undo window instead of being cleaned.
@@ -600,7 +245,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     @ObservationIgnored private var previewHoldRunID: String?
 
     func beginPreviewHold(_ hold: KeyboardRequest.PreviewHold, anchor: KeyboardRequest.PreviewAnchor?) -> Bool {
-        guard stagedLive, mode == .live, sendCut == nil, let run = liveRun, run.runID == hold.runID,
+        guard stagedLive, sendCut == nil, let run = liveRun, run.runID == hold.runID,
               run.runID != unfollowedRunID, !run.complete, !run.isEmpty
         else { return false }
         if let anchor, anchor.runID != run.runID || anchor.unitID <= (liveDeliveryAck?.deliveredThrough ?? -1) { return false }
@@ -683,7 +328,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
 
     private func send(raw: Bool, discard: Bool = false, editPreview: Bool = false, preview: KeyboardRequest.PreviewAnchor? = nil,
                       operationID: UUID? = nil) async {
-        guard stagedLive, mode == .live, let run = liveRun, !run.complete || (raw && preview != nil),
+        guard stagedLive, let run = liveRun, !run.complete || (raw && preview != nil),
               preview == nil || preview?.runID == run.runID else { return }
         if sendCut != nil {
             if raw, !discard, sendCut?.editPreview != true { sendCut?.raw = true }
@@ -694,8 +339,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         if run.complete { return sendCutThrough("complete") }
         // Paused (#313): no recognizer holds words back, so there is nothing to cut.
         if pausedRunID == runID { return sendCutThrough("paused") }
-        let timeout = Task { [weak self, clock] in
-            do { try await clock.sleep(for: Self.sendCutWait) } catch { return }
+        let timeout = Task { [weak self, clock, cutWait] in
+            do { try await clock.sleep(for: cutWait) } catch { return }
             self?.sendCutThrough("timeout")
         }
         sendCut?.timeout = timeout
@@ -784,7 +429,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
 
     /// The mic key's Stop. A staged run with words waiting does not end, in either send mode (tap or chunk): nothing is sent,
     /// the words stay in the preview (chunk mode: cleaned, by a pass over the words no pass saw) and the next `beginTake()`
-    /// continues the same run; only the preview's gestures send. Any other take ends as `finishTake()` does: the "Pause sends
+    /// continues the same run; only the preview's gestures send. Any other take ends as `finishTake()` does: the "Stop sends
     /// to field" setting is on (`DictationSendSetting.pauseSends`), nothing pending, a held run, another mode.
     public func pauseTake() async { await pause(hiding: false) }
 
@@ -796,7 +441,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The staged run still has words the keyboard has not typed (paused, or ended with units not in the field): closing the
     /// keyboard's session leaves the run for the keyboard's return (#343) instead of resetting it.
     public var holdsTakeForKeyboard: Bool {
-        guard stagedLive, mode == .live, let run = liveRun else { return false }
+        guard stagedLive, let run = liveRun else { return false }
         return isPaused || hasUndelivered(run)
     }
 
@@ -807,7 +452,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
 
     private func pause(hiding: Bool) async {
-        guard stagedLive, mode == .live, held == nil, let run = liveRun, hiding || !pauseSends(), !run.complete, !liveTakeEnding,
+        guard stagedLive, held == nil, let run = liveRun, hiding || !pauseSends(), !run.complete, !liveTakeEnding,
               run.runID != unfollowedRunID,
               run.peekOpen() != nil || run.isSpeaking || run.hasPendingPreview(after: liveDeliveryAck?.deliveredThrough)
                 || (hiding && hasUndelivered(run)) else { return await finishTake() }
@@ -856,41 +501,15 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         return changed
     }
 
-    /// A pause this long after an endpoint runs the whole-take pass with the raw words, as the stop does. Unmeasured: a
-    /// guess between a breath (well under a second) and the speaker being done; to be measured on the phone.
-    public static let wholeTakePause = Duration.seconds(3)
-    /// The one pause timer (`schedulePauseTimer`).
-    @ObservationIgnored private var pauseTimer: Task<Void, Never>?
-
-    /// Starts the pause timer again, measured from now (an endpoint, or words heard): in a chunk run `chunkLongPause` later a
-    /// pass cleans any new final words (`LiveChunking.longPause`); with field cleanup per sentence, `wholeTakePause` after
-    /// an endpoint runs the whole-take pass. New words cancel it (`setVoiceActive`); a chunk run starts it again with them.
+    /// In a chunk run, `chunkLongPause` from now (an endpoint, or words heard) a pass cleans any new final words
+    /// (`LiveChunking.longPause`). New words cancel it (`setVoiceActive`); a chunk run starts it again with them.
     private func schedulePauseTimer() {
-        pauseTimer?.cancel(); pauseTimer = nil
-        guard let run = liveRun else { return }
-        let runID = run.runID
-        if stagedLive, run.chunked {
-            guard !run.complete else { return }
-            pauseTimer = Task { [weak self, clock, chunkLongPause] in
-                do { try await clock.sleep(for: chunkLongPause) } catch { return }
-                guard let self, !Task.isCancelled, self.liveRun?.runID == runID else { return }
-                self.pauseTimer = nil
-                self.chunkOnWords(longPause: true)
-            }
-            return
-        }
-        guard cleanupSentences else { return }
-        pauseTimer = Task { [weak self] in
-            guard let self else { return }
-            do { try await self.clock.sleep(for: Self.wholeTakePause) } catch { return }
-            guard !Task.isCancelled, !self.voiceActive, self.mode == .live, let run = self.liveRun, run.runID == runID, !run.complete,
-                  let cleanup = self.fieldCleanup, self.cleanupFieldAvailable() else { return }
-            cleanup.request(whole: true)
-        }
+        guard stagedLive, let run = liveRun, run.chunked, !run.complete else { return }
+        chunks.restartLongPause()
     }
 
     private func setVoiceActive(_ active: Bool) {
-        if active { pauseTimer?.cancel(); pauseTimer = nil }
+        if active { chunks.cancelLongPause() }
         guard voiceActive != active else { return }
         voiceActive = active
         onSpeechActivity?(active)
@@ -926,9 +545,9 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// field now holds the run's own words, which the cleaner must not see as "already typed" (it would drop them).
     @ObservationIgnored private var liveAnchor = ""
     #if DEBUG || LEGATO_INTERNAL
-    /// Debug bridge: the next this many take cleanups fail (both attempts), so the failed state is reachable offline.
+    /// Debug bridge: the next this many draft or field cleanups fail, so a failure is reachable offline.
     @ObservationIgnored public var debugFailTakes = 0
-    /// Debug bridge: when set, take cleanups stream from this scripted cleaner instead of the provider.
+    /// Debug bridge: when set, cleanups stream from this scripted cleaner instead of the provider.
     @ObservationIgnored public var debugStreamCleaner: DebugStreamingCleaner?
     #endif
     /// Set where the take's first cleanup must not pay for a cold start (the iPhone app): at the start of a staged run the
@@ -948,97 +567,68 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The prompt cache lives 5 minutes after its last use.
     private static let warmInterval: TimeInterval = 240
 
-    /// `defaults` holds the send setting: the Mac app's standard defaults, or the App Group on iOS.
-    /// `supportsLive`: the iOS keyboard link is there to carry the live mode.
+    /// `defaults` holds the send settings and the cleanup model: the Mac app's standard defaults, or the App Group on iOS.
+    /// `promptDefaults` holds the personal instructions: the app's standard defaults (this process cleans). Every Claude call
+    /// reads both (`CleanupSettings`).
     public convenience init(vocabularyURL: URL, recentTakesURL: URL? = nil, recentTakes: RecentTakesStore? = nil, history: (any HistoryStore)? = nil, defaults: UserDefaults = .standard,
-                            supportsLive: Bool = false, groupsLiveHistory: Bool = false, stagedLive: Bool = false,
+                            promptDefaults: UserDefaults = .standard,
+                            groupsLiveHistory: Bool = false, stagedLive: Bool = false,
                             wrapCleaner: ((any SentenceCleaning, @escaping @Sendable (String) async -> CleanupPersonalization) -> any SentenceCleaning)? = nil) {
-        // `UserDefaults` is thread-safe by contract; the model is read on the cleanup call's thread.
-        nonisolated(unsafe) let store = defaults
         let preferences = RequestVocabulary(fileURL: vocabularyURL, settings: EngineSettings(defaults: defaults), history: history)
         let personalization: @Sendable (String) async -> CleanupPersonalization = { await preferences.cleanup(for: $0) }
-        let claude = SentenceCleanupClient(client: MessagesStream(keyStore: KeychainKeyStore()), model: { DictationSendSetting.cleanupModel(in: store) },
-                                           personalization: personalization)
+        let claude = CleanupSettings(models: defaults, prompts: promptDefaults)
+            .client(MessagesStream(keyStore: KeychainKeyStore()), personalization: personalization)
         // A Debug host may put another engine in front of Claude (`wrapCleaner`: the iPhone's opt-in local pilot).
         self.init(recentTakes: recentTakes ?? RecentTakesStore(fileURL: recentTakesURL), history: history,
                   cleaner: wrapCleaner?(claude, personalization) ?? claude,
-                  sendMode: { DictationSendSetting.mode(in: defaults) }, pauseSeconds: { DictationSendSetting.pause(in: defaults) },
-                  supportsLive: supportsLive, liveSend: { DictationSendSetting.liveSend(in: defaults) },
+                  liveSend: { DictationSendSetting.liveSend(in: defaults) },
                   pauseSends: { DictationSendSetting.pauseSends(in: defaults) }, groupsLiveHistory: groupsLiveHistory, stagedLive: stagedLive)
         if stagedLive { connectionWarmer = { await KeyboardSession.warmClaudeConnection() } }
     }
     public init(recentTakes: RecentTakesStore = RecentTakesStore(), history: (any HistoryStore)? = nil, cleaner: any SentenceCleaning, vocabulary: @escaping @Sendable () async -> [String] = { [] },
-                timeout: Duration = .milliseconds(2500),
-                sendMode: @escaping @MainActor () -> DictationSendSetting.Mode = { .live },
-                pauseSeconds: @escaping @MainActor () -> Double = { DictationSendSetting.defaultPause },
                 clock: any Clock<Duration> = ContinuousClock(),
                 takeTimeout: (@Sendable (Int) -> Duration)? = nil,
-                supportsLive: Bool = false,
                 liveSend: @escaping @MainActor () -> DictationSendSetting.LiveSend = { .sentence },
                 pauseSends: @escaping @MainActor () -> Bool = { DictationSendSetting.defaultPauseSends },
                 liveTimeout: Duration = .seconds(6), speakingGrace: Duration = .milliseconds(1500),
+                sendCutWait: Duration = DictationPipeline.sendCutWait,
                 groupsLiveHistory: Bool = false, stagedLive: Bool = false, chunkLongPause: Duration = LiveChunking.longPause) {
         self.chunkLongPause = chunkLongPause
         self.liveSend = liveSend
         self.pauseSends = pauseSends
         self.groupsLiveHistory = groupsLiveHistory
         self.stagedLive = stagedLive
-        self.supportsLive = supportsLive; self.liveTimeout = liveTimeout; self.speakingGrace = speakingGrace
+        self.liveTimeout = liveTimeout; self.speakingGrace = speakingGrace
+        self.cutWait = sendCutWait
         self.recentTakes = recentTakes; self.history = history
-        self.cleaner = cleaner; self.vocabulary = vocabulary; self.timeout = timeout
-        self.sendMode = sendMode; self.pauseSeconds = pauseSeconds; self.clock = clock; self.takeTimeout = takeTimeout
+        self.cleaner = cleaner; self.vocabulary = vocabulary
+        self.clock = clock; self.takeTimeout = takeTimeout
         self.streamTime = Self.elapsedTime(on: clock)
-    }
-
-    /// The send setting now; `live` only where `supportsLive` (else `onStop`).
-    public var mode: DictationSendSetting.Mode {
-        let mode = sendMode()
-        return mode == .live && !supportsLive ? .onStop : mode
     }
 
     public func receive(_ line: DictationRouteLine) async {
         let raw = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
-        if mode == .live {
-            if held != nil { held?.append(.line(line)); return }
-            await receiveLive(raw, sequence: line.sequence, forced: Self.forcedSplits.contains(line.reason), remainingTail: line.remainingTail, hints: line.recognitionHints)
-            return
-        }
-        bufferedRecognitionHints.formUnion(line.recognitionHints)
-        bufferLine(raw)
+        if held != nil { held?.append(.line(line)); return }
+        await receiveLive(raw, sequence: line.sequence, forced: Self.forcedSplits.contains(line.reason), remainingTail: line.remainingTail, hints: line.recognitionHints)
     }
 
     public func warm() async {
         if let lastWarm, Date().timeIntervalSince(lastWarm) < Self.warmInterval { return }
         lastWarm = Date()
-        if mode == .live, fieldCleanup == nil { await current().warm() } else { await cleaner.warmDictationTake() }
+        await current().warm()
     }
 
-    /// A new session: drops the outbox, lines in cleanup and the unsent take. `keepFailedTake` keeps the raw text
-    /// of a take whose cleanup failed, so it is neither lost nor inserted without the user's choice.
-    public func reset() async { await reset(keepFailedTake: false) }
-    public func reset(keepFailedTake: Bool) async {
-        fieldCleanup?.reset()
+    /// A new session: drops the run that never ended and the units in cleanup.
+    public func reset() async {
         let old = pipeline
-        let kept = keepFailedTake ? failedText : nil
-        cancelTake()
-        partialSeq = nil
-        pipeline = nil; terms = nil; lastWarm = nil
+        takeGeneration += 1
+        takePhase = .buffering
+        pipeline = nil; draftChunkCleanup = nil; terms = nil; lastWarm = nil
         sessionID = UUID().uuidString
-        outbox = []; deliveryStates = [:]; fallbacks = []; pending = 0
-        nextTakeSequence = 0; takeLines = []; bufferedRecognitionHints = []
+        fallbacks = []; pending = 0
         endLiveRun()
-        if let kept { failedText = kept; takePhase = .failed }
         await old?.reset()
-        onChange?()
-    }
-
-    /// The keyboard typed (or stopped) every line up to `upTo` of session `sessionID`.
-    public func acknowledge(sessionID: String, upTo: Int) {
-        guard sessionID == self.sessionID else { return }
-        let remaining = outbox.filter { $0.sequence > upTo }
-        guard remaining.count != outbox.count else { return }
-        outbox = remaining
         onChange?()
     }
 
@@ -1057,111 +647,48 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         #if DEBUG || LEGATO_INTERNAL
         if let scripted = debugStreamCleaner { lineCleaner = scripted }
         #endif
-        // The iPhone's staged sends are cleaned with the send prompt (#316); the Mac's live sentences keep the line cleanup.
+        // The iPhone's staged sends are cleaned with the send prompt (#316); a host without staged runs and without a draft (tests,
+        // a field without the composer) keeps the line cleanup. The Mac draft's passes have their own (`cleanDraftChunk`).
         let created = DictationCleanupPipeline(cleaner: lineCleaner, vocabulary: terms, style: stagedLive ? .send : .line,
-                                               timeout: mode == .live ? liveTimeout : timeout) { [weak self] line in
+                                               timeout: liveTimeout) { [weak self] line in
             await self?.deliver(line)
         }
         pipeline = created
         return created
     }
 
-    /// Waits until every received line has reached the outbox (or `timeout` passes); true when none are pending.
+    /// Waits until every unit sent to cleanup has landed (or `timeout` passes); true when none are pending.
     public func settle(timeout: Duration = .seconds(4)) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while pending > 0, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
         return pending == 0
     }
 
-    // MARK: Take (on stop, after a pause)
+    /// New speech (a line or a live tail).
+    public func speechActivity() { setVoiceActive(true) }
 
-    /// Whether the pause timer may run now: the Mac holds it back while the hotkey is held (release is the send).
-    public func setAutoSendSuppressed(_ value: Bool) {
-        guard suppressed != value else { return }
-        suppressed = value
-        if value { clearCountdown() } else { speechActivity() }
-    }
-
-    private func bufferLine(_ raw: String) {
-        if let failed = failedText {
-            // New speech after a failed cleanup: the held text and the new lines go in one take.
-            takeLines.insert(failed, at: 0); failedText = nil
-            bufferedRecognitionHints.formUnion(takeRecognitionHints)
-            retractPartial()
-            if takePhase == .failed { takePhase = cleaningText == nil ? .buffering : .cleaning }
-        }
-        if takeLines.isEmpty, cleaningText == nil { takeTextBefore = String(contextBefore().suffix(600)) }
-        takeLines.append(raw)
-        onChange?()
-        speechActivity()
-    }
-
-    /// New speech (a line or a live tail): the quiet timer of "after a pause" restarts from here.
-    public func speechActivity() {
-        if mode == .live { setVoiceActive(true) }
-        clearCountdown()
-        guard mode == .afterPause, !suppressed, !takeLines.isEmpty, takePhase != .cleaning else { return }
-        let delay = DictationSendSetting.clampedPause(pauseSeconds())
-        let now = ProcessInfo.processInfo.systemUptime
-        countdownStart = now; countdownDeadline = now + delay
-        let deadline = now + delay
-        quietTask = Task { [weak self, clock] in
-            do { try await clock.sleep(for: .seconds(delay)); await self?.autoSend(deadline: deadline) } catch {}
-        }
-        onChange?()
-    }
-    private func clearCountdown() {
-        quietTask?.cancel(); quietTask = nil
-        guard countdownDeadline != nil else { return }
-        countdownStart = nil; countdownDeadline = nil
-        onChange?()
-    }
-    private func autoSend(deadline: Double) async {
-        guard countdownDeadline == deadline, mode == .afterPause, !suppressed else { return }
-        quietTask = nil; countdownStart = nil; countdownDeadline = nil
-        await sendTake()
-    }
-
-    /// Cleans the buffered take in one call and writes it once. A take already in cleanup is waited for; a failed
-    /// take stays failed until `retry()` / `insertRaw()` (or new speech joins it).
-    public func sendTake() async {
-        clearCountdown()
-        if let running = takeTask { await running.value }
-        guard takePhase != .failed, !takeLines.isEmpty else { return }
-        let raw = takeLines.joined(separator: " ")
-        takeLines = []
-        takeEntry = (raw, UUID())
-        takeRecognitionHints = bufferedRecognitionHints.sorted()
-        bufferedRecognitionHints = []
-        await runTake(raw)
-    }
     public func finishTake() async {
-        switch mode {
-        case .live:
-            // Stops come in take order: while later takes wait, a stop is the waited-for run's when that one's is still to
-            // come, else a waiting take's (it ends once its speech went in).
-            if held != nil {
-                // The take waits behind a run that still ends: its stop is handled when that run is complete, and this
-                // returns only then (a session reset after it must not drop the take's open run).
-                guard heldAwaitsStop else {
-                    held?.append(.stop)
-                    await withCheckedContinuation { stopWaiters.append($0) }
-                    return
-                }
-                heldAwaitsStop = false
-            } else {
-                liveTakeOpen = false
+        // Stops come in take order: while later takes wait, a stop is the waited-for run's when that one's is still to
+        // come, else a waiting take's (it ends once its speech went in).
+        if held != nil {
+            // The take waits behind a run that still ends: its stop is handled when that run is complete, and this
+            // returns only then (a session reset after it must not drop the take's open run).
+            guard heldAwaitsStop else {
+                held?.append(.stop)
+                await withCheckedContinuation { stopWaiters.append($0) }
+                return
             }
-            await finishLive()
-        default: await sendTake()
+            heldAwaitsStop = false
+        } else {
+            liveTakeOpen = false
         }
+        await finishLive()
     }
 
     // MARK: Live (the keyboard types the run as it is spoken)
 
     /// The speaking head changed (the route's live tail). Words only; the head is empty when nothing is spoken.
     public func tailChanged(_ text: String) {
-        guard mode == .live else { return }
         if held != nil {
             if case .tail? = held?.last { held?.removeLast() }
             held?.append(.tail(text))
@@ -1184,7 +711,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// A take began (the mic key): its speech is a run of its own. A finished run takes no more stragglers; a run that
     /// still ends (its stop waits for its last words and cleanup) has the new take's speech wait until it is complete.
     public func beginTake() {
-        guard mode == .live else { return }
         if resumePausedRun() { return }
         setVoiceActive(true)
         if held != nil { held?.append(.begin); return }
@@ -1243,13 +769,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         publishLive(run)
         chunkOnWords()
         if run.chunked { schedulePauseTimer() }
-        if let cleanup = fieldCleanup, cleanupFieldAvailable() {
-            if run.complete { cleanup.request(final: true) }
-            // A sentence ended: it is cleaned now, not only at the stop. The field holds it (the queue types speech
-            // whole); its result waits for the next gap between words and goes in as targeted chunks.
-            else if cleanupSentences, unit != nil { cleanup.request(sentence: true) }
-            return
-        }
         for piece in pieces { await submitLive(piece.text, key: piece.key, run: run) }
         // A cut-short segment waits for the rest of its sentence, a pause fragment for the rest of its unit; the unit
         // is cleaned once, whole.
@@ -1263,7 +782,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// them and the words before, as in a list): no cleanup unit spans them, so each piece is cleaned on its own, and
     /// the whole-take pass is left out.
     public func livePieces(runID: String, startingAt segments: [Int]) async {
-        guard mode == .live, var run = liveRun, run.runID == runID, run.runID != sealedLiveRunID else { return }
+        guard var run = liveRun, run.runID == runID, run.runID != sealedLiveRunID else { return }
         var changed = false
         for segment in segments { changed = run.split(before: segment) || changed }
         guard changed else { return }
@@ -1364,7 +883,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// a final still on its way included (bounded like the stop). The run is then sealed: a late segment starts a new
     /// run, and a late unit or whole-take result is dropped, so nothing changes the field under the instruction.
     public func finishLiveRun() async {
-        guard mode == .live else { return }
         await finishLive()
         guard let run = liveRun, run.complete else { return }
         sealedLiveRunID = run.runID
@@ -1400,21 +918,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         let speakingDeadline = stoppedAt + speakingGrace
         while let run = liveRun, !run.complete, run.isSpeaking, ContinuousClock.now < speakingDeadline {
             try? await Task.sleep(for: .milliseconds(20))
-        }
-        if let cleanup = fieldCleanup, cleanupFieldAvailable(), var run = liveRun, !run.complete {
-            let generation = takeGeneration
-            // Complete raw delivery first. The field read waits for the queue, then cleans what is
-            // actually there, including text typed between the dictated words.
-            run.finish()
-            liveFinishedAt = .now
-            publishLive(run)
-            setVoiceActive(false)
-            takePhase = .cleaning; onChange?()
-            cleanup.request(final: true)
-            await cleanup.settle()
-            guard generation == takeGeneration else { return }
-            takePhase = .buffering; onChange?()
-            return
         }
         // The open unit (words since the last sentence end) is cleaned now; the wait below covers it.
         if var run = liveRun, !run.complete {
@@ -1568,7 +1071,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         // A segment can reach the sink after the take's end was seen (its event is still on its way): it belongs to the run.
         let late = straggler && liveFinishedAt.map { $0.duration(to: .now) < Self.liveStragglerGrace } == true
         if let run = liveRun, !run.complete || late { return run }
-        fieldCleanup?.reset()
         liveHistoryFallbacks = []
         liveRecognitionHints = []
         let send = liveSend()
@@ -1629,9 +1131,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             diagnostics?("live2.run.drop", ["run": String(run.runID.prefix(8)), "sentences": run.finalCount, "units": run.unitCount,
                                             "paused": pausedRunID == run.runID, "ending": liveFinishing != nil])
         }
-        pauseTimer?.cancel(); pauseTimer = nil
         discardTimer?.cancel(); discardTimer = nil
-        chunk?.running?.task.cancel(); chunk = nil
+        chunks.reset()
         previewHoldRunID = nil
         liveSubmitted = [:]; liveKeys = [:]; chunkTapFallbacks = [:]; rawSent = []; liveFinishedAt = nil
         styleRequests.removeAll()
@@ -1643,199 +1144,17 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         onLiveChange?(nil)
     }
 
-    /// The user chose Retry after a failed cleanup.
-    public func retry() async {
-        guard takePhase == .failed, let raw = failedText else { return }
-        failedText = nil
-        retractPartial()
-        await runTake(raw)
-    }
-
-    /// The user chose Insert as-is after a failed cleanup: the raw text is delivered, once.
-    public func insertRaw() async {
-        guard takePhase == .failed, let raw = failedText else { return }
-        failedText = nil
-        retractPartial()
-        takePhase = cleaningText == nil ? .buffering : .cleaning
-        deliverTake(raw: raw, text: raw, cleaned: false)
-        if let id = takeEntry?.id { await save(id: id, raw: raw, text: raw, finalized: true) }
-        speechActivity()
-    }
-
-    /// Drops the unsent take and the failed text: nothing is typed.
-    public func discardTake() {
-        cancelTake()
-        bufferedRecognitionHints = []
-        takeLines = []
-        onChange?()
-    }
-    private func cancelTake() {
-        fieldCleanup?.reset(); fieldEntry = nil
-        // A take cut short keeps what it typed: its delivery is final as it stands.
-        for i in outbox.indices where !outbox[i].final { outbox[i].final = true }
-        streamSeq = nil; streamed = ""
-        notifyTask?.cancel(); notifyTask = nil
-        takeGeneration += 1
-        takeTask?.cancel(); takeTask = nil
-        clearCountdown()
-        cleaningText = nil; failedText = nil; takePhase = .buffering
-    }
-
-    private func runTake(_ raw: String) async {
-        if let cleanup = fieldCleanup, cleanupFieldAvailable() {
-            cleanup.reset()
-            let id = takeEntry?.raw == raw ? takeEntry?.id ?? UUID() : UUID()
-            takeEntry = (raw, id); fieldEntry = (id, raw)
-            cleaningText = raw; takePhase = .cleaning
-            await save(id: id, raw: raw, text: raw)
-            onChange?()
-            let generation = takeGeneration
-            let task = Task { @MainActor [weak self] in
-                cleanup.request(final: true, pendingText: raw)
-                await cleanup.settle()
-                guard let self, generation == self.takeGeneration else { return }
-                self.fieldEntry = nil; self.cleaningText = nil; self.takeTask = nil
-                self.failedText = cleanup.lastApplied ? nil : raw
-                self.takePhase = cleanup.lastApplied ? .buffering : .failed
-                self.onChange?()
-            }
-            takeTask = task
-            await task.value
-            return
-        }
-        cleaningText = raw; takePhase = .cleaning
-        onChange?()
-        let generation = takeGeneration
-        let id = "\(sessionID)-t\(nextTakeSequence)", recent = recentTakes.correctionPairs(), before = takeTextBefore
-        var forcedFailure = false
-        #if DEBUG || LEGATO_INTERNAL
-        if debugFailTakes > 0 { debugFailTakes -= 1; forcedFailure = true }
-        #endif
-        var takeCleaner: any SentenceCleaning = self.cleaner
-        #if DEBUG || LEGATO_INTERNAL
-        if let scripted = debugStreamCleaner { takeCleaner = scripted }
-        #endif
-        let cleaner = DictationTakeCleaner(cleaner: takeCleaner, timeout: takeTimeout ?? { DictationTakeLimits.timeout(characters: $0) })
-        let entryID = takeEntry?.raw == raw ? takeEntry?.id ?? UUID() : UUID()
-        takeEntry = (raw, entryID)
-        let task = Task { @MainActor [weak self] in
-            await self?.save(id: entryID, raw: raw, text: raw)
-            var result = DictationTakeCleanupResult.failed(reason: "forced")
-            var rejected = false
-            if !forcedFailure, let terms = await self?.loadTerms() {
-                (result, rejected) = await cleaner.cleanStreaming(
-                    DictationTakeInput(takeID: id, text: raw, vocabulary: terms, recentTakes: recent, textBeforeCursor: before)
-                ) { [weak self] delta in await self?.streamDelta(delta, generation: generation, raw: raw) }
-            }
-            guard let self, generation == self.takeGeneration else { return }
-            self.takeTask = nil
-            self.cleaningText = nil
-            switch result {
-            case .cleaned(let text):
-                self.takePhase = .buffering
-                self.finishStream(raw: raw, text: text, rejected: rejected)
-                await self.save(id: entryID, raw: raw, text: rejected ? raw : text, fallback: rejected, finalized: true)
-            case .unavailable:
-                self.takePhase = .buffering
-                self.deliverTake(raw: raw, text: raw, cleaned: false)
-                await self.save(id: entryID, raw: raw, text: raw, finalized: true)
-            case .failed(let reason):
-                // Text already streamed stays in the field until Retry / Insert as-is erases it.
-                if let seq = self.streamSeq, let i = self.outbox.firstIndex(where: { $0.sequence == seq }) {
-                    self.outbox[i].failed = true; self.partialSeq = seq
-                }
-                self.streamSeq = nil; self.streamed = ""
-                self.failedText = raw; self.takePhase = .failed
-                self.fallbacks.append("take-" + reason); if self.fallbacks.count > 20 { self.fallbacks.removeFirst() }
-                self.onChange?()
-                await self.save(id: entryID, raw: raw, text: raw, fallback: true)
-            }
-            self.speechActivity()
-        }
-        takeTask = task
-        await task.value
-    }
-
-    /// A piece of the take's cleaned text arrived: it is appended to the take's growing delivery (created on the first).
-    private func streamDelta(_ delta: String, generation: Int, raw: String) {
-        guard generation == takeGeneration, !delta.isEmpty else { return }
-        streamed += delta
-        if let seq = streamSeq {
-            if let i = outbox.firstIndex(where: { $0.sequence == seq }) { outbox[i].text = streamed }
-            notifyStream(force: false)
-        } else {
-            let sequence = nextTakeSequence
-            nextTakeSequence += 1
-            streamSeq = sequence
-            outbox.append(.init(lineID: "\(sessionID)-t\(sequence)", sequence: sequence, raw: raw, text: streamed, cleaned: true, final: false, isTake: true, evidenceID: takeEntry?.id))
-            notifyStream(force: true)
-        }
-    }
-
-    /// The stream ended: the delivery is final with the validated text. A result the guard rejects is not the
-    /// speaker's words, so what it streamed is taken back and the raw take goes in instead.
-    private func finishStream(raw: String, text: String, rejected: Bool) {
-        if rejected {
-            fallbacks.append("take-rejected"); if fallbacks.count > 20 { fallbacks.removeFirst() }
-            Self.log.warning("take cleanup rejected by the guard; inserting the raw take")
-            if let seq = streamSeq, let i = outbox.firstIndex(where: { $0.sequence == seq }) {
-                outbox[i].retracted = true; outbox[i].final = true
-            }
-            streamSeq = nil; streamed = ""
-            return deliverTake(raw: raw, text: raw, cleaned: false)
-        }
-        guard let seq = streamSeq else { return deliverTake(raw: raw, text: text, cleaned: true) }
-        streamSeq = nil; streamed = ""
-        // The delivery may be gone: the keyboard stopped typing it (the user moved on) and acknowledged.
-        if let i = outbox.firstIndex(where: { $0.sequence == seq }) { outbox[i].text = text; outbox[i].final = true }
-        if keepsTakes() { recentTakes.record(raw: raw, cleaned: text, wasCleaned: true, id: takeEntry?.id) }
-        notifyStream(force: true)
-    }
-
-    /// Retry and Insert as-is take back what a failed take streamed into the field.
-    private func retractPartial() {
-        guard let seq = partialSeq else { return }
-        partialSeq = nil
-        guard let i = outbox.firstIndex(where: { $0.sequence == seq }) else { return }
-        outbox[i].retracted = true; outbox[i].final = true
-        notifyStream(force: true)
-    }
-
     /// Keep elapsed time and sleeps on the same injected clock, including clocks with their own Instant type.
     private static func elapsedTime<C: Clock>(on clock: C) -> @Sendable () -> Duration where C.Duration == Duration {
         let origin = clock.now
         return { origin.duration(to: clock.now) }
     }
 
-    private func notifyStream(force: Bool) {
-        let elapsed = streamTime() - lastNotify
-        if force || elapsed >= Self.streamInterval {
-            notifyTask?.cancel(); notifyTask = nil
-            lastNotify = streamTime()
-            onChange?()
-        } else if notifyTask == nil {
-            notifyTask = Task { [weak self, clock = self.clock] in
-                try? await clock.sleep(for: Self.streamInterval - elapsed)
-                guard !Task.isCancelled, let self else { return }
-                self.notifyTask = nil; self.lastNotify = self.streamTime()
-                self.onChange?()
-            }
-        }
-    }
-
-    private func deliverTake(raw: String, text: String, cleaned: Bool) {
-        let sequence = nextTakeSequence
-        nextTakeSequence += 1
-        outbox.append(.init(lineID: "\(sessionID)-t\(sequence)", sequence: sequence, raw: raw, text: text, cleaned: cleaned, isTake: true, evidenceID: takeEntry?.id))
-        if keepsTakes() { recentTakes.record(raw: raw, cleaned: text, wasCleaned: cleaned, id: takeEntry?.id) }
-        onChange?()
-    }
-
     private enum HistoryError: Error { case unavailable }
 
-    private func save(id: UUID, raw: String, text: String, fallback: Bool = false, finalized: Bool = false) async {
+    private func save(id: UUID, raw: String, text: String, fallback: Bool = false) async {
         guard let history, keepsTakes() else { return }
-        try? await writeHistory(id: id, raw: raw, text: text, fallback: fallback, recognitionHints: finalized ? takeRecognitionHints : nil, to: history)
+        try? await writeHistory(id: id, raw: raw, text: text, fallback: fallback, to: history)
     }
 
     private func writeHistory(id: UUID, raw: String, text: String, fallback: Bool = false, recognitionHints: [String]? = nil, to history: any HistoryStore) async throws {
@@ -1849,8 +1168,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
 
     /// An explicit Magic action uses the same staged-send prompt and validation as the keyboard.
-    func cleanDraft(_ text: String, instructions: String?, writingSettings: ComposerWritingSettings,
-                    takeID: UUID, requestID: UUID, styleDiagnostics: StyleDiagnosticLog?) async throws -> String {
+    func cleanDraft(_ text: String, instructions: String?, takeID: UUID, requestID: UUID, styleDiagnostics: StyleDiagnosticLog?) async throws -> String {
         var client = cleaner
         #if DEBUG || LEGATO_INTERNAL
         if debugFailTakes > 0 { debugFailTakes -= 1; throw SentenceCleanupError.providerError }
@@ -1858,7 +1176,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         #endif
         let terms = Array(await loadTerms().prefix(200))
         let input = SentenceCleanupInput(sentenceID: requestID.uuidString, sequence: 0, text: text, vocabulary: terms,
-                                         dictation: .init(style: .send, instructions: instructions), writingSettings: writingSettings)
+                                         dictation: .init(style: .send, instructions: instructions))
         if keepsTakes() {
             styleDiagnostics?.record(takeID: takeID, action: .request, instruction: instructions, eventID: requestID,
                                      mode: input.dictation.flatMap { .init(rawValue: $0.style.rawValue) })
@@ -1877,6 +1195,24 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         return result
     }
 
+    /// The Mac draft's chunk passes (`MacComposerDraft`, `LiveChunkDriver`): cleaned as the iPhone's are (the send prompt, the
+    /// live timeout, the guard), outside any run, by a cleanup pipeline of their own (the draft has no lines; `earlier`, the
+    /// unit's frozen sentences, and `before` are its context).
+    func cleanDraftChunk(lineID: String, raw: String, before: String, earlier: [String]) async -> DictationCleanedLine {
+        if draftChunkCleanup == nil {
+            var client = cleaner
+            #if DEBUG || LEGATO_INTERNAL
+            if let debugStreamCleaner { client = debugStreamCleaner }
+            #endif
+            let terms = await loadTerms()
+            if draftChunkCleanup == nil {
+                draftChunkCleanup = DictationCleanupPipeline(cleaner: client, vocabulary: terms, style: .send, timeout: liveTimeout) { _ in }
+            }
+        }
+        return await draftChunkCleanup!.cleanAhead(lineID: lineID, sequence: 0, raw: raw, textBefore: before, earlier: earlier)
+    }
+    @ObservationIgnored private var draftChunkCleanup: DictationCleanupPipeline?
+
     func recordDraft(id: UUID, raw: String, text: String, recognitionHints: [String] = []) async throws {
         guard keepsTakes(), !text.isEmpty else { return }
         guard let history else { throw HistoryError.unavailable }
@@ -1884,12 +1220,9 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         recentTakes.record(raw: raw, cleaned: text, wasCleaned: raw != text, id: id)
     }
 
-    var nextOutboxSequenceForTesting: Int { nextTakeSequence }
-
     /// Debug bridge and tests: the take's state.
     public var takeState: [String: Any] {
-        var state: [String: Any] = ["takePhase": takePhase.rawValue, "takeLength": takeLength, "takeLines": takeLines.count,
-         "countdownDeadline": countdownDeadline as Any? ?? NSNull(), "mode": mode.rawValue]
+        var state: [String: Any] = ["takePhase": takePhase.rawValue]
         if let run = liveRun {
             state["liveRun"] = String(run.runID.prefix(8)); state["liveVersion"] = run.version
             state["liveSentences"] = run.finalCount; state["liveComplete"] = run.complete
@@ -1900,24 +1233,17 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
 
     private func deliver(_ line: DictationCleanedLine) {
         pending = max(0, pending - 1)
-        if mode == .live {
-            landLive(line)
-            let rawAlready = rawSent.remove(line.sequence) != nil
-            if let reason = line.reason { fallbacks.append(reason); if fallbacks.count > 20 { fallbacks.removeFirst() } }
-            if groupsLiveHistory {
-                if rawAlready {
-                    // A raw send already recorded this unit as uncleaned; its late result changes nothing.
-                } else if line.reason != nil { liveHistoryFallbacks.insert(line.sequence) }
-                else { liveHistoryFallbacks.remove(line.sequence) }
-                if let run = liveRun { checkpointLiveHistory(run, snapshot: run.snapshot) }
-            } else {
-                Task { [weak self] in await self?.save(id: UUID(), raw: line.raw, text: line.text, fallback: line.reason != nil) }
-            }
-            return
-        }
-        outbox.append(.init(lineID: line.lineID, sequence: line.sequence, raw: line.raw, text: line.text, cleaned: line.status == .cleaned))
+        landLive(line)
+        let rawAlready = rawSent.remove(line.sequence) != nil
         if let reason = line.reason { fallbacks.append(reason); if fallbacks.count > 20 { fallbacks.removeFirst() } }
-        onChange?()
-        Task { [weak self] in await self?.save(id: UUID(), raw: line.raw, text: line.text, fallback: line.reason != nil) }
+        if groupsLiveHistory {
+            if rawAlready {
+                // A raw send already recorded this unit as uncleaned; its late result changes nothing.
+            } else if line.reason != nil { liveHistoryFallbacks.insert(line.sequence) }
+            else { liveHistoryFallbacks.remove(line.sequence) }
+            if let run = liveRun { checkpointLiveHistory(run, snapshot: run.snapshot) }
+        } else {
+            Task { [weak self] in await self?.save(id: UUID(), raw: line.raw, text: line.text, fallback: line.reason != nil) }
+        }
     }
 }

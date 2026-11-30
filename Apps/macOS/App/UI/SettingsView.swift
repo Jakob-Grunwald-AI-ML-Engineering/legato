@@ -7,14 +7,24 @@ import LegatoAgent
 import LegatoMac
 
 struct SettingsView: View {
-    private enum Page: String, CaseIterable, Identifiable {
-        case overview = "Overview", voice = "Voice", writing = "Writing", meetings = "Meetings", keys = "API Keys", shortcut = "Shortcut"
+    private enum Page: CaseIterable, Identifiable {
+        case overview, voice, dictation, meetings, keys, shortcut
         var id: Self { self }
+        var title: String {
+            switch self {
+            case .overview: "Overview"
+            case .voice: SettingsCopy.Page.voice
+            case .dictation: SettingsCopy.Page.dictation
+            case .meetings: "Meetings"
+            case .keys: SettingsCopy.Page.keys
+            case .shortcut: "Shortcut"
+            }
+        }
         var symbol: String {
             switch self {
             case .voice: "person.wave.2"
             case .overview: "sparkles"
-            case .writing: "text.alignleft"
+            case .dictation: "text.badge.checkmark"
             case .meetings: "person.2.wave.2"
             case .keys: "key.horizontal"
             case .shortcut: "command"
@@ -24,16 +34,24 @@ struct SettingsView: View {
             switch self {
             case .voice: "Choose the microphone and quietly reduce background voices."
             case .overview: "Your voice, ready to write."
-            case .writing: "Shape text where you write."
+            case .dictation: SettingsCopy.Page.dictationSubtitle
             case .meetings: "Record, transcribe and summarize your calls."
-            case .keys: "Connect transcription and Magic."
+            case .keys: SettingsCopy.Page.keysSubtitle
             case .shortcut: "Dictate and use Magic anywhere on your Mac."
             }
         }
     }
     @Environment(MacAppController.self) private var controller
-    @AppStorage(ComposerWritingSettings.modelKey) private var liveModel = ModelChoice.haiku.rawValue
     @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
+    @AppStorage(DictationSendSetting.liveSendKey) private var liveSend = DictationSendSetting.macDefaultLiveSend.rawValue
+    /// The stored value read as `DictationSendSetting.macCleansAsYouSpeak` reads it.
+    private var cleansAsYouSpeak: Bool {
+        (DictationSendSetting.LiveSend(rawValue: liveSend) ?? DictationSendSetting.macDefaultLiveSend) == .sentence
+    }
+    @AppStorage(DictationSendSetting.cleanupModelKey) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
+    #if DEBUG && canImport(llama)
+    @AppStorage(LocalPilotSetting.quantKey) private var localQuant = LocalCleanupQuant.default.rawValue
+    #endif
     @State private var page: Page? = .overview
     @State private var claudeKey = ""
     @State private var sonioxKey = ""
@@ -55,7 +73,7 @@ struct SettingsView: View {
                     }
                 }.padding(.horizontal, 16).padding(.top, 24)
                 List(Page.allCases, selection: $page) { item in
-                    Label(item.rawValue, systemImage: item.symbol).padding(.vertical, 5).tag(item)
+                    Label(item.title, systemImage: item.symbol).padding(.vertical, 5).tag(item)
                 }.listStyle(.sidebar)
                 Text("Made for your flow.").font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 16).padding(.bottom, 20)
@@ -64,13 +82,13 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(currentPage.rawValue).font(.largeTitle.weight(.bold))
+                        Text(currentPage.title).font(.largeTitle.weight(.bold))
                         Text(currentPage.subtitle).foregroundStyle(.secondary)
                     }
                     switch currentPage {
                     case .voice: VStack(alignment: .leading, spacing: 20) { DictationMicrophoneCard(); VoiceSettingsSection() }
                     case .overview: overview
-                    case .writing: writing
+                    case .dictation: dictation
                     case .meetings: SettingsMeetingsPage()
                     case .keys: keys
                     case .shortcut: shortcut
@@ -92,7 +110,7 @@ struct SettingsView: View {
                     Image(systemName: "waveform.circle.fill").font(.system(size: 38)).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Speak. Shape. Send.").font(.title2.weight(.semibold))
-                        Text("Dictate into a draft beside the cursor. Click Magic to revise the whole draft, then Insert when you’re ready.")
+                        Text(SettingsCopy.macOverview(cleansAsYouSpeak: cleansAsYouSpeak))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -100,7 +118,7 @@ struct SettingsView: View {
             card {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("SETUP").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    readiness("Writing & transcription", detail: "Claude writes your text. Soniox transcribes your voice.", ready: claudeSaved && sonioxSaved, action: "Manage keys") { page = .keys }
+                    readiness(SettingsCopy.keysSetup, detail: SettingsCopy.Page.keysSubtitle, ready: claudeSaved && sonioxSaved, action: "Manage keys") { page = .keys }
                     Divider()
                     readiness("Global shortcuts", detail: "Magic \(controller.settings.hotkey?.displayName ?? "not set"), dictation \(controller.settings.dictationHotkey?.displayName ?? "not set").", ready: controller.settings.hotkey != nil && controller.settings.dictationHotkey != nil, action: "Edit shortcuts") { page = .shortcut }
                 }
@@ -108,36 +126,48 @@ struct SettingsView: View {
             permissions
         }
     }
-    private var writing: some View {
+    private var dictation: some View {
         VStack(alignment: .leading, spacing: 20) {
             card {
-                VStack(alignment: .leading, spacing: 14) {
-                    Label("Writing model", systemImage: "sparkles").font(.headline)
-                    Picker("Writing model", selection: $liveModel) {
-                        ForEach(ModelChoice.allCases, id: \.rawValue) { model in
-                            Text(modelName(model)).tag(model.rawValue)
-                        }
-                    }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Magic uses this model to revise your draft.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(SettingsCopy.cleanAsISpeak, isOn: Binding(
+                        get: { cleansAsYouSpeak },
+                        set: { liveSend = ($0 ? DictationSendSetting.LiveSend.sentence : .manual).rawValue }))
+                        .font(.headline).accessibilityIdentifier("settings.cleanAsISpeak")
+                    Text(SettingsCopy.macCleanAsISpeakCaption(on: cleansAsYouSpeak)).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            card {
+                VStack(alignment: .leading, spacing: 8) {
+                    Picker(SettingsCopy.cleanupModel, selection: $cleanupModel) {
+                        ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
+                        #if DEBUG && canImport(llama)
+                        Text(SettingsCopy.localPilot).tag(LocalPilotSetting.engineValue)
+                        #endif
+                    }.font(.headline).accessibilityIdentifier("settings.cleanupModel")
+                    #if DEBUG && canImport(llama)
+                    if cleanupModel == LocalPilotSetting.engineValue {
+                        Picker(SettingsCopy.localModel, selection: $localQuant) {
+                            ForEach(LocalCleanupQuant.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                        }.accessibilityIdentifier("settings.localCleanupQuant")
+                    }
+                    #endif
+                    Text(SettingsCopy.cleanupModelCaption(cleansAsYouSpeak: cleansAsYouSpeak)).font(.callout).foregroundStyle(.secondary)
                 }
             }
             card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Personal instructions").font(.headline)
-                    Text("Add your preferred tone, spelling, or formatting. Magic follows them when editing your text.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(SettingsCopy.personalInstructions).font(.headline)
+                    Text(SettingsCopy.personalInstructionsCaption).font(.callout).foregroundStyle(.secondary)
                     ZStack(alignment: .topLeading) {
                         if personalPrompt.isEmpty {
-                            Text("For example: Use British spelling and keep sentences concise.")
+                            Text(SettingsCopy.personalInstructionsPlaceholder)
                                 .foregroundStyle(.tertiary).padding(.horizontal, 8).padding(.vertical, 8).allowsHitTesting(false)
                         }
                         TextEditor(text: $personalPrompt).font(.body).scrollContentBackground(.hidden)
                             .padding(4).accessibilityLabel("Personal instructions")
                     }.frame(minHeight: 190).background(.background, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
-                    Label("Changes save automatically and apply to your next instruction.", systemImage: "checkmark.circle")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -146,25 +176,23 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             card {
                 VStack(alignment: .leading, spacing: 20) {
-                    provider("Claude", detail: "Writing and corrections", saved: claudeSaved, key: $claudeKey)
+                    provider(SettingsCopy.claude, detail: SettingsCopy.claudeCaption, saved: claudeSaved, key: $claudeKey)
                     Divider()
-                    provider("Soniox", detail: "Voice transcription", saved: sonioxSaved, key: $sonioxKey)
+                    provider(SettingsCopy.soniox, detail: SettingsCopy.sonioxCaption, saved: sonioxSaved, key: $sonioxKey)
                 }
             }
             HStack {
-                Label("Stored securely in this Mac’s Keychain.", systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
+                Label(SettingsCopy.keysStored, systemImage: "lock.shield").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Save keys", action: saveKeys).buttonStyle(.borderedProminent)
             }
-            Text("Enter only the keys you want to add or replace. Blank fields keep saved keys. Saved keys are never displayed here.")
+            Text("Blank fields keep the saved keys.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !keyNotice.isEmpty {
                 Label(keyNotice, systemImage: keyError ? "exclamationmark.triangle" : "checkmark.circle")
                     .font(.callout).foregroundStyle(keyError ? Color.orange : Color.secondary)
                     .accessibilityLabel(keyNotice)
             }
-            Text("Saved means a key is present in Keychain; it does not verify the provider account.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
     private var insertionSettings: some View {
@@ -178,8 +206,16 @@ struct SettingsView: View {
             }
         }
     }
+    private static func gestureCaption(_ mode: HotkeyGesture.Mode) -> String {
+        switch mode {
+        case .hybrid: "A tap starts and the next tap stops; a hold talks until you let go."
+        case .toggle: "Each press starts or stops, however long you hold it."
+        case .hold: "Talks while you hold it and stops when you let go."
+        }
+    }
     private var shortcut: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        @Bindable var settings = controller.settings
+        return VStack(alignment: .leading, spacing: 20) {
             card {
                 VStack(alignment: .leading, spacing: 16) {
                     Label("Magic shortcut", systemImage: "command").font(.headline)
@@ -192,7 +228,12 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Label("Dictation shortcut", systemImage: "mic").font(.headline)
                     HotkeyRecorderView(target: .dictation)
-                    Text("Tap to start or stop, or hold to talk. Pausing and stopping leave your words in the composer.")
+                    Picker("Press", selection: $settings.gestureMode) {
+                        Text("Tap or hold").tag(HotkeyGesture.Mode.hybrid)
+                        Text("Tap to start and stop").tag(HotkeyGesture.Mode.toggle)
+                        Text("Hold to talk").tag(HotkeyGesture.Mode.hold)
+                    }.accessibilityIdentifier("settings.gestureMode")
+                    Text(Self.gestureCaption(settings.gestureMode))
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -260,9 +301,6 @@ struct SettingsView: View {
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         SettingsCard { content() }
     }
-    private func modelName(_ model: ModelChoice) -> String {
-        switch model { case .haiku: "Claude Haiku 5.5"; case .sonnet: "Claude Sonnet 5.5"; case .opus: "Claude Opus 5.5" }
-    }
     private func refreshKeys() {
         do {
             claudeSaved = try KeychainKeyStore().apiKey()?.isEmpty == false
@@ -282,7 +320,7 @@ struct SettingsView: View {
     }
 }
 
-/// Settings → Voice: Reduce background voices, the guided setup, recorded settings and kept recordings. Its own view,
+/// Settings → Voice: Background voices, the guided setup, recorded settings and kept recordings. Its own view,
 /// so recording progress and list changes redraw only this section, never the whole settings window.
 private struct VoiceSettingsSection: View {
     @Environment(MacAppController.self) private var controller
@@ -299,9 +337,8 @@ private struct VoiceSettingsSection: View {
         VStack(alignment: .leading, spacing: 20) {
             SettingsCard {
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("Background voices", systemImage: "person.wave.2").font(.headline)
                     Toggle(VoiceSetupCopy.toggle, isOn: enrollment.optionBinding($onlyMyVoice))
-                        .disabled(enrollment.isBusy)
+                        .font(.headline).disabled(enrollment.isBusy)
                         .accessibilityIdentifier("settings.onlyMyVoice")
                     if let status = VoiceSetupCopy.status(hasProfile: enrollment.hasProfile, needsUpdate: enrollment.needsUpdate) {
                         Text(status).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

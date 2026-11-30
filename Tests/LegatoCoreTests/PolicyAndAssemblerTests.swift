@@ -4,16 +4,6 @@ import Testing
 @Suite struct AudioPolicyTests {
     @Test func defaultIsDuck() { #expect(AudioPolicy.default == .duckOthers) }
 
-    @Test func offeredPoliciesExcludePauseOthers() {
-        #expect(!AudioPolicy.offeredPolicies.contains(.pauseOthers))
-        #expect(Set(AudioPolicy.offeredPolicies) == [.duckOthers, .mixWithOthers])
-    }
-
-    @Test func experimentalPoliciesAreNeverOffered() {
-        #expect(Set(AudioPolicy.experimentalPolicies) == [.pauseOthers, .duckMusicPauseSpoken])
-        #expect(Set(AudioPolicy.offeredPolicies).isDisjoint(with: AudioPolicy.experimentalPolicies))
-    }
-
     @Test func duckMusicPauseSpokenConfig() {
         let c = AudioPolicy.duckMusicPauseSpoken.sessionConfig
         #expect(c.category == .playAndRecord)

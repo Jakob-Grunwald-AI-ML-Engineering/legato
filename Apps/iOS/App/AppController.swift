@@ -54,39 +54,32 @@ final class AppController {
         if UserDefaults.standard.bool(forKey: "LegatoOfflineFixture") {
             dictation = DictationPipeline(recentTakes: recentTakes,
                                           history: history, cleaner: DebugStreamingCleaner(chunkMilliseconds: 0),
-                                          sendMode: { DictationSendSetting.mode(in: AppGroup.defaults) }, supportsLive: true,
                                           liveSend: { DictationSendSetting.liveSend(in: AppGroup.defaults) },
                                           pauseSends: { DictationSendSetting.pauseSends(in: AppGroup.defaults) },
                                           groupsLiveHistory: true, stagedLive: true)
-            keyboardSession = KeyboardSession.offlineFixture(microphone: microphone, sink: dictation,
-                                                             instruction: InstructionSession(runner: IOSOfflineInstructionRunner(), history: history))
+            keyboardSession = KeyboardSession.offlineFixture(microphone: microphone, sink: dictation)
         } else {
             #if DEBUG && canImport(llama)
             // Debug device builds with the local llama.cpp opt-in: "Local (pilot)" beside Haiku and Sonnet.
             dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                           recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
-                                          supportsLive: true, groupsLiveHistory: true, stagedLive: true,
+                                          groupsLiveHistory: true, stagedLive: true,
                                           wrapCleaner: { LocalPilot.shared.makeRouter(remote: $0, personalization: $1) })
             #else
             dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                           recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
-                                          supportsLive: true, groupsLiveHistory: true, stagedLive: true)
+                                          groupsLiveHistory: true, stagedLive: true)
             #endif
-            keyboardSession = KeyboardSession(microphone: microphone, sink: dictation,
-                                              instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history))
+            keyboardSession = KeyboardSession(microphone: microphone, sink: dictation)
         }
         dictation.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
         #else
         dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                       recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
-                                      supportsLive: true, groupsLiveHistory: true, stagedLive: true)
-        keyboardSession = KeyboardSession(microphone: microphone, sink: dictation,
-                                          instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history))
+                                      groupsLiveHistory: true, stagedLive: true)
+        keyboardSession = KeyboardSession(microphone: microphone, sink: dictation)
         #endif
-        #if LEGATO_INTERNAL
-        keyboardSession.instruction.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
-        #endif
-        ComposerWritingSettings.migrateLegacyKeys()
+        CleanupSettings(models: AppGroup.defaults).migrate()
         holdActivity = HoldActivityPresenter(microphone: microphone, keyboard: keyboardSession)
         #if LEGATO_INTERNAL
         keyboardHost = IOSMeetingFixture.current == nil ? KeyboardLinkHost() : nil

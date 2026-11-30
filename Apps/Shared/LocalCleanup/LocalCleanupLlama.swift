@@ -1,18 +1,25 @@
 #if DEBUG && canImport(llama)
-// Opt-in Debug pilot (scripts/dev/local-llama.md): the pilot cleanup model through llama.cpp b12843 on the CPU only.
+// Opt-in Debug pilot (scripts/dev/local-llama.md): the pilot cleanup model through llama.cpp b12843: the CPU only on the
+// iPhone, Metal on the Mac (`LocalCleanupLoadConfig.gpuLayers`).
 import Accelerate
 import Foundation
 import llama
 import Synchronization
 
-/// What a load fixes: the base, the thread count and flash attention (a change reloads).
+/// What a load fixes: the base, the thread count, flash attention and the GPU offload (a change reloads).
 struct LocalCleanupLoadConfig: Equatable, Sendable {
     var quant: LocalCleanupQuant
     var threads: Int32
     var flashAttention: Int
     /// Prefill batch size: the compute buffer grows with it (about 560 MB at 512).
     var ubatch: Int
-    var label: String { "\(quant.label) t\(threads) fa\(flashAttention < 0 ? "auto" : flashAttention == 1 ? "on" : "off") ub\(ubatch)" }
+    /// Layers on the GPU (Metal): 0 is the CPU as the only device (the iPhone, where a background app cannot use the GPU);
+    /// anything above the model's layer count puts all of them there (the Mac).
+    var gpuLayers: Int32 = 0
+    var label: String {
+        "\(quant.label) t\(threads) fa\(flashAttention < 0 ? "auto" : flashAttention == 1 ? "on" : "off") ub\(ubatch)"
+            + (gpuLayers > 0 ? " gpu" : "")
+    }
 }
 
 /// Per-call decoding options (no reload).
@@ -22,8 +29,8 @@ struct LocalCleanupDecodeConfig: Sendable {
     var draft = 0
 }
 
-/// llama.cpp with the CPU as its only device (no Metal, so nothing is submitted to the GPU in the background): the
-/// GGUF base (memory-mapped) plus the LoRA adapter at scale 1. One serial queue owns the model; the main thread never
+/// llama.cpp on the iPhone with the CPU as its only device (no Metal, so nothing is submitted to the GPU in the background)
+/// and on the Mac with every layer on Metal: the GGUF base (memory-mapped) plus the LoRA adapter at scale 1. One serial queue owns the model; the main thread never
 /// waits on it. The KV cache keeps the tokens of the last request (or the prefix the load put there), and the next one reuses
 /// their longest common prefix, so the 440-token system prompt is prefilled once per load.
 final class LocalCleanupLlama: @unchecked Sendable {
@@ -39,11 +46,13 @@ final class LocalCleanupLlama: @unchecked Sendable {
     private var vocab: OpaquePointer?
     private var devices: UnsafeMutablePointer<ggml_backend_dev_t?>?
     private var cached: [llama_token] = []
-    /// llama.cpp's own log (warnings and up, no prompt text) in the app's `Library/Caches/llama.log`.
+    /// llama.cpp's own log (info and up, no prompt text): `llama.log` in `LocalCleanupHost.engineLogDirectory`.
     nonisolated(unsafe) private static var logFile: UnsafeMutablePointer<FILE>?
     private static let backend: Void = {
         llama_backend_init()
-        logFile = fopen(URL.cachesDirectory.appending(path: "llama.log").path, "a")
+        let directory = LocalCleanupHost.engineLogDirectory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        logFile = fopen(directory.appending(path: "llama.log").path, "a")
         llama_log_set({ level, text, _ in
             guard let text, let file = LocalCleanupLlama.logFile, level.rawValue >= GGML_LOG_LEVEL_INFO.rawValue else { return }
             fputs(text, file); fflush(file)
@@ -81,12 +90,14 @@ final class LocalCleanupLlama: @unchecked Sendable {
             var report = LocalCleanupLoadReport(quant: config.label)
             let started = Date()
             var modelParams = llama_model_default_params()
-            modelParams.n_gpu_layers = 0
-            let devices = UnsafeMutablePointer<ggml_backend_dev_t?>.allocate(capacity: 2)
-            devices[0] = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)
-            devices[1] = nil
-            self.devices = devices
-            modelParams.devices = devices
+            modelParams.n_gpu_layers = config.gpuLayers
+            if config.gpuLayers == 0 {
+                let devices = UnsafeMutablePointer<ggml_backend_dev_t?>.allocate(capacity: 2)
+                devices[0] = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU)
+                devices[1] = nil
+                self.devices = devices
+                modelParams.devices = devices
+            }
             guard let model = llama_model_load_from_file(base.path, modelParams) else {
                 freeAll()
                 throw LocalCleanupFailure.engine("llama_model_load_from_file failed")
@@ -107,8 +118,8 @@ final class LocalCleanupLlama: @unchecked Sendable {
             contextParams.n_outputs_max_per_seq = UInt32(Self.maxOutputs)
             contextParams.n_threads = config.threads
             contextParams.n_threads_batch = config.threads
-            contextParams.offload_kqv = false
-            contextParams.op_offload = false
+            contextParams.offload_kqv = config.gpuLayers > 0
+            contextParams.op_offload = config.gpuLayers > 0
             contextParams.flash_attn_type = llama_flash_attn_type(rawValue: Int32(config.flashAttention))
             // Gemma 4 attends to a 512-token window in most layers; a full-size window cache can be cut back anywhere.
             contextParams.swa_full = true

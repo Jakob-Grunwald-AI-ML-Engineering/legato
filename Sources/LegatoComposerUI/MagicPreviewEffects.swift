@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// The magic gradient's colours: the keyboard preview's shimmer and touch bloom.
+public enum MagicGradient {
+    public static let colors: [Color] = [.purple, .blue, .pink, .purple]
+}
+
 /// The listening glow moves across the preview while Magic is gathering an instruction.
 public struct MagicPreviewGlow: View {
     public let origin: CGPoint?

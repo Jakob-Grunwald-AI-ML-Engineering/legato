@@ -58,19 +58,14 @@ private final class VocabularyReplayTransport: MessagesStreaming {
         _ = try? await clean.cleanTake(.init(takeID: "technical-held-out", text: ordinary))
         let payload = try #require(JSONSerialization.jsonObject(with: Data(try transport.userMessage().utf8)) as? [String: Any])
         let cleanupTerms = try #require(payload["vocabulary"] as? [String])
-        let magic = InstructionRunner(client: transport, model: { .haiku }, personalization: { await request.cleanup(for: $0, context: business) })
-        let field = InstructionContext(selection: ordinary)
-        _ = try? await magic.run(instruction: "Make this shorter", context: field) { _ in field }
-        let magicMentionsName = try transport.userMessage().contains("Kemas")
         let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey])
         var bytes = 0
         while let url = files?.nextObject() as? URL {
             if url.pathExtension == "json" { bytes += try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
         }
-        print("Vocabulary replay: wire=\(wire) cleanup=\(cleanupTerms) magicMentionsName=\(magicMentionsName) firstHintRead=\(latency) jsonBytes=\(bytes)")
+        print("Vocabulary replay: wire=\(wire) cleanup=\(cleanupTerms) firstHintRead=\(latency) jsonBytes=\(bytes)")
         #expect(wire == ["Kemas"])
         #expect(!cleanupTerms.contains("Kemas"))
-        #expect(!magicMentionsName)
     }
 
     @Test func recentSpeechOrdersExactMatchesInSerializedCleanup() async throws {

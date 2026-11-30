@@ -96,6 +96,10 @@ public actor SonioxClient {
     private var muted = false
     private var latestTail = ""
     private var debugPartialTokens: [SonioxToken] = []
+    /// Debug input: the end (ms) of the words a finalize already made final. A recorded timeline never saw that finalize and
+    /// sends those words again later (as partial, then final); Soniox would not, so they are dropped (a replayed tap mid-sentence
+    /// doubled them).
+    private var debugFinalizedThroughMs: Double?
     private var audioOrigin: Double?
     private var sentAudio = false
     private var voiceFilter: VoiceTokenFilter?
@@ -206,6 +210,12 @@ public actor SonioxClient {
         let response = try JSONDecoder().decode(Response.self, from: Data(json.utf8))
         guard response.finished != true, response.error_code == nil,
               !(response.tokens ?? []).contains(where: { $0.text == "<fin>" }) else { throw SonioxError.invalidResponse }
+        var json = json
+        if let through = debugFinalizedThroughMs, var tokens = response.tokens {
+            // Words a finalize already made final come again in a recording: Soniox would not send them twice.
+            tokens.removeAll { !$0.text.hasPrefix("<") && ($0.endMs.map { $0 <= through } ?? false) }
+            json = String(decoding: try JSONEncoder().encode(JSONValue.object(["tokens": try .encoding(tokens)])), as: UTF8.self)
+        }
         _ = try await room.publish(channel: .session, participant: .transcriber,
             payload: .object(["event": .string("debug.transcriber.frame"), "inputSource": .string("debug.transcriber"), "frame": try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))]))
         try await receiveFrame(.text(json))
@@ -241,6 +251,7 @@ public actor SonioxClient {
         final.append(SonioxToken(text: "<fin>", isFinal: true))
         let data = try JSONEncoder().encode(JSONValue.object(["tokens": try .encoding(final)]))
         try await receiveFrame(.text(String(decoding: data, as: UTF8.self)))
+        if let end = final.compactMap(\.endMs).max() { debugFinalizedThroughMs = max(debugFinalizedThroughMs ?? end, end) }
     }
     public func setAudioOrigin(_ origin: Double) { audioOrigin = origin }
     public func sendAudio(_ pcm16: Data) async throws {
@@ -292,7 +303,7 @@ public actor SonioxClient {
         }
         state = .finished; receiver?.cancel(); heartbeat?.cancel(); timeoutTask?.cancel()
         completion?.resume(throwing: SonioxError.cancelled); completion = nil
-        segmenter = Segmenter(); debugPartialTokens = []
+        segmenter = Segmenter(); debugPartialTokens = []; debugFinalizedThroughMs = nil
         if !latestTail.isEmpty {
             latestTail = ""
             _ = try? await room.publish(channel: .asrTail, participant: .transcriber,

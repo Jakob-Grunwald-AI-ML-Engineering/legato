@@ -606,7 +606,7 @@ public struct VoiceSetupMicrophone {
 
     /// "Update voice": downloads the new voice model and rebuilds the voice from the kept recordings
     /// (``VoiceIdentityService/updateProfiles(heard:)``). The notice names the settings that must be recorded again;
-    /// with none rebuilt, Reduce background voices turns off.
+    /// with none rebuilt, Background voices turns off.
     public func updateVoice() {
         guard !isBusy else { return }
         clearNotice()
@@ -625,7 +625,7 @@ public struct VoiceSetupMicrophone {
         }
     }
 
-    /// "Delete voice": every profile and kept recording; turns Reduce background voices off.
+    /// "Delete voice": every profile and kept recording; turns Background voices off.
     public func deleteProfile() {
         guard !isBusy else { return }
         clearNotice()

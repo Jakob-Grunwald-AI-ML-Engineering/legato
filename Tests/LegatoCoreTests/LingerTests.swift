@@ -23,40 +23,6 @@ import Testing
     }
 }
 
-@Suite struct KeepAliveChoiceTests {
-    @Test func theChoicesAreOffThenMinutesThenAnHourThenIndefinitely() {
-        #expect(KeepAliveChoice.allCases.map(\.rawValue) == [0, 60, 300, 600, 1800, 3600, -1])
-    }
-
-    @Test func eachChoiceMapsToItsLinger() {
-        #expect(KeepAliveChoice.allCases.map(\.linger) == [
-            .off, .seconds(60), .seconds(300), .seconds(600), .seconds(1800), .seconds(3600), .indefinite,
-        ])
-    }
-
-    @Test(arguments: [(30, KeepAliveChoice.minute1), (120, .minutes5)])
-    func theRetiredChoicesMigrateUp(stored: Int, expected: KeepAliveChoice) {
-        #expect(KeepAliveChoice(migratingStoredSeconds: stored) == expected)
-    }
-
-    @Test(arguments: KeepAliveChoice.allCases)
-    func aCurrentChoiceStaysAsItIs(choice: KeepAliveChoice) {
-        #expect(KeepAliveChoice(migratingStoredSeconds: choice.rawValue) == choice)
-    }
-
-    @Test func zeroIsOffAndAnyNegativeIsIndefinitely() {
-        #expect(KeepAliveChoice(migratingStoredSeconds: 0) == .off)
-        #expect(KeepAliveChoice(migratingStoredSeconds: -1) == .indefinitely)
-        #expect(KeepAliveChoice(migratingStoredSeconds: -999) == .indefinitely)
-    }
-
-    @Test(arguments: [(1, KeepAliveChoice.minute1), (45, .minute1), (400, .minutes5), (450, .minutes10),
-                      (1000, .minutes10), (1300, .minutes30), (5000, .hour1)])
-    func anUnknownPositiveValueGoesToTheNearestChoiceAndTiesGoLonger(stored: Int, expected: KeepAliveChoice) {
-        #expect(KeepAliveChoice(migratingStoredSeconds: stored) == expected)
-    }
-}
-
 /// Virtual time for sleeps: `advance(by:)` wakes the sleepers whose deadline has come. A cancelled
 /// sleeper throws.
 final class VirtualClock: Sendable {
