@@ -5,6 +5,8 @@ struct MenuContent: View {
     @Environment(MacAppController.self) private var controller
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
+    /// Closes the menu bar window, so a window it opens is not left under it.
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
@@ -29,7 +31,7 @@ struct MenuContent: View {
                     .controlSize(.large)
                     .menuAction("menu.meeting") { controller.toggleMeeting() }
                     .disabled(controller.meetings.phase == .starting || controller.meetings.phase == .stopping)
-                Button("Meetings…") { NSApp.activate(); openWindow(id: MeetingController.windowID) }
+                Button("Meetings…") { dismiss(); NSApp.activate(); openWindow(id: MeetingController.windowID) }
                     .controlSize(.large)
                     .menuAction("menu.meetings") { NSApp.activate(); openWindow(id: MeetingController.windowID) }
             }
@@ -38,7 +40,7 @@ struct MenuContent: View {
             Label("Dictation \(controller.settings.dictationHotkey?.displayName ?? "not set")", systemImage: "mic")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
-            Button("Captured edits…") { NSApp.activate(); openWindow(id: "corrections") }
+            Button("Captured edits…") { dismiss(); NSApp.activate(); openWindow(id: "corrections") }
                 .menuAction("menu.corrections") { NSApp.activate(); openWindow(id: "corrections") }
             HistoryList(entries: controller.recent, onCopy: { controller.copy($0) }, onDelete: { controller.delete($0) }, onCopyOriginal: { text in
                 NSPasteboard.general.clearContents()
@@ -46,7 +48,7 @@ struct MenuContent: View {
             })
             Divider()
             HStack {
-                Button("Settings…") { NSApp.activate(); openSettings() }
+                Button("Settings…") { dismiss(); NSApp.activate(); openSettings() }
                     .menuAction("menu.settings") { NSApp.activate(); openSettings() }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
