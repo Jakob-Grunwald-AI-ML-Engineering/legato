@@ -496,17 +496,30 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
 
     /// A pass landed: the sentences it settled (`LiveChunking.settled`, against the pass before) are frozen, and the preview shows
-    /// the frozen sentences and the rest of the pass cleaned, then the raw words said since. A pass the run moved past (a tap, a
-    /// stop, a hold) changes nothing.
+    /// the frozen sentences and the rest of the pass cleaned, then the raw words said since, at once: words said meanwhile and a
+    /// tap's cut still waiting for the recognizer do not hold it back. Nothing in chunk mode is kept to apply later: a pass that
+    /// cannot show now (the run moved past it: the tap closed the unit, the stop ended it, a hold is on the text) is dropped
+    /// (`live2.chunk.dropped`), and a tap only ever starts from what the preview showed.
     private func chunkLanded(_ pass: LiveChunking.Pass?, runID: String, task: Task<LiveChunking.Pass?, Never>) {
-        guard var state = chunk, state.runID == runID, state.running?.task == task else { return }
+        guard var state = chunk, state.runID == runID, state.running?.task == task else {
+            return chunkDropped("superseded", runID: runID)
+        }
         state.running = nil
         defer {
             if chunk?.again == true { chunk?.again = false; chunkAtPause() }
         }
-        guard let pass, var run = liveRun, run.runID == runID, !run.complete, sendCut == nil, previewHoldRunID == nil,
-              let open = run.openWords, open.start == state.unit.start, pass.end <= open.start + Self.wordCount(open.text),
-              let froze = state.unit.land(pass) else {
+        // Why the pass cannot show now, if it cannot.
+        func dropReason() -> String? {
+            guard let pass else { return "noResult" }
+            guard let run = liveRun, run.runID == runID, !run.complete else { return "runEnded" }
+            if previewHoldRunID != nil { return "previewHold" }
+            guard let open = run.openWords, open.start == state.unit.start else { return "unitClosed" }
+            if pass.end > open.start + Self.wordCount(open.text) { return "wordsChanged" }
+            return pass.start == state.unit.frozenEnd ? nil : "otherWords"
+        }
+        let dropped = dropReason()
+        guard dropped == nil, let pass, var run = liveRun, let froze = state.unit.land(pass) else {
+            chunkDropped(dropped ?? "otherWords", runID: runID)
             chunk = state
             // Still the open unit: nothing is cleaning it now. A unit a tap or the stop closed keeps the mark they set.
             if var run = liveRun, run.runID == runID, run.openWords?.start == state.unit.start,
@@ -519,6 +532,11 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         publishLive(run)
         diagnostics?("live2.chunk.show", ["run": String(runID.prefix(8)), "frozen": state.unit.frozen.count, "froze": froze,
                                           "held": state.unit.last?.sentences.count ?? 0])
+    }
+
+    /// Counts only: a pass that landed and was not shown, and why (`chunkLanded`).
+    private func chunkDropped(_ reason: String, runID: String) {
+        diagnostics?("live2.chunk.dropped", ["run": String(runID.prefix(8)), "reason": reason])
     }
 
     /// The preview shows the frozen sentences and the last pass cleaned, then the raw words said since.
@@ -538,25 +556,6 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         let skip = whole ? 0
             : state.unit.text(through: end) != nil ? Self.wordCount(shown ?? open.text) : Self.wordCount(state.unit.frozenText)
         return run.setCleaning(start: start, .init(skip: skip, end: end, shown: shown))
-    }
-
-    /// Chunk mode: a tap closed the unit `key` (`unit`: its raw words, `shown`: what the preview showed). Its draft is a final
-    /// whole pass, a line's request over all of its raw words, frozen sentences included (`submitLive`). Should that fail, be
-    /// rejected or run out of time, the draft is the preview's cleaned text: a pass still running at the tap, when it cleans,
-    /// with the raw words after it; else what the preview showed (raw words only where it showed them).
-    private func chunkFallback(_ unit: String, key: Int, run: LiveDictationRun, shown: String?) -> Task<String, Never> {
-        let start = run.wordStart(key: key)
-        let state = chunk.flatMap { $0.runID == run.runID && $0.unit.start == start ? $0 : nil }
-        return Task { await Self.chunkFallback(unit, state: state, shown: shown) }
-    }
-    private static func chunkFallback(_ unit: String, state: ChunkState?, shown: String?) async -> String {
-        if let state, let running = state.running, let pass = await running.task.value, pass.cleaned {
-            var landed = state.unit
-            if landed.land(pass) != nil, let covered = landed.shown {
-                return LiveSegment.joined([covered.text, LiveChunking.words(from: covered.end - state.unit.start, of: unit)])
-            }
-        }
-        return shown ?? unit
     }
 
     /// A chunk run's unit closed by the stop (`unit`: its raw words): the frozen sentences and the last pass's text when
@@ -904,8 +903,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// sequence -> the key of the segment that closed the sentence in the run, and the unit's segments when it was sent
     /// (a unit the keyboard's split cut since then is cleaned again; this result is stale).
     @ObservationIgnored private var liveKeys: [Int: (key: Int, range: Range<Int>?)] = [:]
-    /// Chunk mode, by cleanup sequence: what a tapped unit's draft becomes when its whole pass fails (`chunkFallback`).
-    @ObservationIgnored private var chunkTapFallbacks: [Int: Task<String, Never>] = [:]
+    /// Chunk mode, by cleanup sequence: what a tapped unit's draft becomes when its whole pass fails: what the preview showed.
+    @ObservationIgnored private var chunkTapFallbacks: [Int: String] = [:]
     /// A take began while the run before it still ends (its stop waits for its last words and cleanup): what the later
     /// takes bring (their speech, stops and starts) waits here, in order, and goes in once that run is complete, so each
     /// take is a run of its own. The link carries one run at a time, and a new take's words never join an old run.
@@ -1314,10 +1313,10 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// `chunkTap`: a tap closed the unit, which the preview showed as `shown`.
     private func submitLive(_ unit: String, key sequence: Int, run: LiveDictationRun,
                             instructions: String? = nil, includePreviousLines: Bool = true, chunkTap: Bool = false, shown: String? = nil) async {
-        // Chunk mode, a tap: a final whole pass cleans all of the unit once more from its raw words, as a line (below), and the
-        // preview's cleaned text stands in should it fail (`chunkFallback`).
-        let tapFallback = run.chunked && chunkTap && instructions == nil && includePreviousLines
-            ? chunkFallback(unit, key: sequence, run: run, shown: shown) : nil
+        // Chunk mode, a tap: a final whole pass cleans all of the unit once more from its raw words, as a line (below). Should it
+        // fail, be rejected or run out of time, the draft is exactly what the preview showed (raw words only where it showed
+        // them): never a pass the preview did not show, such as one still running at the tap (`chunkLanded` drops it).
+        let tapFallback = run.chunked && chunkTap && instructions == nil && includePreviousLines ? shown ?? unit : nil
         // Chunk mode, the stop: the frozen sentences and the last pass already cleaned these words (or all but a bounded rest):
         // one piece, without cleaning the whole unit again. A hold's instruction cleans afresh from the raw words below.
         if run.chunked, tapFallback == nil, instructions == nil, includePreviousLines,
@@ -1532,20 +1531,12 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
                 .merging(Self.cleanupTiming(line, speculation: specState)) { $1 })
             if shown { publishLive(run) } else { liveRun = run }
         } else if let tapFallback {
-            // Chunk mode: a tap's whole pass failed or ran out of time. The draft is the preview's cleaned text, never the raw words
-            // a pass cleaned. Counted as in cleanup until it stands, so a stop waits for it.
+            // Chunk mode: a tap's whole pass failed or ran out of time. The draft is the preview's text as it showed it, never the
+            // raw words a pass cleaned, nor a pass it did not show.
             diagnostics?("live2.cleanup", ["landed": false, "reason": line.reason ?? "raw", "detail": line.detail ?? "", "rawChars": line.raw.count,
                                            "ms": ms as Any, "fallback": "preview"].merging(Self.cleanupTiming(line, speculation: specState)) { $1 })
-            pending += 1
-            let runID = run.runID
-            Task { [weak self] in
-                let text = await tapFallback.value
-                guard let self else { return }
-                self.pending = max(0, self.pending - 1)
-                guard var run = self.liveRun, run.runID == runID, run.runID != self.sealedLiveRunID, run.unitRange(key: key) == range else { return }
-                let before = [self.liveAnchor, run.text(before: key)].filter { !$0.isEmpty }.joined(separator: " ")
-                if run.setCleaned(key: key, text: SentenceStart.capitalized(text, after: before)) { self.publishLive(run) } else { self.liveRun = run }
-            }
+            let before = [liveAnchor, run.text(before: key)].filter { !$0.isEmpty }.joined(separator: " ")
+            if run.setCleaned(key: key, text: SentenceStart.capitalized(tapFallback, after: before)) { publishLive(run) } else { liveRun = run }
         } else {
             // A staged unit whose cleanup failed or ran out of time is typed as its raw words.
             let shown = run.setRaw(key: key)

@@ -28,6 +28,26 @@ public enum PreviewScroll {
         guard abs(dx) >= swipeDistance, abs(dx) > 2 * abs(dy) else { return nil }
         return dx > 0 ? .sendRaw : .clear
     }
+
+    /// Whether a preview line (`line`, in the text's coordinates) gets its drawing effects: the scroll view's visible bounds
+    /// (`viewport`, the same coordinates), widened by `reach`, only cull. Without a usable viewport (none reported yet, empty or
+    /// not finite) every line counts as in view, so a missing viewport never takes an effect away.
+    public static func effectsReach(line: CGRect, viewport: CGRect?, reach: Double) -> Bool {
+        guard let viewport, usable(viewport) else { return true }
+        return viewport.insetBy(dx: -reach, dy: -reach).intersects(line)
+    }
+
+    /// Whether a line's waiting words shimmer. The shimmer is cheap, so only a usable viewport that is clearly elsewhere culls it:
+    /// a whole viewport's height away, so a viewport a scroll behind still shimmers every line on screen.
+    public static func shimmerReaches(line: CGRect, viewport: CGRect?, reach: Double) -> Bool {
+        guard let viewport, usable(viewport) else { return true }
+        return effectsReach(line: line, viewport: viewport, reach: reach + viewport.height)
+    }
+
+    static func usable(_ viewport: CGRect) -> Bool {
+        !viewport.isNull && !viewport.isInfinite && !viewport.isEmpty
+            && [viewport.minX, viewport.minY, viewport.width, viewport.height].allSatisfy(\.isFinite)
+    }
 }
 
 /// Whether the preview follows its newest words as the text grows: it stops when the person scrolls up and resumes when they

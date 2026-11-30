@@ -1908,6 +1908,22 @@ final class KeyboardController {
         #endif
     }
 
+    /// The preview drew waiting words without the shimmer (or without a viewport): at most one entry every
+    /// `previewShimmerRecordInterval` seconds, the counts in it cover the rest.
+    func recordPreviewShimmer(_ shimmer: PreviewDiagnostics.PreviewShimmer) {
+        guard isVisible, !isTornDown else { return }
+        #if DEBUG || LEGATO_INTERNAL
+        let now = Date()
+        if let last = lastPreviewShimmerRecord, now.timeIntervalSince(last) < Self.previewShimmerRecordInterval { return }
+        lastPreviewShimmerRecord = now
+        let context = liveSnapshot?.previewDiagnosticRevision().map(PreviewDiagnostics.Context.init)
+            ?? .init(runID: liveSnapshot?.runID, revision: liveSnapshot?.version)
+        PreviewDiagnostics.keyboard.record(.shimmerMissing, context: context, keyboard: previewDiagnosticKeyboard, shimmer: shimmer)
+        #endif
+    }
+    @ObservationIgnored private var lastPreviewShimmerRecord: Date?
+    private static let previewShimmerRecordInterval: TimeInterval = 10
+
     /// Whether the keyboard's views are on screen, for the blank-preview check: the input view controller's view and the hosting
     /// view inside it. Nil outside the extension (the harness has no input view controller).
     var hostViewState: (inWindow: Bool, alpha: Double, hidden: Bool, hostAlpha: Double?, hostHidden: Bool?, window: UIWindow?)? {

@@ -202,6 +202,11 @@ private final class PreviewDrawProbe {
     var laidOut = 0
     var drawn = 0
     var bounds: CGRect?
+    /// The last draw's waiting glyphs: drawn, and drawn with the shimmer; whether it was asked to shimmer and had a viewport.
+    var waitingDrawn = 0
+    var shimmered = 0
+    var shimmers = false
+    var hadViewport = false
 }
 
 private final class RewriteReference {
@@ -318,11 +323,12 @@ private struct PreviewRenderer: TextRenderer {
         let poof = min(1, max(0, elapsed / Self.fadeSeconds))
         let entranceGap = rewrite?.delayPerPiece ?? 0
         let glyphsPerPiece = rewrite?.glyphsPerPiece ?? 1
-        let effectBounds = viewport?.insetBy(dx: -MagicPreviewEffects.verticalEffectReach, dy: -MagicPreviewEffects.verticalEffectReach)
+        let reach = Double(MagicPreviewEffects.verticalEffectReach)
         let bottom = layout.last?.typographicBounds.rect.maxY
         var poofContext = context
-        if capturesReference, let viewport { poofContext.clip(to: Path(viewport)) }
+        if capturesReference, let viewport, !viewport.isEmpty { poofContext.clip(to: Path(viewport)) }
         var drawn = 0
+        var waitingDrawn = 0
         func drawPlain(_ run: Text.Layout.Run, trackSurvivors: Bool, shimmer: Bool, in context: inout GraphicsContext) {
             // A run wholly revealed draws as one, one wholly hidden not at all: only the run the reveal is in goes glyph by glyph,
             // so a long text costs a frame no more than a short one (#336).
@@ -354,7 +360,9 @@ private struct PreviewRenderer: TextRenderer {
         }
         for line in layout {
             let bounds = line.typographicBounds.rect
-            let animateLine = effectBounds?.intersects(bounds) == true
+            // The viewport only culls the effects; without one every line animates and shimmers (`PreviewScroll.effectsReach`).
+            let animateLine = PreviewScroll.effectsReach(line: bounds, viewport: viewport, reach: reach)
+            let shimmerLine = shimmers && PreviewScroll.shimmerReaches(line: bounds, viewport: viewport, reach: reach)
             for run in line {
                 let role = run[PreviewRole.self]
                 if capturesReference, animateLine, poof < 1 {
@@ -381,8 +389,10 @@ private struct PreviewRenderer: TextRenderer {
                     }
                 case .waiting?:
                     // During a chunk pass's transition its glyphs move from where they were, as plain ones do.
+                    let before = drawn
                     drawPlain(run, trackSurvivors: animateLine && poof < 1 && reference?.bottom != nil,
-                              shimmer: shimmers && animateLine, in: &context)
+                              shimmer: shimmerLine, in: &context)
+                    waitingDrawn += drawn - before
                 case .poof?:
                     position += run.count
                     if animateLine { MagicPreviewEffects.drawPoof(run, progress: poof, in: poofContext) }
@@ -414,13 +424,18 @@ private struct PreviewRenderer: TextRenderer {
             reference?.glyphs = glyphRects
             reference?.bottom = bottom
         }
-        MagicPreviewEffects.drawShimmer(waiting, in: layout, now: now, context: context, viewport: viewport)
+        // Not clipped to the viewport: the scroll view clips, and a viewport a scroll behind would hide the shimmer.
+        MagicPreviewEffects.drawShimmer(waiting, in: layout, now: now, context: context)
         if let drawProbe {
             drawProbe.draws += 1
             drawProbe.lastDrawAt = Date()
             drawProbe.generation = generation
             drawProbe.laidOut = layout.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } }
             drawProbe.drawn = drawn
+            drawProbe.waitingDrawn = waitingDrawn
+            drawProbe.shimmered = waiting.count
+            drawProbe.shimmers = shimmers
+            drawProbe.hadViewport = viewport.map { !$0.isEmpty } ?? false
             drawProbe.bounds = layout.reduce(nil as CGRect?) { bounds, line in
                 bounds.map { $0.union(line.typographicBounds.rect) } ?? line.typographicBounds.rect
             }
@@ -642,9 +657,15 @@ private struct PreviewRow: View {
             .onChange(of: reduceMotion) { _, reduced in if reduced { finishRewrite(.reduceMotion) } }
             .onChange(of: instruction.isEmpty) { _, empty in if !empty { finishRewrite(.cancelled) } }
             .onDisappear { finishRewrite(.cancelled) }
+            // A keyboard shown again may sit in a new host: a viewport from before could be stale, and without one every line
+            // animates and shimmers until the next geometry change reports it again.
+            .onChange(of: controller.isVisible) { _, visible in
+                if visible { textViewport = nil; originalViewport = nil }
+            }
             #if DEBUG || LEGATO_INTERNAL
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { previewFrame = $0 }
             .task(id: visibleText) { await checkBlank(visibleText) }
+            .task(id: shimmers) { if shimmers { await checkShimmer() } }
             #endif
             .onChange(of: leavingText) { old, new in
                 if new.isEmpty {
@@ -706,6 +727,33 @@ private struct PreviewRow: View {
             scrollOffset: metrics.offset, contentHeight: metrics.content, containerHeight: metrics.container,
             inWindow: host?.inWindow, viewAlpha: host?.alpha, viewHidden: host?.hidden, hostAlpha: host?.hostAlpha,
             hostHidden: host?.hostHidden, ink: ink))
+    }
+
+    /// While words wait for cleanup, once a second: did the last draw shimmer them, with a viewport, at the timeline's pace?
+    /// Records `shimmerMissing` with counts when not (the shimmer missing on the phone, build 8b637615).
+    private func checkShimmer() async {
+        var checks = 0, misses = 0
+        while !Task.isCancelled {
+            let drawsAtStart = drawProbe.draws
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, controller.isVisible, metrics.container > 0, drawProbe.shimmers else { continue }
+            checks += 1
+            let draws = drawProbe.draws - drawsAtStart
+            var reasons: [PreviewDiagnostics.PreviewShimmer.Reason] = []
+            if !drawProbe.hadViewport { reasons.append(.noViewport) }
+            if drawProbe.waitingDrawn == 0 { reasons.append(.noWaitingGlyphs) }
+            if drawProbe.waitingDrawn > 0, drawProbe.shimmered == 0 { reasons.append(.culled) }
+            // The timeline asks for 60 a second; a third of that still moves visibly. An estimate.
+            if draws < 20 { reasons.append(.timelineStalled) }
+            guard !reasons.isEmpty else { continue }
+            misses += 1
+            controller.recordPreviewShimmer(.init(
+                reasons: reasons, waitingCharacters: layout?.waiting.reduce(0) { $0 + $1.count } ?? 0,
+                waitingDrawn: drawProbe.waitingDrawn, shimmered: drawProbe.shimmered, drawsInSecond: draws,
+                textMinY: drawProbe.bounds.map { Double($0.minY) }, textMaxY: drawProbe.bounds.map { Double($0.maxY) },
+                viewportMinY: textViewport.map { Double($0.minY) }, viewportMaxY: textViewport.map { Double($0.maxY) },
+                checks: checks, misses: misses))
+        }
     }
 
     /// The share of pixels in `frame` (window coordinates) that differ from the most common one, from what is on screen. The

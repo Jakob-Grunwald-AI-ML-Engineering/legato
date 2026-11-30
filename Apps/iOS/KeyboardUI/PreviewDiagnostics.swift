@@ -25,6 +25,9 @@ final class PreviewDiagnostics {
         case previewBlank, sessionEnded, sessionStarted, recycleWait, processRecycled
         /// A keyboard appeared while UIKit still had the process in the background; the keyboard ended it (`KeyboardForeground`).
         case foregroundRestored
+        /// Words wait for cleanup but the preview drew them without the shimmer, or drew them without a scroll viewport
+        /// (`PreviewShimmer`).
+        case shimmerMissing
     }
 
     struct Context: Codable {
@@ -94,6 +97,26 @@ final class PreviewDiagnostics {
         var ink: Double?
     }
 
+    /// A preview asked to shimmer, one second of drawing: why the waiting words may not have shimmered. Counts and geometry only.
+    /// `noViewport`: the scroll viewport was never reported or empty (effects then draw on every line rather than none);
+    /// `noWaitingGlyphs`: no glyph drawn carried the waiting role; `culled`: waiting glyphs drew but none with the shimmer;
+    /// `timelineStalled`: fewer frames than the animation timeline should give.
+    struct PreviewShimmer: Codable {
+        enum Reason: String, Codable { case noViewport, noWaitingGlyphs, culled, timelineStalled }
+        var reasons: [Reason]
+        var waitingCharacters: Int
+        var waitingDrawn: Int
+        var shimmered: Int
+        var drawsInSecond: Int
+        var textMinY: Double?
+        var textMaxY: Double?
+        var viewportMinY: Double?
+        var viewportMaxY: Double?
+        /// This process's one-second checks while shimmering, and how many found a reason.
+        var checks: Int
+        var misses: Int
+    }
+
     /// A recycle check that found the process unhealthy (`KeyboardRecyclePolicy`).
     struct Recycle: Codable {
         var reason: KeyboardRecyclePolicy.Reason
@@ -128,6 +151,7 @@ final class PreviewDiagnostics {
         let availableBytes: Int?
         let process: KeyboardProcess.Census?
         let blank: PreviewBlank?
+        let shimmer: PreviewShimmer?
         let recycle: Recycle?
     }
 
@@ -147,13 +171,15 @@ final class PreviewDiagnostics {
 
     func record(_ event: Event, context: Context = .init(), keyboard: Keyboard? = nil, command: RequestCommand? = nil,
                 transitionID: UUID? = nil, outcome: PreviewTransitionOutcome? = nil, sampleMemory: Bool = false,
-                census: Bool = false, blank: PreviewBlank? = nil, recycle: Recycle? = nil) {
+                census: Bool = false, blank: PreviewBlank? = nil, shimmer: PreviewShimmer? = nil,
+                recycle: Recycle? = nil) {
         #if DEBUG || LEGATO_INTERNAL
         let value = Entry(event: event, role: role, atMs: Int64(Date().timeIntervalSince1970 * 1000), pid: Self.pid,
                           processInstance: Self.processInstance, context: context, keyboard: keyboard, command: command,
                           transitionID: transitionID, outcome: outcome, footprintBytes: sampleMemory ? KeyboardProcess.footprint() : nil,
                           availableBytes: sampleMemory ? KeyboardProcess.availableMemory : nil,
-                          process: census ? KeyboardProcess.census : nil, blank: blank, recycle: recycle)
+                          process: census ? KeyboardProcess.census : nil, blank: blank, shimmer: shimmer,
+                          recycle: recycle)
         guard var data = try? encoder.encode(value) else { return }
         Self.log.notice("\(String(decoding: data, as: UTF8.self), privacy: .public)")
         data.append(0x0A)
