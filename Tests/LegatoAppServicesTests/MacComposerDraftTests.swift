@@ -38,7 +38,8 @@ private actor DraftHistory: HistoryStore {
                          history: any HistoryStore = DraftHistory()) -> (MacDictationSession, MacComposerDraft) {
         let defaults = defaults ?? UserDefaults(suiteName: "MacComposerDraftTests-\(UUID().uuidString)")!
         defaults.set((cleansAsYouSpeak ? DictationSendSetting.LiveSend.sentence : .manual).rawValue, forKey: DictationSendSetting.liveSendKey)
-        let draft = MacComposerDraft(defaults: defaults)
+        // The 2 s long-pause pass would add an uncounted pass on a slow runner.
+        let draft = MacComposerDraft(defaults: defaults, chunkLongPause: .seconds(3600))
         let sockets = SocketBox()
         let session = MacDictationSession(pipeline: DictationPipeline(history: history, cleaner: cleaner), microphone: MacMic(),
                                           vocabularyURL: URL(fileURLWithPath: "/nonexistent/vocabulary.json"), composer: draft,

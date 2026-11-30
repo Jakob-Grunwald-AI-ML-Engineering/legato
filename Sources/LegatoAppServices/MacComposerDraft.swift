@@ -81,13 +81,17 @@ import LegatoKeyboardCore
     @ObservationIgnored var diagnostics: (@MainActor (_ event: String, _ fields: [String: Any]) -> Void)?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let styleDiagnostics: StyleDiagnosticLog?
-    @ObservationIgnored private lazy var chunks = LiveChunkDriver(host: chunkHost())
+    @ObservationIgnored private lazy var chunks = LiveChunkDriver(host: chunkHost(), longPause: chunkLongPause)
+    /// `LiveChunking.longPause`; tests that count passes set it out of reach.
+    private let chunkLongPause: Duration
     /// Names the open unit: a new one starts with each Magic, discard and new draft.
     @ObservationIgnored private var unitGeneration = 0
     private var chunkOwner: String { "\(documentID.uuidString)-\(unitGeneration)" }
 
-    public init(defaults: UserDefaults = .standard, styleDiagnostics: StyleDiagnosticLog? = nil) {
+    public init(defaults: UserDefaults = .standard, styleDiagnostics: StyleDiagnosticLog? = nil,
+                chunkLongPause: Duration = LiveChunking.longPause) {
         self.defaults = defaults
+        self.chunkLongPause = chunkLongPause
         self.styleDiagnostics = styleDiagnostics
     }
 
