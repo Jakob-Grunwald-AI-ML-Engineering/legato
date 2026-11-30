@@ -120,3 +120,28 @@ private let expectedPersonalized = [
 }
 
 private let expectedChunkPass = "a18576c6719a372987816d5dac8e6c666449cb1cf756e1e688e1e0054ed88d9a"
+
+/// A chunk-mode tap's final whole pass is a staged unit's line request (`DictationCleanupPipeline.submit`, the send prompt) over
+/// all of the unit's raw words, frozen sentences included, in the same continuous conversation: the take's earlier lines as
+/// previous lines and the text before the unit. Its bytes are exactly that line's request, and they are pinned like the others.
+@Test func aChunkTapsWholePassAsksClaudeForTheWholeUnitAsALine() async throws {
+    let recorder = RecordingMessages()
+    let haiku = SentenceCleanupClient(client: recorder, model: { .haiku }, personalization: nil)
+    let pipeline = DictationCleanupPipeline(cleaner: haiku, style: .send, timeout: .seconds(5)) { _ in }
+    await pipeline.submit(sequence: 0, lineID: "s-0", raw: "good morning team", textBefore: "", allowsEmpty: true)
+    while recorder.requests.withLock({ $0.count }) < 1 { try await Task.sleep(for: .milliseconds(2)) }
+    await pipeline.submit(sequence: 1, lineID: "s-1", raw: "we leave at five. bring the charts please. and fuel for two days",
+                          textBefore: "good morning team.", allowsEmpty: true)
+    while recorder.requests.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(2)) }
+    let tap = try #require(recorder.requests.withLock { $0.last })
+    let body = String(decoding: tap, as: UTF8.self)
+    #expect(body.contains("we leave at five. bring the charts please. and fuel for two days"), "\(body)")
+    #expect(body.contains(#"\"previousLines\":[\"good morning team\"]"#), "\(body)")
+    _ = try? await haiku.clean(.init(sentenceID: "s-1", sequence: 1, text: "we leave at five. bring the charts please. and fuel for two days",
+        vocabulary: [], dictation: .init(previousLines: ["good morning team"], textBeforeCursor: "good morning team.", style: .send)))
+    let line = try #require(recorder.requests.withLock { $0.last })
+    #expect(tap == line, "The whole pass is a staged line's request with its context")
+    #expect(digest(tap) == expectedChunkTap, "\(digest(tap))")
+}
+
+private let expectedChunkTap = "cc8b705ec675a036a975ef258f8d6e85c1d432897733b171eaaacc34efe47971"

@@ -293,7 +293,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     }
 
     /// Three pauses, three passes: the preview shows each cleaned, settled sentences are frozen (the next pass cleans only the
-    /// words after them), and nothing reaches the field. The tap sends the whole preview as one piece, without another call.
+    /// words after them), and nothing reaches the field.
     private func spokenWithThreePauses(_ cleaner: Punct, _ pipeline: DictationPipeline) async throws {
         pipeline.beginTake()
         await pipeline.receive(line(0, "we leave at five. bring the charts"))
@@ -322,7 +322,77 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
         segments = try #require(pipeline.liveRun?.snapshot.segments)
         #expect(segments.map(\.text) == ["We leave at five. Bring the charts please. And fuel for two days."], "One piece")
-        #expect(cleaner.count == 3, "The tap reused the passes")
+        #expect(cleaner.count == 4, "The tap's final whole pass")
+        await pipeline.reset()
+    }
+
+    /// A tap runs a final whole pass: one line request over all of the unit's raw words, frozen sentences included, with a line's
+    /// continuous context (the earlier units as previous lines, the text before the unit). Its result is the draft.
+    @Test func chunkModeATapCleansTheWholeUnitFromItsRawWordsWithTheConversation() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "good morning team"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 1 && pipeline.liveRun?.snapshot.segments.first?.text == "Good morning team." }
+        await pipeline.sendNow(editPreview: true)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        let first = try #require(pipeline.liveRun?.snapshot)
+        pipeline.acknowledgeDelivery(.init(runID: first.runID, version: first.version, stats: .init(), delivered: true,
+                                           deliveredThrough: first.segments.first?.id))
+        var sequence = 1
+        for text in ["we leave at five. bring the charts", "please. and fuel", "for two days"] {
+            let before = cleaner.count
+            await pipeline.receive(line(sequence, text)); sequence += 1
+            pipeline.boundary("endpoint")
+            try await until { cleaner.count == before + 1 && pipeline.liveRun?.snapshot.segments.last?.cleaning == nil }
+        }
+        #expect(cleaner.inputs.withLock { $0.last?.text } == "bring the charts please. and fuel for two days", "The passes froze a sentence")
+        await pipeline.sendNow(editPreview: true)
+        try await until { pipeline.liveRun?.snapshot.segments.last?.ready == true }
+        let whole = try #require(cleaner.inputs.withLock { $0.last })
+        #expect(whole.text == "we leave at five. bring the charts please. and fuel for two days", "All raw words, the frozen ones too")
+        #expect(whole.instructions == nil)
+        #expect(whole.context?.previousLines == ["Good morning team."], "The conversation so far")
+        #expect(whole.context?.textBeforeCursor == "Good morning team.")
+        #expect(pipeline.liveRun?.snapshot.segments.last?.text == "We leave at five. Bring the charts please. And fuel for two days.")
+        await pipeline.reset()
+    }
+
+    /// The tap's whole pass fails or runs out of time: the draft is the preview's cleaned text as it showed it (the passes, then
+    /// the raw words said since), never all raw words, and no word is lost.
+    @Test(arguments: [false, true]) func chunkModeATapWhoseWholePassFailsKeepsThePreviewsCleanedText(timesOut: Bool) async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner.punct, pipeline)
+        await pipeline.receive(line(3, "thanks"))
+        let displayed = try shown(pipeline)
+        #expect(displayed == "We leave at five. Bring the charts please. And fuel for two days. thanks")
+        if timesOut { cleaner.shut.withLock { $0 = true } } else { cleaner.fails.withLock { $0 = true } }
+        await pipeline.sendNow(editPreview: true)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        let draft = try #require(pipeline.liveRun?.snapshot.segments.first)
+        #expect(draft.text == displayed && draft.editPreview == true)
+        #expect(draft.cleaning == nil)
+        cleaner.shut.withLock { $0 = false }
+        await pipeline.reset()
+    }
+
+    /// A pass still running at the tap whose whole pass fails: the draft takes that pass when it cleans.
+    @Test func chunkModeATapWhoseWholePassFailsTakesAPassStillRunning() async throws {
+        let cleaner = Stepped()
+        let pipeline = chunked(cleaner, longPause: .seconds(3600))
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five and bring the charts."))
+        try await until { cleaner.calls == 1 }
+        await pipeline.sendNow(editPreview: true)
+        try await until { cleaner.calls == 2 }
+        // The whole pass (call 1) is held back past the timeout; the running pass (call 0) then lands.
+        try await Task.sleep(for: .milliseconds(800))
+        cleaner.release()
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five and bring the charts.")
+        cleaner.release()
         await pipeline.reset()
     }
 
@@ -595,9 +665,9 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    /// After a tap the preview keeps the text it showed and only the rest a final call cleans shimmers; nothing when the last
-    /// pass covered everything.
-    @Test func chunkModeATapMarksOnlyTheUnfrozenRest() async throws {
+    /// After a tap the preview keeps the text it showed and all of it shimmers until the final whole pass lands, also when the
+    /// last pass covered everything.
+    @Test func chunkModeATapShimmersTheWholePreviewUntilTheWholePassLands() async throws {
         let cleaner = Gated()
         let pipeline = chunked(cleaner)
         try await spokenWithThreePauses(cleaner.punct, pipeline)
@@ -607,22 +677,40 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         let segment = try #require(pipeline.liveRun?.snapshot.segments.first)
         #expect(segment.closed == true && segment.ready == false)
         #expect(segment.text == "We leave at five. Bring the charts please. And fuel for two days. thanks", "The text it showed")
-        #expect(cleaning(pipeline) == "And fuel for two days. thanks", "Not the frozen sentences")
+        #expect(cleaning(pipeline) == segment.text, "All of it, the frozen sentences too")
+        #expect(shimmering(pipeline) == [segment.text])
         cleaner.shut.withLock { $0 = false }
         try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
-        #expect(pipeline.liveRun?.snapshot.segments.first?.cleaning == nil)
+        #expect(pipeline.liveRun?.snapshot.segments.first?.cleaning == nil && shimmering(pipeline).isEmpty)
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts please. And fuel for two days thanks.")
         await pipeline.reset()
 
-        // Nothing new since the last pass: the tap reuses it and nothing is being cleaned.
-        let punct = Punct()
-        let reused = chunked(punct)
-        try await spokenWithThreePauses(punct, reused)
-        await reused.sendNow(editPreview: true)
-        #expect(reused.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts please. And fuel for two days.")
-        #expect(cleaning(reused) ?? "" == "", "Nothing shimmers")
-        try await until { reused.liveRun?.snapshot.segments.first?.ready == true }
-        #expect(punct.count == 3)
-        await reused.reset()
+        // Nothing new since the last pass: the whole pass still runs and all of it shimmers.
+        let gated = Gated()
+        let covered = chunked(gated)
+        try await spokenWithThreePauses(gated.punct, covered)
+        gated.shut.withLock { $0 = true }
+        await covered.sendNow(editPreview: true)
+        let text = "We leave at five. Bring the charts please. And fuel for two days."
+        #expect(covered.liveRun?.snapshot.segments.first?.text == text)
+        #expect(cleaning(covered) == text && shimmering(covered) == [text])
+        gated.shut.withLock { $0 = false }
+        try await until { covered.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(gated.count == 4)
+        await covered.reset()
+
+        // No pass yet: the raw words the preview showed shimmer, all of them.
+        let early = Gated()
+        let fresh = chunked(early, longPause: .seconds(3600))
+        fresh.beginTake()
+        await fresh.receive(line(0, "we leave"))
+        early.shut.withLock { $0 = true }
+        await fresh.sendNow(editPreview: true)
+        #expect(shimmering(fresh) == ["we leave"])
+        early.shut.withLock { $0 = false }
+        try await until { fresh.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(fresh.liveRun?.snapshot.segments.first?.text == "We leave.")
+        await fresh.reset()
     }
 
     /// The keyboard's tap composes a draft: it starts from the cleaned text the preview showed, not from the raw words.
