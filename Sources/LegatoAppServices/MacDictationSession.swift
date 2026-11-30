@@ -120,9 +120,19 @@ import LegatoKeyboardCore
                 guard let pipeline else { return }
                 composer?.correct(using: pipeline, instructions: instruction)
             }
+            // "Clean as I speak": chunk passes clean through the pipeline; none while an instruction is spoken or in a private field.
+            composer.cleanChunk = { [weak pipeline] lineID, raw, before, earlier in
+                await pipeline?.cleanDraftChunk(lineID: lineID, raw: raw, before: before, earlier: earlier)
+            }
+            composer.diagnostics = { [weak pipeline] event, fields in pipeline?.diagnostics?(event, fields) }
         }
         pipeline.onChange = { [weak self] in self?.drain() }
         speechRoute.afterDictationSettled = { [weak self] in await self?.drainNow() }
+        composer?.passesHeld = { [weak self] in
+            guard let self else { return nil }
+            if self.speechMode == .instruction { return "instruction" }
+            return self.pipeline.keepsTakes() ? nil : "private"
+        }
         engine.onNotice = { [weak self] text in self?.voiceNotice = text; self?.post(text) }
     }
 
@@ -218,8 +228,8 @@ import LegatoKeyboardCore
         }
         speechRoute.finishModes()
         if let composer {
-            composer.sealTail()
-            composer.acceptingSpeech = false
+            // Pause never inserts: the draft stays, and in chunk mode the words no pass saw are cleaned now.
+            composer.finishSpeech()
             await onEnd()
             phase = .idle
             stopTask = nil
@@ -267,7 +277,7 @@ import LegatoKeyboardCore
             } else {
                 onResumeDraft()
             }
-            composer.acceptingSpeech = true
+            composer.beginSpeech()
             composer.needsFreshBoundary = false
             engine.resetSequence()
             if notice != nil { notice = nil; noticeID += 1 }

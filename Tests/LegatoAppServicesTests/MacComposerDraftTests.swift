@@ -33,8 +33,11 @@ private actor DraftHistory: HistoryStore {
 }
 
 @MainActor struct MacComposerDraftTests {
-    private func session(_ cleaner: any SentenceCleaning, defaults: UserDefaults = .standard,
+    /// "Clean as I speak" off unless `cleansAsYouSpeak`: Magic alone cleans (today's draft).
+    private func session(_ cleaner: any SentenceCleaning, defaults: UserDefaults? = nil, cleansAsYouSpeak: Bool = false,
                          history: any HistoryStore = DraftHistory()) -> (MacDictationSession, MacComposerDraft) {
+        let defaults = defaults ?? UserDefaults(suiteName: "MacComposerDraftTests-\(UUID().uuidString)")!
+        defaults.set((cleansAsYouSpeak ? DictationSendSetting.LiveSend.sentence : .manual).rawValue, forKey: DictationSendSetting.liveSendKey)
         let draft = MacComposerDraft(defaults: defaults)
         let sockets = SocketBox()
         let session = MacDictationSession(pipeline: DictationPipeline(history: history, cleaner: cleaner), microphone: MacMic(),
@@ -238,5 +241,79 @@ private actor DraftHistory: HistoryStore {
         await session.insertDraft()?.value
         #expect(inserted == "secret" && draft.isEmpty)
         #expect(await history.recent(limit: 1).isEmpty)
+    }
+
+    // MARK: Clean as I speak
+
+    @Test func cleanAsISpeakShowsEachPassShimmersItsWordsAndInsertsWhatTheDraftShows() async throws {
+        let cleaner = GatedCleaner()
+        let (session, draft) = session(cleaner, cleansAsYouSpeak: true)
+        var inserts: [String] = []
+        session.prepareDraftInsertion = { .init { inserts.append($0); return true } }
+        try await session.debugLine("we leave at five. then we bring all the charts")
+        try await poll { cleaner.calls == 1 }
+        // The pass's words shimmer until it lands; the draft shows them raw meanwhile.
+        #expect(draft.text == "we leave at five. then we bring all the charts")
+        #expect(draft.previewLayout.waiting == [0..<draft.text.count])
+        cleaner.release()
+        try await poll { draft.text == "We leave at five. then we bring all the charts." }
+        #expect(draft.previewLayout.waiting.isEmpty)
+        // Pausing never inserts; the draft keeps what it shows.
+        await session.debugStop()
+        #expect(inserts.isEmpty && draft.text == "We leave at five. then we bring all the charts.")
+        // Magic cleans the whole draft once more from its raw words; all of it shimmers until it lands.
+        await session.magicDraft()
+        #expect(draft.isCorrecting && draft.text == "We leave at five. then we bring all the charts.")
+        try await poll { cleaner.calls == 2 }
+        #expect(cleaner.inputs.withLock { $0.last?.text } == "we leave at five. then we bring all the charts")
+        cleaner.release()
+        await draft.settleCorrection()
+        let shown = draft.text
+        await session.insertDraft()?.value
+        #expect(inserts == [shown] && draft.isEmpty)
+    }
+
+    @Test func cleanAsISpeakOffLeavesTheDraftRawUntilMagic() async throws {
+        let cleaner = GatedCleaner()
+        let (session, draft) = session(cleaner, cleansAsYouSpeak: false)
+        try await session.debugLine("we leave at five. then we bring all the charts")
+        await session.debugStop()
+        #expect(cleaner.calls == 0 && draft.text == "we leave at five. then we bring all the charts")
+    }
+
+    @Test func aSpokenInstructionDropsThePassInFlightAndRefinesFromTheRawWords() async throws {
+        let cleaner = GatedCleaner()
+        let (session, draft) = session(cleaner, cleansAsYouSpeak: true)
+        try await session.debugLine("we leave at five. then we bring all the charts")
+        try await poll { cleaner.calls == 1 }
+        #expect(await session.startMagic())
+        try await session.debugLine("make it formal")
+        await session.endMagic()
+        try await poll { cleaner.calls == 2 }
+        cleaner.release(); cleaner.release()
+        await draft.settleCorrection()
+        let last = try #require(cleaner.inputs.withLock { $0.last })
+        #expect(last.text == "we leave at five. then we bring all the charts" && last.dictation?.instructions == "make it formal")
+        #expect(draft.text == "We leave at five. then we bring all the charts." && draft.previewLayout.waiting.isEmpty)
+        await session.debugStop()
+    }
+
+    private func poll(_ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline { if condition() { return }; try await Task.sleep(for: .milliseconds(2)) }
+        #expect(condition(), "Timed out")
+    }
+}
+
+/// Cleans like `Cleaner`, each call waiting for its own `release()`.
+private final class GatedCleaner: SentenceCleaning {
+    let inputs = Mutex<[SentenceCleanupInput]>([])
+    private let released = Mutex(0)
+    var calls: Int { inputs.withLock { $0.count } }
+    func release() { released.withLock { $0 += 1 } }
+    func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+        let call = inputs.withLock { $0.append(input); return $0.count }
+        while released.withLock({ $0 }) < call { try await Task.sleep(for: .milliseconds(1)) }
+        return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: input.text.prefix(1).uppercased() + input.text.dropFirst() + ".")
     }
 }

@@ -64,6 +64,8 @@ private struct ComposerDeparture {
     var phase = MacDictationSession.Phase.idle
     var instructing = false
     var correcting = false
+    /// The draft's text and the characters a chunk pass cleans now (`MacComposerDraft.previewLayout`).
+    var layout = StagedDictation.PreviewLayout()
     var interactive = false
     var rewrite: ComposerMagicRewrite?
     var departure: ComposerDeparture?
@@ -135,6 +137,7 @@ private struct ComposerDeparture {
             _ = session.composer?.dismissal
             _ = session.composer?.visualRevision
             _ = session.composer?.isCorrecting
+            _ = session.composer?.previewLayout
             _ = session.composer?.isInserting
             _ = session.composer?.message
         } onChange: { [weak self] in
@@ -197,6 +200,7 @@ private struct ComposerDeparture {
         model.instructing = instructing
         model.instruction = instructing ? session.instruction.strip.transcript : ""
         model.correcting = draft.isCorrecting
+        model.layout = draft.previewLayout
         model.message = model.notice ?? draft.message
         model.interactive = interactive
         model.phase = session.phase
@@ -234,6 +238,7 @@ private struct ComposerDeparture {
         model.interactive = false
         model.instructing = false
         model.correcting = false
+        model.layout = .init()
     }
 
     private func makePanel() -> NSPanel {
@@ -385,7 +390,7 @@ private struct DictationPillView: View {
     private var draftContent: some View {
         VStack(alignment: .leading, spacing: NotchIslandTokens.draftLineSpacing) {
             if !model.text.isEmpty {
-                ComposerDraftText(text: model.text, correcting: model.correcting, rewrite: model.rewrite,
+                ComposerDraftText(text: model.text, correcting: model.correcting, layout: model.layout, rewrite: model.rewrite,
                                   frozenAt: model.departure?.start)
                     .font(NotchIslandTokens.body)
                     .accessibilityIdentifier("dictation.pill.panelText")
@@ -512,10 +517,20 @@ private struct ComposerOverflow<Content: View>: View {
     }
 }
 
-private enum ComposerGlyph: TextAttribute, Equatable {
-    case poof
-    case survivor(Int)
-    case incoming(Int)
+/// How a glyph of the draft is drawn: its part in a rewrite transition (`role`) and whether a chunk pass is cleaning it now
+/// (`waiting`, the shimmer; `PreviewLayout.marks(for:)`, as on the iPhone).
+private struct ComposerGlyph: TextAttribute, Equatable {
+    enum Role: Equatable {
+        case poof
+        case survivor(Int)
+        case incoming(Int)
+    }
+    var role: Role?
+    var waiting = false
+
+    static let poof = ComposerGlyph(role: .poof)
+    static func survivor(_ index: Int, waiting: Bool = false) -> ComposerGlyph { .init(role: .survivor(index), waiting: waiting) }
+    static func incoming(_ ordinal: Int, waiting: Bool = false) -> ComposerGlyph { .init(role: .incoming(ordinal), waiting: waiting) }
 }
 
 /// Both layers use source grapheme identities, even when a line wraps differently or a glyph spans scalars.
@@ -526,13 +541,19 @@ private final class ComposerRewriteReference {
 private struct ComposerDraftText: View {
     let text: String
     let correcting: Bool
+    let layout: StagedDictation.PreviewLayout
     let rewrite: ComposerMagicRewrite?
     var frozenAt: Date? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reference = ComposerRewriteReference()
 
+    /// The characters a chunk pass is cleaning now, by index into `text`.
+    private var waiting: [Bool] {
+        (layout.marks(for: text) ?? []).map { $0 == .waiting }
+    }
+
     var body: some View {
-        if reduceMotion || (!correcting && rewrite == nil) {
+        if reduceMotion || (!correcting && rewrite == nil && layout.waiting.isEmpty) {
             Text(verbatim: text)
         } else {
             animatedText.accessibilityLabel(Text(verbatim: text))
@@ -547,17 +568,19 @@ private struct ComposerDraftText: View {
                 return .survivor(index)
             }
         }
+        let waiting = self.waiting
+        func waits(_ index: Int) -> Bool { index < waiting.count && waiting[index] }
         let current = rewrite.map { rewrite in
             let targetCount = rewrite.result.count
             let sourceCount = rewrite.source.count
             var entrance = 0
             return MagicPreviewEffects.marked(text) { index -> ComposerGlyph? in
-                if let oldIndex = rewrite.diff.survivors[index] { return .survivor(oldIndex) }
-                if index >= targetCount { return .survivor(sourceCount + index - targetCount) }
+                if let oldIndex = rewrite.diff.survivors[index] { return .survivor(oldIndex, waiting: waits(index)) }
+                if index >= targetCount { return .survivor(sourceCount + index - targetCount, waiting: waits(index)) }
                 defer { entrance += 1 }
-                return .incoming(entrance)
+                return .incoming(entrance, waiting: waits(index))
             }
-        } ?? Text(verbatim: text)
+        } ?? MagicPreviewEffects.marked(text) { index -> ComposerGlyph? in waits(index) ? ComposerGlyph(waiting: true) : nil }
 
         return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: frozenAt != nil)) { timeline in
             let date = frozenAt ?? timeline.date
@@ -597,7 +620,10 @@ private struct ComposerGlyphRenderer: TextRenderer {
         var shimmers: [Text.Layout.RunSlice] = []
         for line in layout {
             for run in line {
-                switch run[ComposerGlyph.self] {
+                let glyph = run[ComposerGlyph.self]
+                // Words a chunk pass is cleaning shimmer (all of them while Magic runs), through a pass's transition too.
+                if glyph?.role != .poof, correcting || glyph?.waiting == true { shimmers.append(contentsOf: run) }
+                switch glyph?.role {
                 case .poof?: MagicPreviewEffects.drawPoof(run, progress: poof, in: context)
                 case .incoming(let ordinal)?:
                     let delay = Double(ordinal / glyphsPerPiece) * ChunkEntrance.gapMs / 1000
@@ -621,7 +647,6 @@ private struct ComposerGlyphRenderer: TextRenderer {
                     }
                 case nil:
                     context.draw(run)
-                    if correcting { shimmers.append(contentsOf: run) }
                 }
             }
         }

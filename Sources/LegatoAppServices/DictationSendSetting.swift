@@ -15,6 +15,8 @@ public enum DictationSendSetting {
     public enum LiveSend: String, CaseIterable, Sendable { case manual, sentence }
     public static let liveSendKey = "dictation.liveSend"
     public static let defaultLiveSend = LiveSend.manual
+    /// The Mac draft's "Clean as I speak" is the same setting (`sentence`: on, `manual`: off, Magic cleans), on by default there.
+    public static let macDefaultLiveSend = LiveSend.sentence
     /// Whether the mic key's Stop ends an "As you speak" take on the iPhone and sends what is left to the field (`true`), or
     /// pauses it (`false`, the default): the words stay in the preview, only its gestures (tap, swipe right, hold) send them, and
     /// the next start continues the take. Either `LiveSend`. Read when the take pauses.
@@ -38,8 +40,12 @@ public enum DictationSendSetting {
     public static func mode(in defaults: UserDefaults = .standard) -> Mode {
         Mode(rawValue: defaults.string(forKey: modeKey) ?? "") ?? defaultMode
     }
-    public static func liveSend(in defaults: UserDefaults = .standard) -> LiveSend {
-        LiveSend(rawValue: defaults.string(forKey: liveSendKey) ?? "") ?? defaultLiveSend
+    public static func liveSend(in defaults: UserDefaults = .standard, default fallback: LiveSend = defaultLiveSend) -> LiveSend {
+        LiveSend(rawValue: defaults.string(forKey: liveSendKey) ?? "") ?? fallback
+    }
+    /// The Mac draft cleans as the person speaks (chunk mode, `LiveChunkDriver`).
+    public static func macCleansAsYouSpeak(in defaults: UserDefaults = .standard) -> Bool {
+        liveSend(in: defaults, default: macDefaultLiveSend) == .sentence
     }
     public static func pauseSends(in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: pauseSendsKey) as? Bool ?? defaultPauseSends

@@ -138,6 +138,7 @@ public struct StagedDictation: Sendable, Equatable {
         public var waiting: [Range<Int>] = []
         /// Where the words a clear would throw away start: after the closed units sent for cleanup (`leaving` too).
         public var kept = 0
+        public init() {}
 
         /// The layout of the text without its first `count` characters (the row shows only the end of a long preview).
         public func dropping(_ count: Int) -> PreviewLayout {

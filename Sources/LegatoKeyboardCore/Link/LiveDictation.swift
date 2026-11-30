@@ -627,7 +627,7 @@ public struct LiveDictationRun: Sendable, Equatable {
 
     /// The characters of `text` from its word `skip` through its last word but `tail` (the raw words said after a pass's end
     /// close the shown text verbatim). Empty when no word is left.
-    static func characters(of text: String, skip: Int, tail: Int) -> Range<Int> {
+    public static func characters(of text: String, skip: Int, tail: Int) -> Range<Int> {
         var words: [Range<Int>] = []
         var offset = 0, start: Int?
         for character in text {
@@ -669,7 +669,7 @@ public struct LiveDictationRun: Sendable, Equatable {
     static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
     /// `text` without its first `count` words (and the whitespace after them).
-    static func dropWords(_ count: Int, from text: String) -> String { splitWords(text, after: count).rest }
+    public static func dropWords(_ count: Int, from text: String) -> String { splitWords(text, after: count).rest }
 
     /// `text` cut before its word `count`: the words before (trimmed) and the rest (trimmed).
     static func splitWords(_ text: String, after count: Int) -> (first: String, rest: String) {

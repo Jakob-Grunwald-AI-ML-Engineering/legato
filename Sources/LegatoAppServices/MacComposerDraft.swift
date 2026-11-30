@@ -7,12 +7,41 @@ import LegatoKeyboardCore
 
 /// A desktop draft owns its text until Insert hands it to History and delivery, or Discard clears it. A correction
 /// replaces only the draft captured when Magic was pressed. Speech arriving afterwards appends.
+///
+/// "Clean as I speak" (`DictationSendSetting.macCleansAsYouSpeak`, chunk mode as on the iPhone, `LiveChunkDriver`): the raw words
+/// since the last Magic are the open unit; each pass shows its cleaned text in their place as soon as it lands, and the words a
+/// pass is cleaning shimmer (`previewLayout`). Nothing is inserted on its own: Insert takes exactly the text shown. Magic cleans
+/// the whole draft once more from the raw words of the unit; a spoken instruction refines it the same way, and the background
+/// passes' versions are dropped.
 @MainActor @Observable public final class MacComposerDraft: DictationRouteSink {
+    /// The draft's text before the open unit: what Magic or an instruction last made of it.
     private var base = ""
+    /// The raw final words since the last Magic (the open unit in chunk mode).
     private var additions = ""
     private var tail = ""
-    public var text: String { LiveSegment.joined([base, additions, tail]) }
+    /// Chunk mode: the cleaned text standing for the first `end` raw words of `additions`, and the words a pass cleans now.
+    private struct ChunkShown: Equatable { var end: Int; var text: String }
+    private var chunkShown: ChunkShown?
+    private var chunkMark: LiveDictationRun.Cleaning?
+    /// The open unit as the draft shows it: a pass's cleaned text in place of its raw words, then the raw words said since.
+    private var shownAdditions: String {
+        guard let chunkShown else { return additions }
+        return LiveSegment.joined([chunkShown.text, LiveDictationRun.dropWords(chunkShown.end, from: additions)])
+    }
+    public var text: String { LiveSegment.joined([base, shownAdditions, tail]) }
     public var isEmpty: Bool { text.isEmpty }
+    /// The draft's text with the characters a chunk pass is cleaning now (`waiting`, shimmered; the shared marks owner).
+    public var previewLayout: StagedDictation.PreviewLayout {
+        var layout = StagedDictation.PreviewLayout()
+        layout.text = text
+        let shown = shownAdditions
+        guard let chunkMark, !shown.isEmpty else { return layout }
+        let lead = LiveSegment.joined([base, shown]).count - shown.count
+        let range = LiveDictationRun.characters(of: shown, skip: chunkMark.skip,
+                                                tail: LiveChunkDriver.wordCount(additions) - chunkMark.end)
+        if !range.isEmpty { layout.waiting = [(lead + range.lowerBound)..<(lead + range.upperBound)] }
+        return layout
+    }
     public private(set) var isCorrecting = false
     public internal(set) var isInserting = false
     public enum Dismissal: Equatable { case insert, discard }
@@ -29,18 +58,32 @@ import LegatoKeyboardCore
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored private var correction: Task<Void, Never>?
     @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var visualID = 0
     @ObservationIgnored public private(set) var documentID = UUID()
     @ObservationIgnored var recognitionHints: Set<String> = []
     @ObservationIgnored public private(set) var original = ""
     @ObservationIgnored var acceptingSpeech = false
+    /// Chunk mode for this take, read when it starts (`beginSpeech`).
+    @ObservationIgnored public private(set) var cleansAsYouSpeak = false
     @ObservationIgnored var needsFreshBoundary = false
     @ObservationIgnored var recentContext: () -> String = { "" }
     public var backgroundText: String { recentContext() }
     @ObservationIgnored var topicContext: (Date) -> VocabularyTopicContext = { _ in .init() }
     public func vocabularyTopicContext(since: Date) -> VocabularyTopicContext { topicContext(since) }
     @ObservationIgnored var onCut: ((Bool) -> Void)?
+    /// Cleans one chunk pass's window (`DictationPipeline.cleanDraftChunk`); nil: no passes.
+    @ObservationIgnored var cleanChunk: (@MainActor (_ lineID: String, _ raw: String, _ before: String, _ earlier: [String]) async -> DictationCleanedLine?)?
+    /// Why no chunk pass may start or show now (an instruction is being spoken, a private field), nil when one may.
+    @ObservationIgnored var passesHeld: @MainActor () -> String? = { nil }
+    /// Counts and timings, never text.
+    @ObservationIgnored var diagnostics: (@MainActor (_ event: String, _ fields: [String: Any]) -> Void)?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let styleDiagnostics: StyleDiagnosticLog?
+    @ObservationIgnored private lazy var chunks = LiveChunkDriver(host: chunkHost())
+    /// Names the open unit: a new one starts with each Magic, discard and new draft.
+    @ObservationIgnored private var unitGeneration = 0
+    private var chunkOwner: String { "\(documentID.uuidString)-\(unitGeneration)" }
+
     public init(defaults: UserDefaults = .standard, styleDiagnostics: StyleDiagnosticLog? = nil) {
         self.defaults = defaults
         self.styleDiagnostics = styleDiagnostics
@@ -52,10 +95,20 @@ import LegatoKeyboardCore
         additions = LiveSegment.joined([additions, line.text])
         original = LiveSegment.joined([original, line.text])
         tail = line.remainingTail ?? ""
+        if cleansAsYouSpeak { chunks.onWords(); chunks.restartLongPause() }
     }
-    public func tailChanged(_ text: String) { if acceptingSpeech { tail = text } }
+    public func tailChanged(_ text: String) {
+        guard acceptingSpeech else { return }
+        tail = text
+        // Words still being spoken: no long pause yet.
+        if cleansAsYouSpeak, !text.isEmpty { chunks.restartLongPause() }
+    }
     public func boundary(_ reason: String) {
         if reason == "finalize" || reason == "finished" { onCut?(true) }
+        if reason == "endpoint", acceptingSpeech, cleansAsYouSpeak {
+            chunks.restartLongPause()
+            chunks.onWords(endpoint: true)
+        }
     }
     /// A send, its acknowledgement and its timeout can finish in any order, even during a subsequent cut.
     func finalizeForMagic(request: @escaping @MainActor () async -> Bool) async -> Bool {
@@ -77,36 +130,56 @@ import LegatoKeyboardCore
         }
     }
 
-    public func reset() async { acceptingSpeech = false; tail = "" }
+    public func reset() async { acceptingSpeech = false; tail = ""; chunks.cancelLongPause() }
+
+    /// A take starts adding speech to the draft; it reads "Clean as I speak" now.
+    func beginSpeech() {
+        acceptingSpeech = true
+        cleansAsYouSpeak = cleanChunk != nil && DictationSendSetting.macCleansAsYouSpeak(in: defaults)
+    }
+
+    /// The take stopped (the draft stays; nothing is inserted): its last words join the draft and, in chunk mode, a pass cleans
+    /// the words no pass saw.
+    func finishSpeech() {
+        sealTail()
+        acceptingSpeech = false
+        guard cleansAsYouSpeak else { return }
+        chunks.cancelLongPause()
+        chunks.pass()
+    }
 
     func sealTail() {
         additions = LiveSegment.joined([additions, tail])
         original = LiveSegment.joined([original, tail])
         tail = ""
     }
+
+    /// Magic (`instructions` nil) or a spoken instruction: the whole draft is cleaned once more, its open unit from its raw words
+    /// (a pass's version is dropped); meanwhile the draft shows what it showed, all of it shimmering, and stays so on failure.
     func correct(using pipeline: DictationPipeline, instructions: String?) {
         guard !isCorrecting, dismissal == nil else { return }
         guard pipeline.keepsTakes() else { message = "Magic is unavailable in a password field."; return }
         let source = LiveSegment.joined([base, additions])
         guard !source.isEmpty else { return }
-        base = source
+        base = LiveSegment.joined([base, shownAdditions])
         additions = ""
+        closeUnit()
         message = nil
         isCorrecting = true
         revision += 1
         let generation = revision
+        let shown = base
         let settings = ComposerWritingSettings(in: defaults)
         correction = Task {
             do {
                 let requestID = UUID()
                 let result = try await pipeline.cleanDraft(source, instructions: instructions, writingSettings: settings,
-                                                           takeID: documentID, requestID: requestID, styleDiagnostics: styleDiagnostics)
+                                                           takeID: documentID, requestID: requestID,
+                                                           styleDiagnostics: styleDiagnostics)
                 guard revision == generation else { return }
-                let originalText = LiveSegment.joined([source, additions, tail])
-                let rewrittenText = LiveSegment.joined([result, additions, tail])
-                if originalText != rewrittenText {
-                    visualRevision = .init(id: generation, source: originalText, result: rewrittenText)
-                }
+                let originalText = LiveSegment.joined([shown, shownAdditions, tail])
+                let rewrittenText = LiveSegment.joined([result, shownAdditions, tail])
+                if originalText != rewrittenText { showRevision(from: originalText, to: rewrittenText) }
                 if pipeline.keepsTakes() {
                     styleDiagnostics?.record(takeID: documentID, action: .magic, before: source, after: result,
                                              instruction: instructions, requestID: requestID)
@@ -121,9 +194,23 @@ import LegatoKeyboardCore
         }
     }
 
+    private func showRevision(from source: String, to result: String) {
+        visualID += 1
+        visualRevision = .init(id: visualID, source: source, result: result)
+    }
+
+    /// A new open unit: the chunk state, the shown pass and its shimmer are dropped (a pass still running lands nowhere).
+    private func closeUnit() {
+        unitGeneration += 1
+        chunks.reset()
+        chunkShown = nil
+        chunkMark = nil
+    }
+
     func startNewDestination() {
         expireUndo()
         documentID = UUID()
+        closeUnit()
         original = ""
         recognitionHints.removeAll()
         message = nil
@@ -139,7 +226,7 @@ import LegatoKeyboardCore
     func settleCorrection() async { await correction?.value }
     private var discardedOriginal = ""
     func discard() {
-        let saved = LiveSegment.joined([base, additions, tail])
+        let saved = text
         let raw = LiveSegment.joined([original, tail])
         dismissal = .discard
         acceptingSpeech = false
@@ -171,7 +258,41 @@ import LegatoKeyboardCore
         correction?.cancel()
         correction = nil
         visualRevision = nil
+        closeUnit()
         base = ""; additions = ""; tail = ""; original = ""; discardedOriginal = ""
         isCorrecting = false; message = nil
+    }
+
+    // MARK: Chunk mode
+
+    private func chunkHost() -> LiveChunkDriver.Host {
+        LiveChunkDriver.Host(
+            current: { [weak self] in
+                guard let self, self.cleansAsYouSpeak, self.dismissal == nil else { return nil }
+                return (self.chunkOwner, self.additions.isEmpty ? nil : LiveChunkDriver.Open(start: 0, text: self.additions))
+            },
+            blocked: { [weak self] in
+                guard let self else { return nil }
+                if self.onCut != nil { return "sendCut" }
+                return self.passesHeld()
+            },
+            holdsLanding: { [weak self] in self?.passesHeld() },
+            before: { [weak self] in self?.base ?? "" },
+            clean: { [weak self] raw, start, before, earlier in
+                let clean = self?.cleanChunk, lineID = "\(self?.chunkOwner ?? "")-chunk-\(start)"
+                return { await clean?(lineID, raw, before, earlier) ?? nil }
+            },
+            cleaning: { [weak self] owner, _, mark in
+                guard let self, owner == self.chunkOwner else { return }
+                self.chunkMark = mark
+            },
+            show: { [weak self] owner, _, shown in
+                guard let self, owner == self.chunkOwner else { return }
+                let before = self.text
+                self.chunkMark = nil
+                self.chunkShown = shown.map { ChunkShown(end: $0.end, text: $0.text) }
+                if self.text != before { self.showRevision(from: before, to: self.text) }
+            },
+            log: { [weak self] event, fields in self?.diagnostics?(event, fields) })
     }
 }

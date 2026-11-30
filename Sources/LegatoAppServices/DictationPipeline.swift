@@ -903,7 +903,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         let kept = keepFailedTake ? failedText : nil
         cancelTake()
         partialSeq = nil
-        pipeline = nil; terms = nil; lastWarm = nil
+        pipeline = nil; draftChunkCleanup = nil; terms = nil; lastWarm = nil
         sessionID = UUID().uuidString
         outbox = []; deliveryStates = [:]; fallbacks = []; pending = 0
         nextTakeSequence = 0; takeLines = []; bufferedRecognitionHints = []
@@ -937,7 +937,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         #if DEBUG || LEGATO_INTERNAL
         if let scripted = debugStreamCleaner { lineCleaner = scripted }
         #endif
-        // The iPhone's staged sends are cleaned with the send prompt (#316); the Mac's live sentences keep the line cleanup.
+        // The iPhone's staged sends are cleaned with the send prompt (#316); a host without staged runs and without a draft (tests,
+        // a field without the composer) keeps the line cleanup. The Mac draft's passes have their own (`cleanDraftChunk`).
         let created = DictationCleanupPipeline(cleaner: lineCleaner, vocabulary: terms, style: stagedLive ? .send : .line,
                                                timeout: mode == .live ? liveTimeout : timeout) { [weak self] line in
             await self?.deliver(line)
@@ -1756,6 +1757,24 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         guard DictationCleanupGuard.accepts(raw: text, cleaned: result, style: .send, instructions: instructions) else { throw SentenceCleanupError.invalidText }
         return result
     }
+
+    /// The Mac draft's chunk passes (`MacComposerDraft`, `LiveChunkDriver`): cleaned as the iPhone's are (the send prompt, the
+    /// live timeout, the guard), outside any run, by a cleanup pipeline of their own (the draft has no lines; `earlier`, the
+    /// unit's frozen sentences, and `before` are its context).
+    func cleanDraftChunk(lineID: String, raw: String, before: String, earlier: [String]) async -> DictationCleanedLine {
+        if draftChunkCleanup == nil {
+            var client = cleaner
+            #if DEBUG || LEGATO_INTERNAL
+            if let debugStreamCleaner { client = debugStreamCleaner }
+            #endif
+            let terms = await loadTerms()
+            if draftChunkCleanup == nil {
+                draftChunkCleanup = DictationCleanupPipeline(cleaner: client, vocabulary: terms, style: .send, timeout: liveTimeout) { _ in }
+            }
+        }
+        return await draftChunkCleanup!.cleanAhead(lineID: lineID, sequence: 0, raw: raw, textBefore: before, earlier: earlier)
+    }
+    @ObservationIgnored private var draftChunkCleanup: DictationCleanupPipeline?
 
     func recordDraft(id: UUID, raw: String, text: String, recognitionHints: [String] = []) async throws {
         guard keepsTakes(), !text.isEmpty else { return }
