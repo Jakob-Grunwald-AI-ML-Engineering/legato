@@ -23,7 +23,6 @@ import LegatoSoniox
     private var previewCapture: PreviewCapture?
     /// ASR can still be finishing an earlier instruction when another press begins.
     private var discardedInstructions: [Bool] = []
-    var afterDictationSettled: @MainActor () async -> Void = {}
     var speechMode: SpeechMode { modeSink.target }
     var isFinishingPreviewHold: Bool { previewCapture != nil && modeSink.target == .dictation }
     var previewInstruction: DictationStatus.PreviewInstruction? {
@@ -67,18 +66,6 @@ import LegatoSoniox
                 if discarded { instruction.reset() } else { instruction.end() }
             }
         }
-        if instruction.beforeRun == nil, pipeline != nil {
-            instruction.beforeRun = { [weak self] in await self?.settleBeforeInstruction() }
-        }
-    }
-
-    private func settleBeforeInstruction() async {
-        guard let pipeline else { return }
-        if let finishingDictation { await finishingDictation.value }
-        else { await pipeline.finishLiveRun() }
-        finishingDictation = nil
-        _ = await pipeline.settle(timeout: .seconds(3))
-        await afterDictationSettled()
     }
 
     func beginTake() { modeSink.beginTake() }

@@ -83,7 +83,7 @@ import LegatoKeyboardCore
     private static let log = Logger(subsystem: "de.gruenwald.legato", category: "mac-dictation")
     private static let warmInterval: TimeInterval = 240
 
-    public init(pipeline: DictationPipeline, instruction: InstructionSession? = nil, microphone: any AudioSource, vocabularyURL: URL,
+    public init(pipeline: DictationPipeline, microphone: any AudioSource, vocabularyURL: URL,
                 composer: MacComposerDraft? = nil,
                 sonioxKey: @escaping @MainActor () -> String = { SonioxKey.current() },
                 claudeKey: @escaping @MainActor () -> Bool = { ((try? KeychainKeyStore().apiKey()) ?? nil)?.isEmpty == false },
@@ -92,7 +92,7 @@ import LegatoKeyboardCore
                 settleTimeout: Duration = .seconds(4)) {
         self.pipeline = pipeline; mic = microphone; self.sonioxKey = sonioxKey; self.claudeKey = claudeKey
         self.warmConnection = warmConnection; self.settleTimeout = settleTimeout
-        self.instruction = instruction ?? InstructionSession(vocabularyURL: vocabularyURL)
+        instruction = InstructionSession()
         self.composer = composer
         let sink: any DictationRouteSink = composer.map { $0 as any DictationRouteSink } ?? pipeline
         speechRoute = DictationRouteSession(sink: sink, instruction: self.instruction, sonioxKey: sonioxKey,

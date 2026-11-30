@@ -102,14 +102,12 @@ import OSLog
         CleanupSettings().migrate()
         meetings = MeetingController(root: Self.meetingsRoot(in: root), vocabularyURL: vocabularyURL)
         let pipeline: DictationPipeline
-        let instruction: InstructionSession
         #if LEGATO_INTERNAL
         let offlineFixture = UserDefaults.standard.bool(forKey: "LegatoOfflineFixture")
         if offlineFixture {
             pipeline = DictationPipeline(recentTakes: recentTakes,
                 history: history, cleaner: DebugStreamingCleaner(chunkMilliseconds: 0),
                 groupsLiveHistory: true)
-            instruction = InstructionSession(runner: MacOfflineInstructionRunner(), history: history)
         } else {
             #if DEBUG && canImport(llama)
             // Debug builds with the local llama.cpp opt-in: "Local (pilot)" beside the Claude models (Apps/Shared/LocalCleanup).
@@ -119,13 +117,11 @@ import OSLog
             #else
             pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true)
             #endif
-            instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
         }
         #else
         pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true)
-        instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
         #endif
-        dictation = MacDictationSession(pipeline: pipeline, instruction: instruction,
+        dictation = MacDictationSession(pipeline: pipeline,
             microphone: AutomaticInputSource(preference: { MicrophonePreference.dictation() }),
             vocabularyURL: vocabularyURL, composer: MacComposerDraft(styleDiagnostics: styleLog))
         dictation.onPrepare = { [weak self] in
@@ -299,9 +295,6 @@ import OSLog
             magicTask = nil
         }
     }
-    func instructionAction(_ action: InstructionIntent.Action) {
-        dictation.instruction.handle(.init(action: action, instructionID: dictation.instruction.strip.instructionID))
-    }
     private func microphoneReady() -> Bool {
         if MacDictationSession.offlineFixture { return true }
         switch permissions.mic {
@@ -403,12 +396,6 @@ import OSLog
             magicGesture.spoil { self.dispatch($0) }
             perform(action)
             return
-        }
-        if event.kind == .keyDown {
-            let shortcut = sample.isCaptured || settings.hotkey?.triggerEvent(for: event) == .pressed || settings.dictationHotkey?.triggerEvent(for: event) == .pressed
-            if !shortcut {
-                if dictation.instruction.strip.phase == .result || dictation.instruction.strip.phase == .undone { instructionAction(.accept) }
-            }
         }
         if let trigger = settings.hotkey?.triggerEvent(for: event) {
             magicGesture.feed(trigger, at: sample.time, mode: .hold) { [weak self] in self?.dispatch($0) }

@@ -57,8 +57,7 @@ final class AppController {
                                           liveSend: { DictationSendSetting.liveSend(in: AppGroup.defaults) },
                                           pauseSends: { DictationSendSetting.pauseSends(in: AppGroup.defaults) },
                                           groupsLiveHistory: true, stagedLive: true)
-            keyboardSession = KeyboardSession.offlineFixture(microphone: microphone, sink: dictation,
-                                                             instruction: InstructionSession(runner: IOSOfflineInstructionRunner(), history: history))
+            keyboardSession = KeyboardSession.offlineFixture(microphone: microphone, sink: dictation)
         } else {
             #if DEBUG && canImport(llama)
             // Debug device builds with the local llama.cpp opt-in: "Local (pilot)" beside Haiku and Sonnet.
@@ -71,21 +70,14 @@ final class AppController {
                                           recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
                                           groupsLiveHistory: true, stagedLive: true)
             #endif
-            keyboardSession = KeyboardSession(microphone: microphone, sink: dictation,
-                                              instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history,
-                                                                           cleanupDefaults: AppGroup.defaults))
+            keyboardSession = KeyboardSession(microphone: microphone, sink: dictation)
         }
         dictation.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
         #else
         dictation = DictationPipeline(vocabularyURL: root.appending(path: "vocabulary.json"),
                                       recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
                                       groupsLiveHistory: true, stagedLive: true)
-        keyboardSession = KeyboardSession(microphone: microphone, sink: dictation,
-                                          instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history,
-                                                                           cleanupDefaults: AppGroup.defaults))
-        #endif
-        #if LEGATO_INTERNAL
-        keyboardSession.instruction.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
+        keyboardSession = KeyboardSession(microphone: microphone, sink: dictation)
         #endif
         CleanupSettings(models: AppGroup.defaults).migrate()
         holdActivity = HoldActivityPresenter(microphone: microphone, keyboard: keyboardSession)

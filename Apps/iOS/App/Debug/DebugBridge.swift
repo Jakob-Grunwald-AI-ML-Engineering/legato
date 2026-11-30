@@ -134,23 +134,10 @@ import UIKit
         harness.register("keyboard-state") { _ in AppController.shared.keyboardSession.diagnostics }
         harness.register("dictation-state") { _ in AppController.shared.dictation.takeState }
         // Instruction mode without the magic key: the toggle as the keyboard would set it (`off`, `latched`, `held`).
-        // Speech then comes from `dictation-debug-replay` (an instruction fixture) or `dictation-debug-line`; `off` runs it.
+        // Speech then comes from `dictation-debug-replay` or `dictation-debug-line`; the iPhone collects it and drops it at `off`.
         harness.register("instruction-mode") { command in
             guard command.args.count == 1, let toggle = MagicToggle(rawValue: command.args[0]) else { throw Usage.invalid }
             try AppController.shared.keyboardSession.debugMagic(toggle)
-            return instructionState()
-        }
-        // A typed instruction runs as a spoken one would (begin, words, end): `instruction-debug <text>`.
-        harness.register("instruction-debug") { command in
-            guard !command.args.isEmpty else { throw Usage.invalid }
-            AppController.shared.keyboardSession.instruction.debugInstruction(command.args.joined(separator: " "))
-            return instructionState()
-        }
-        // The strip's taps: `run`, `undo`, `accept`, `dismiss`.
-        harness.register("instruction-intent") { command in
-            guard command.args.count == 1, let action = InstructionIntent.Action(rawValue: command.args[0]) else { throw Usage.invalid }
-            let session = AppController.shared.keyboardSession
-            session.handle(InstructionIntent(action: action, instructionID: session.instruction.strip.instructionID))
             return instructionState()
         }
         harness.register("instruction-state") { _ in instructionState() }

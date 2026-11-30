@@ -92,30 +92,28 @@ import LegatoVocabulary
     #endif
     private static let log = Logger(subsystem: "de.gruenwald.legato", category: "keyboard-session")
 
-    public convenience init(microphone: MicrophoneHost, sink: any DictationRouteSink = DiscardingDictationSink(), instruction: InstructionSession? = nil) {
-        self.init(microphone: microphone, sink: sink, instruction: instruction ?? InstructionSession(vocabularyURL: microphone.vocabularyURL),
+    public convenience init(microphone: MicrophoneHost, sink: any DictationRouteSink = DiscardingDictationSink()) {
+        self.init(microphone: microphone, sink: sink,
                   sonioxKey: { SonioxKey.current() },
                   makeSocket: { URLSessionSonioxSocket() }, warmConnection: { await Self.warmClaudeConnection() })
     }
     #if DEBUG || LEGATO_INTERNAL
-    /// Native keyboard acceptance with synthetic speech and an injected instruction runner. Neither provider can connect.
-    public static func offlineFixture(microphone: MicrophoneHost, sink: any DictationRouteSink, instruction: InstructionSession) -> KeyboardSession {
-        KeyboardSession(microphone: microphone, sink: sink, instruction: instruction, sonioxKey: { "" },
+    /// Native keyboard acceptance with synthetic speech. Neither provider can connect.
+    public static func offlineFixture(microphone: MicrophoneHost, sink: any DictationRouteSink) -> KeyboardSession {
+        KeyboardSession(microphone: microphone, sink: sink, sonioxKey: { "" },
                         makeSocket: { OfflineKeyboardSocket() }, warmConnection: {})
     }
     #endif
 
-    init(microphone: MicrophoneHost, sink: any DictationRouteSink, instruction: InstructionSession? = nil, sonioxKey: @escaping @MainActor () -> String,
+    init(microphone: MicrophoneHost, sink: any DictationRouteSink, sonioxKey: @escaping @MainActor () -> String,
          makeSocket: @escaping @Sendable () -> any SonioxSocket, warmConnection: @escaping @Sendable () async -> Void,
          now: @escaping @MainActor () -> Double = { ProcessInfo.processInfo.systemUptime },
          holdSleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.microphone = microphone; self.sink = sink; self.sonioxKey = sonioxKey; self.makeSocket = makeSocket
         self.warmConnection = warmConnection; self.now = now; self.holdSleep = holdSleep
-        self.instruction = instruction ?? InstructionSession(runner: InstructionRunner(client: MessagesStream(keyStore: KeychainKeyStore()), model: { .haiku }))
+        instruction = InstructionSession()
         speechRoute = DictationRouteSession(sink: sink, instruction: self.instruction, sonioxKey: sonioxKey,
                                            makeSocket: makeSocket, vocabularyURL: microphone.vocabularyURL, now: now)
-        // The keyboard's field link needs time to observe the settled run before Magic reads it.
-        speechRoute.afterDictationSettled = { try? await Task.sleep(for: .milliseconds(150)) }
         dictation.onTail = { [weak self] text in self?.observeTail(text, route: .dictation) }
         dictation.onNotice = { [weak self] text in
             guard let self else { return }
@@ -472,9 +470,6 @@ import LegatoVocabulary
         let cut = gate.route == .dictation || dictation.hasActiveTake || dictation.isReplaying
         speechRoute.setMagic(toggle.isOn, cut: cut)
     }
-
-    /// A tap on the instruction strip.
-    public func handle(_ intent: InstructionIntent) { instruction.handle(intent) }
 
     // MARK: Dictation route
 

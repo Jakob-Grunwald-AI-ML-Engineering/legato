@@ -17,8 +17,8 @@ controls=(DebugBridge DebugOverlayView session-probe debug-bridge 'enum SessionP
 files=(Debug/DebugBridge.swift Debug/DebugOverlay.swift Debug/DebugBridge.swift Debug/DebugBridge.swift Internal/SessionProbe.swift Internal/SessionProbe.swift)
 if [ "$platform" = ios ]; then
   controls[2]=dictation-debug-line
-  controls[4]=IOSOfflineInstructionRunner
-  files[4]=Debug/IOSOfflineInstructionRunner.swift
+  controls[4]=LegatoOfflineFixture
+  files[4]=AppController.swift
   controls[5]=LegatoOfflineFixture
   files[5]=AppController.swift
   needles+=(MeetingFixtures offline-fixture meetings-real-microphone)
@@ -36,15 +36,15 @@ if [ "$platform" = ios ]; then
 fi
 if [ "$platform" = mac ]; then
   # Mac retired the dedicated composer and its probe. Keep scanning the old leak strings,
-  # but validate controls against the field Magic fixture that replaced that source.
+  # but validate controls against the offline fixture that replaced that source.
   controls[2]=magic-toggle
-  controls[4]=MacOfflineInstructionRunner
-  files[4]=Debug/MacOfflineInstructionRunner.swift
+  controls[4]=LegatoOfflineFixture
+  files[4]=MacAppController.swift
   controls[5]=LegatoDataRoot
   files[5]=MacAppController.swift
-  needles+=(MacOfflineInstructionRunner LegatoDataRoot LegatoOfflineFixture)
-  controls+=(MacOfflineInstructionRunner LegatoDataRoot LegatoOfflineFixture)
-  files+=(Debug/MacOfflineInstructionRunner.swift MacAppController.swift MacAppController.swift)
+  needles+=(LegatoDataRoot LegatoOfflineFixture)
+  controls+=(LegatoDataRoot LegatoOfflineFixture)
+  files+=(MacAppController.swift MacAppController.swift)
   needles+=(LEGATO_MAC_ROOT LegatoMeetingsDropSonioxAfter LegatoMeetingsNoSonioxKey LegatoMeetingsNoClaudeKey)
   controls+=(LEGATO_MAC_ROOT LegatoMeetingsDropSonioxAfter LegatoMeetingsNoSonioxKey LegatoMeetingsNoClaudeKey)
   files+=(Debug/DebugBridge.swift Debug/MeetingsFaults.swift Debug/MeetingsFaults.swift Debug/MeetingsFaults.swift)
