@@ -429,7 +429,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
 
     /// The mic key's Stop. A staged run with words waiting does not end, in either send mode (tap or chunk): nothing is sent,
     /// the words stay in the preview (chunk mode: cleaned, by a pass over the words no pass saw) and the next `beginTake()`
-    /// continues the same run; only the preview's gestures send. Any other take ends as `finishTake()` does: the "Pause sends
+    /// continues the same run; only the preview's gestures send. Any other take ends as `finishTake()` does: the "Stop sends
     /// to field" setting is on (`DictationSendSetting.pauseSends`), nothing pending, a held run, another mode.
     public func pauseTake() async { await pause(hiding: false) }
 

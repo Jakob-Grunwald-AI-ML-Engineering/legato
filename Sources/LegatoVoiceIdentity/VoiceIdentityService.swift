@@ -7,10 +7,10 @@ public enum VoiceIdentityError: LocalizedError, Sendable {
     case setupRequired, modelUpdated, invalidEnrollment, invalidModel, corruptDownload
     public var errorDescription: String? {
         switch self {
-        case .setupRequired: "Set up your voice in Settings, or turn Reduce background voices off before dictating."
-        case .modelUpdated: "The voice model was updated. Update your voice in Settings, or turn Reduce background voices off."
+        case .setupRequired: "Set up your voice in Settings, or turn Background voices off before dictating."
+        case .modelUpdated: "The voice model was updated. Update your voice in Settings, or turn Background voices off."
         case .invalidEnrollment: "Too little speech was heard. Read the sentences aloud clearly, then try again."
-        case .invalidModel: "The voice model could not run. Record your voice again in Settings, or turn Reduce background voices off."
+        case .invalidModel: "The voice model could not run. Record your voice again in Settings, or turn Background voices off."
         case .corruptDownload: "The voice model download failed verification. Try again."
         }
     }

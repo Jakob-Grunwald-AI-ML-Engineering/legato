@@ -87,15 +87,15 @@ private struct DictationSettingsPage: View {
     var body: some View {
         Form {
             Section {
-                Picker("Send to field", selection: $liveSend) {
-                    Text("When I tap").tag(DictationSendSetting.LiveSend.manual.rawValue)
+                Picker(SettingsCopy.sendToField, selection: $liveSend) {
+                    Text(SettingsCopy.whenITap).tag(DictationSendSetting.LiveSend.manual.rawValue)
                     Text(SettingsCopy.cleanAsISpeak).tag(DictationSendSetting.LiveSend.sentence.rawValue)
                 }.accessibilityIdentifier("settings.liveSend")
-            } footer: { Text(SettingsCopy.cleanAsISpeakCaption) }
+            } footer: { Text(SettingsCopy.sendToFieldCaption(DictationSendSetting.LiveSend(rawValue: liveSend) ?? DictationSendSetting.defaultLiveSend)) }
             Section {
-                Toggle("Pause sends to field", isOn: $pauseSends)
+                Toggle(SettingsCopy.stopSends, isOn: $pauseSends)
                     .accessibilityIdentifier("settings.pauseSends")
-            } footer: { Text("Stop sends your words instead of keeping them in the preview.") }
+            } footer: { Text(SettingsCopy.stopSendsCaption) }
             Section {
                 Picker(SettingsCopy.cleanupModel, selection: $cleanupModel) {
                     ForEach(ModelChoice.cleanupChoices, id: \.settingValue) { Text($0.displayName).tag($0.settingValue) }
@@ -391,7 +391,9 @@ private struct PersonalInstructionsView: View {
             } footer: { Text(SettingsCopy.personalInstructionsCaption) }
         }
         .navigationTitle(SettingsCopy.personalInstructions).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { focused = false } } }
+        // In the navigation bar, not a keyboard toolbar: that one sat over the tab bar.
+        .toolbar { if focused { ToolbarItem(placement: .confirmationAction) { Button("Done") { focused = false } } } }
+        .scrollDismissesKeyboard(.interactively)
     }
 }
 

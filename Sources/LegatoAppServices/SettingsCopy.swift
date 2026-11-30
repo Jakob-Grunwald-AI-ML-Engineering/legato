@@ -10,14 +10,38 @@ public enum SettingsCopy {
         public static let dictationSubtitle = "How your words are cleaned and sent."
         public static let voice = "Voice"
         public static let keys = "API Keys"
-        public static let keysSubtitle = "Claude cleans your words. Soniox transcribes your voice."
+        public static let keysSubtitle = "Claude cleans, Soniox transcribes."
     }
+
+    /// The Mac's setup row for both keys.
+    public static let keysSetup = "Cleanup & transcription"
 
     // MARK: Dictation
 
+    /// The iPhone's choice of how the preview is cleaned and sent (`DictationSendSetting.LiveSend`); its two options read as a pair.
+    public static let sendToField = "Send to field"
+    public static let whenITap = "When I tap"
     /// "Clean as I speak" (`DictationSendSetting.LiveSend.sentence`): the Mac draft's toggle, the iPhone's Send to field choice.
     public static let cleanAsISpeak = "Clean as I speak"
-    public static let cleanAsISpeakCaption = "Tidies your words as you pause. Nothing is sent until you choose."
+    /// The caption of the selected "Send to field" option (iPhone).
+    public static func sendToFieldCaption(_ send: DictationSendSetting.LiveSend) -> String {
+        switch send {
+        case .manual: "Words stay raw until a tap cleans and sends them."
+        case .sentence: "Cleans as you speak; sends when you choose."
+        }
+    }
+    /// The caption of the Mac's "Clean as I speak", on or off.
+    public static func macCleanAsISpeakCaption(on: Bool) -> String {
+        on ? "Cleans the draft as you speak; Insert sends it." : "The draft stays raw until Magic cleans it."
+    }
+    /// The Mac overview's line, as the setting stands.
+    public static func macOverview(cleansAsYouSpeak: Bool) -> String {
+        "Dictate into a draft beside the cursor" + (cleansAsYouSpeak ? "; it is cleaned as you speak." : ".")
+            + " Magic revises the whole draft, Insert puts it in."
+    }
+    /// `DictationSendSetting.pauseSendsKey`: what the mic key's Stop does with the words in the preview (iPhone).
+    public static let stopSends = "Stop sends to field"
+    public static let stopSendsCaption = "Stop puts your words in the field instead of keeping them in the preview."
     public static let cleanupModel = "Cleanup model"
     public static let cleanupModelCaption = "Cleans as you speak, on Magic or a tap, and follows your spoken instructions."
     public static let localPilot = "Local (pilot)"

@@ -517,7 +517,7 @@ private final class HeldCleaner: SentenceCleaning {
         #expect(!logged.has("live2.run.end") && !logged.has("live2.run.drop"), "The take is neither ended nor dropped")
     }
 
-    /// Manual send with "Pause sends to field" off pauses at the Stop; chunk mode with it on ends the take.
+    /// Manual send with "Stop sends to field" off pauses at the Stop; chunk mode with it on ends the take.
     @Test(arguments: [true, false]) func aStopBeforeTheHideStillDecidesTheTake(manual: Bool) async throws {
         let (pipeline, keyboard) = try await session(HeldCleaner(), manual: manual, pauseSends: !manual)
         try await keyboard.debugDictationLine("bring the laptop")
@@ -530,7 +530,7 @@ private final class HeldCleaner: SentenceCleaning {
             #expect(pipeline.isPaused && pipeline.liveRun?.runID == runID)
             #expect(!logged.has("live2.run.end"))
         } else {
-            // Pause sends to field: Stop ended it; its units stay published for the keyboard to type when it comes back.
+            // Stop sends to field: Stop ended it; its units stay published for the keyboard to type when it comes back.
             try await cleanedHistory("Bring the laptop")
             try await until { self.logged.has("live2.run.end") }
             #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.complete == true)
@@ -558,7 +558,7 @@ private final class HeldCleaner: SentenceCleaning {
     }
 
     /// Tap mode and "Clean as I speak, send when I tap": a take ending with the keyboard there (a replay's end, the bridge's
-    /// stop) never puts words in the field while "Pause sends to field" is off. They stay in the preview, the run pauses, and
+    /// stop) never puts words in the field while "Stop sends to field" is off. They stay in the preview, the run pauses, and
     /// nothing in it is ready for the keyboard to type.
     enum TakeEnd: CaseIterable { case replay, stop }
     @Test(arguments: [true, false], TakeEnd.allCases) func aTakeEndingNeverSendsToTheFieldWhilePauseSendsIsOff(manual: Bool, end: TakeEnd) async throws {

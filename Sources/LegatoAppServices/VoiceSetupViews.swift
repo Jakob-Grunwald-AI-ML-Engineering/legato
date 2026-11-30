@@ -11,7 +11,8 @@ public enum VoiceSetupCopy {
     private static let settingReading = Int(VoiceReadingScript.settingReadingSeconds)
     private static let quiet = Int(VoiceReadingScript.quietSeconds)
 
-    public static let toggle = "Reduce background voices (experimental)"
+    /// The option has the name the Settings list shows.
+    public static let toggle = SettingsCopy.backgroundVoices
     public static let setupButton = "Set up your voice"
     public static let notSetUp = "Set up your voice once: alone in a quiet room, read a few sentences aloud for about a minute."
     public static let saved = "Your voice is saved on this device."
@@ -20,11 +21,11 @@ public enum VoiceSetupCopy {
         needsUpdate ? nil : hasProfile ? saved : notSetUp
     }
     public static let setUpFirst = "Set up your voice first."
-    /// Under the option; the model download is mentioned only before the first setup, which downloads it.
+    /// Under the option, one line each: what it does, the model download (only before the first setup, which downloads it) and
+    /// where the voice goes.
     public static func about(hasProfile: Bool) -> String {
-        "Quietly reduces background voices while prioritizing your speech, without holding text back. Experimental: other voices may still get through."
-            + (hasProfile ? "" : " First setup downloads a model.")
-            + " While you record your voice, your reading goes to Soniox so Legato can follow along, as in dictation. Only your voice is saved locally; recordings are kept only if you keep them for testing. Changes apply to the next take. Meetings keep every speaker."
+        SettingsCopy.backgroundVoicesCaption + (hasProfile ? "" : " First setup downloads a model.")
+            + "\nSetup reads along with Soniox; only your voice is saved, on this device."
     }
     public static let settingsHeader = "Settings"
     public static var settingsAbout: String {
@@ -59,14 +60,14 @@ public enum VoiceSetupCopy {
         let names = dropped.map { "\($0.situationName) (\($0.route.displayName))" }
         guard !names.isEmpty else { return "Your voice is updated." }
         guard remaining > 0 else {
-            return "No recordings were kept to update your voice from, so Reduce background voices is off. Record \(list(names)) again."
+            return "No recordings were kept to update your voice from, so Background voices is off. Record \(list(names)) again."
         }
         return "Your voice is updated. Record \(list(names)) again: no recording was kept for \(names.count == 1 ? "it" : "them")."
     }
     public static func updateFailed(_ error: any Error) -> String { "Your voice could not be updated. \(error.localizedDescription)" }
     public static let deleteVoice = "Delete voice"
-    public static let deleteVoiceAbout = "Deletes your voice, every setting recording and kept recording, and turns Reduce background voices off."
-    public static let deleted = "Your voice and its recordings are deleted. Reduce background voices is off."
+    public static let deleteVoiceAbout = "Deletes your voice, every setting recording and kept recording, and turns Background voices off."
+    public static let deleted = "Your voice and its recordings are deleted. Background voices is off."
     public static func recordButton(_ row: VoiceSituationRow) -> String { row.isRecorded ? "Record again" : "Record" }
     public static func recordingTitle(_ entry: VoiceRecordingStore.Entry) -> String {
         "\(entry.sidecar.title) · \(entry.sidecar.route.displayName)"
@@ -115,7 +116,7 @@ public enum VoiceSetupCopy {
     public static let startingMicrophone = "Starting the microphone…"
     public static func saving(firstSetup: Bool, name: String) -> String { firstSetup ? "Saving your voice…" : "Saving \(name)…" }
     public static func recorded(firstSetup: Bool, name: String, route: String) -> String {
-        firstSetup ? "Your voice is set up and Reduce background voices is on. Record the places where you often dictate to help it further."
+        firstSetup ? "Your voice is set up and Background voices is on. Record the places where you often dictate to help it further."
             : "Saved \(name) with \(route)."
     }
     /// Before saving a setting whose voice is unlike the saved one.
@@ -153,7 +154,7 @@ public enum VoiceSetupCopy {
 }
 
 extension VoiceEnrollmentController {
-    /// The Reduce background voices toggle: on only with a saved voice. Before setup, a tap explains why it stays off.
+    /// The Background voices toggle: on only with a saved voice. Before setup, a tap explains why it stays off.
     public func optionBinding(_ stored: Binding<Bool>) -> Binding<Bool> {
         Binding(get: { stored.wrappedValue && self.hasProfile }, set: { on in
             guard self.hasProfile else { self.explainSetupFirst(); return }

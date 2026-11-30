@@ -1014,7 +1014,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    /// "Pause sends to field" on: Stop ends the take and delivers what is left, in tap mode and in chunk mode.
+    /// "Stop sends to field" on: Stop ends the take and delivers what is left, in tap mode and in chunk mode.
     @Test(arguments: [true, false]) func withPauseSendsAStopEndsTheTakeAndDelivers(manual: Bool) async throws {
         let cleaner = Punct()
         let pipeline = manual ? self.manual(cleaner, pauseSends: true) : chunked(cleaner, pauseSends: true)
@@ -1027,7 +1027,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    /// Chunk mode, "Pause sends to field" off (the default): Stop pauses like tap mode. Nothing goes to the field, a pass over
+    /// Chunk mode, "Stop sends to field" off (the default): Stop pauses like tap mode. Nothing goes to the field, a pass over
     /// the words no pass saw shows them cleaned in the preview, and the next start continues the same run.
     @Test func aChunkModeStopPausesKeepsTheCleanedPreviewAndTheNextStartContinues() async throws {
         let cleaner = Punct()

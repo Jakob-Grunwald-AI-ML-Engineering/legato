@@ -44,6 +44,10 @@ struct SettingsView: View {
     @Environment(MacAppController.self) private var controller
     @AppStorage(ComposerWritingSettings.promptKey) private var personalPrompt = ""
     @AppStorage(DictationSendSetting.liveSendKey) private var liveSend = DictationSendSetting.macDefaultLiveSend.rawValue
+    /// The stored value read as `DictationSendSetting.macCleansAsYouSpeak` reads it.
+    private var cleansAsYouSpeak: Bool {
+        (DictationSendSetting.LiveSend(rawValue: liveSend) ?? DictationSendSetting.macDefaultLiveSend) == .sentence
+    }
     @AppStorage(DictationSendSetting.cleanupModelKey) private var cleanupModel = DictationSendSetting.defaultCleanupModel.settingValue
     #if DEBUG && canImport(llama)
     @AppStorage(LocalPilotSetting.quantKey) private var localQuant = LocalCleanupQuant.default.rawValue
@@ -106,7 +110,7 @@ struct SettingsView: View {
                     Image(systemName: "waveform.circle.fill").font(.system(size: 38)).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Speak. Shape. Send.").font(.title2.weight(.semibold))
-                        Text("Dictate into a draft beside the cursor; it is cleaned as you speak. Magic revises the whole draft, Insert puts it in.")
+                        Text(SettingsCopy.macOverview(cleansAsYouSpeak: cleansAsYouSpeak))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -114,7 +118,7 @@ struct SettingsView: View {
             card {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("SETUP").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    readiness("Writing & transcription", detail: SettingsCopy.Page.keysSubtitle, ready: claudeSaved && sonioxSaved, action: "Manage keys") { page = .keys }
+                    readiness(SettingsCopy.keysSetup, detail: SettingsCopy.Page.keysSubtitle, ready: claudeSaved && sonioxSaved, action: "Manage keys") { page = .keys }
                     Divider()
                     readiness("Global shortcuts", detail: "Magic \(controller.settings.hotkey?.displayName ?? "not set"), dictation \(controller.settings.dictationHotkey?.displayName ?? "not set").", ready: controller.settings.hotkey != nil && controller.settings.dictationHotkey != nil, action: "Edit shortcuts") { page = .shortcut }
                 }
@@ -127,10 +131,10 @@ struct SettingsView: View {
             card {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(SettingsCopy.cleanAsISpeak, isOn: Binding(
-                        get: { liveSend == DictationSendSetting.LiveSend.sentence.rawValue },
+                        get: { cleansAsYouSpeak },
                         set: { liveSend = ($0 ? DictationSendSetting.LiveSend.sentence : .manual).rawValue }))
                         .font(.headline).accessibilityIdentifier("settings.cleanAsISpeak")
-                    Text(SettingsCopy.cleanAsISpeakCaption).font(.callout).foregroundStyle(.secondary)
+                    Text(SettingsCopy.macCleanAsISpeakCaption(on: cleansAsYouSpeak)).font(.callout).foregroundStyle(.secondary)
                 }
             }
             card {
@@ -316,7 +320,7 @@ struct SettingsView: View {
     }
 }
 
-/// Settings → Voice: Reduce background voices, the guided setup, recorded settings and kept recordings. Its own view,
+/// Settings → Voice: Background voices, the guided setup, recorded settings and kept recordings. Its own view,
 /// so recording progress and list changes redraw only this section, never the whole settings window.
 private struct VoiceSettingsSection: View {
     @Environment(MacAppController.self) private var controller
@@ -333,9 +337,8 @@ private struct VoiceSettingsSection: View {
         VStack(alignment: .leading, spacing: 20) {
             SettingsCard {
                 VStack(alignment: .leading, spacing: 14) {
-                    Label(SettingsCopy.backgroundVoices, systemImage: "person.wave.2").font(.headline)
                     Toggle(VoiceSetupCopy.toggle, isOn: enrollment.optionBinding($onlyMyVoice))
-                        .disabled(enrollment.isBusy)
+                        .font(.headline).disabled(enrollment.isBusy)
                         .accessibilityIdentifier("settings.onlyMyVoice")
                     if let status = VoiceSetupCopy.status(hasProfile: enrollment.hasProfile, needsUpdate: enrollment.needsUpdate) {
                         Text(status).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
