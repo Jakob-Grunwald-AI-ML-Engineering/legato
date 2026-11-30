@@ -378,21 +378,72 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    /// A pass still running at the tap whose whole pass fails: the draft takes that pass when it cleans.
-    @Test func chunkModeATapWhoseWholePassFailsTakesAPassStillRunning() async throws {
+    /// Nothing in chunk mode is applied later from a pass the preview did not show: a pass still running at the tap is dropped
+    /// when it lands, and should the tap's whole pass fail, the draft is exactly what the preview showed.
+    @Test func chunkModeATapNeverRevealsAPassThePreviewDidNotShow() async throws {
         let cleaner = Stepped()
         let pipeline = chunked(cleaner, longPause: .seconds(3600))
+        var dropped: [String] = []
+        pipeline.diagnostics = { event, fields in if event == "live2.chunk.dropped" { dropped.append(fields["reason"] as? String ?? "") } }
         pipeline.beginTake()
-        await pipeline.receive(line(0, "we leave at five and bring the charts."))
+        await pipeline.receive(line(0, "we leave at five. then bring the charts."))
         try await until { cleaner.calls == 1 }
+        let displayed = try shown(pipeline)
+        #expect(displayed == "we leave at five. then bring the charts.", "The pass is still running: the preview shows the raw words")
         await pipeline.sendNow(editPreview: true)
         try await until { cleaner.calls == 2 }
-        // The whole pass (call 1) is held back past the timeout; the running pass (call 0) then lands.
-        try await Task.sleep(for: .milliseconds(800))
+        // The whole pass (call 1) is held back past the timeout; the draft does not wait for the running pass (call 0).
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. then bring the charts.", "What the preview showed")
+        cleaner.release()
+        try await until { !dropped.isEmpty }
+        #expect(dropped == ["superseded"] || dropped == ["unitClosed"])
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. then bring the charts.", "The late pass changes nothing")
+        cleaner.release()
+        await pipeline.reset()
+    }
+
+    /// A pass that lands while words keep arriving shows its cleaned part at once, the words said meanwhile raw after it; it
+    /// waits neither for the next pass nor for a tap.
+    @Test func chunkModeAPassLandingWhileWordsArriveShowsAtOnce() async throws {
+        let cleaner = Stepped()
+        let pipeline = chunked(cleaner, longPause: .seconds(3600))
+        var dropped = 0
+        pipeline.diagnostics = { event, _ in if event == "live2.chunk.dropped" { dropped += 1 } }
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. then bring the charts."))
+        try await until { cleaner.calls == 1 }
+        await pipeline.receive(line(1, "and fuel for"))
+        await pipeline.receive(line(2, "two days"))
+        cleaner.release()
+        try await until { (try? self.shown(pipeline)) == "We leave at five. Then bring the charts. and fuel for two days" }
+        #expect(cleaner.count == 1, "Shown before any later pass")
+        #expect(dropped == 0)
+        // The tap's whole pass (and any follow-up) cleans on; the tap starts from what the preview showed.
+        cleaner.release(); cleaner.release()
+        await pipeline.sendNow(editPreview: true)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        await pipeline.reset()
+    }
+
+    /// A pass landing while a tap's cut still waits for the recognizer shows at once, and the tap starts from it.
+    @Test func chunkModeAPassLandingDuringATapsCutShows() async throws {
+        let cleaner = Stepped()
+        let pipeline = chunked(cleaner, longPause: .seconds(3600))
+        pipeline.cutRecognizer = { true }
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. then bring the charts."))
+        try await until { cleaner.calls == 1 }
+        let tap = Task { await pipeline.sendNow(editPreview: true) }
+        try await Task.sleep(for: .milliseconds(20))
+        cleaner.release()
+        try await until { (try? self.shown(pipeline)) == "We leave at five. Then bring the charts." }
+        pipeline.boundary("finalize")
+        await tap.value
+        try await until { cleaner.calls == 2 }
         cleaner.release()
         try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
-        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five and bring the charts.")
-        cleaner.release()
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Then bring the charts.")
         await pipeline.reset()
     }
 
