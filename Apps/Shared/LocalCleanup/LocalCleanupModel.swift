@@ -40,10 +40,15 @@ enum LocalCleanupHost {
 /// The two GGUF bases to switch between (Settings → Dictation, below the cleanup model).
 enum LocalCleanupQuant: String, CaseIterable, Sendable {
     case q6k, q5km
-    /// Q6_K keeps the adapter's quality gain best but its takes run past the take timeout; Q5_K_M stays within about
-    /// 1.5 points of it (Mac term recall) at about 200 MB less and faster takes. Q4_K_M and Q4_0 were quicker still but
-    /// lost 4–5 points on takes.
+    /// iPhone (CPU): Q6_K keeps the adapter's quality gain best but its takes run past the take timeout; Q5_K_M stays
+    /// within about 1.5 points of it (Mac term recall) at about 200 MB less and faster takes. Q4_K_M and Q4_0 were quicker
+    /// still but lost 4–5 points on takes. Mac (Metal): Q6_K, as fast as Q5_K_M per section and 1.2 points more term recall
+    /// for about 280 MB more resident memory (docs/research/local-cleanup.md).
+    #if os(iOS)
     static let `default` = LocalCleanupQuant.q5km
+    #else
+    static let `default` = LocalCleanupQuant.q6k
+    #endif
     var fileName: String {
         switch self { case .q6k: "model-q6k.gguf"; case .q5km: "model-q5km.gguf" }
     }

@@ -88,8 +88,10 @@ ln -sf "$MODELS_DIR/gguf/gemma-4-e2b-it/gemma-4-e2b-it-Q6_K.gguf" "$dir/model-q6
 ln -sf <path to the adapter GGUF> "$dir/lora.gguf"
 ```
 
-Then pick "Local (pilot)" in the Mac's dictation settings. The settings live in the Mac app's standard defaults
+Then pick "Local (pilot)" in the Mac's dictation settings; Q6_K is the Mac's default base (Q5_K_M on the iPhone). The settings live in the Mac app's standard defaults
 (`dictation.cleanupModel = local`, `dictation.localCleanupQuant`, the `dictation.localCleanup.*` switches; for example
 `defaults write de.gruenwald.legato.mac dictation.localCleanup.gpuLayers -int 0` runs on the CPU only). Every layer runs on
 Metal by default; the model loads when dictation warms up or a call needs it, unloads 5 minutes after the last call or
 under memory pressure. Logs (numbers only): `~/Library/Caches/Legato/local-cleanup-calls.jsonl` and `llama.log`.
+`LEGATO_LOCAL_CLEANUP_ROOT=/abs/dir` (environment) makes a headless process read `gguf/` there and log to its `logs/`,
+leaving the app's data alone.

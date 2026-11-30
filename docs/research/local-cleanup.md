@@ -16,6 +16,21 @@ The tuned student (Gemma 4 E2B + the n1000 LoRA) on an iPhone 17 (A19), in the k
 - **Context** (2026-11-30). Sections now carry a short continuous context, though the adapter was trained without one (`DictationSections.Context`: the last 2 sentences before the section, chunk passes' frozen sentences included, and at most 200 characters of text before it). On the Mac (llama.cpp b12843 `llama-server`, Metal, Q5_K_M + n1000 adapter, background priority, 48 fixtures, each text's sections chained), term recall is 73.8 % / 73.8 % with context against 74.2 % / 74.2 % without it (183 against 184 of 248 terms), with 53 must-not violations against 51. Six of 214 sections fell back to raw words through the guard, which also rejects a result that repeats its context, and no landed text repeated a sentence. The context costs 36 prompt tokens per section call (528 against 492, 436 of them from the cache in both runs). The Mac shows no time cost (mean 940 ms per call in both runs). It is on by default; `local-cleanup-config context=0` turns it off.
 - **Chunk mode** ("Clean as I speak, send when I tap") hides the latency behind speech: a pass cleans the open words once 8 new final words came with an admitted pause or a sentence end, after 20 new final words alone, or after a 2 s pause over any new words (`LiveChunking`; all three are guesses to tune), over a window of about 40 raw words that overlaps the previous pass. A sentence two passes agree on freezes and is not cleaned again. The preview shows the cleaned text; nothing goes to the field without a gesture, and a swipe right inserts exactly what the preview shows. Soniox endpoints come within 1 s (`max_endpoint_delay_ms`), so pauses start passes sooner.
 
+## Mac pilot: the same engine on Metal (2026-11-30)
+
+The iPhone's engine and router (`Apps/Shared/LocalCleanup/`) run in the Mac's Debug opt-in build ([setup](../../scripts/dev/local-llama.md)) with every layer on Metal. Measured headless on the MacBook Pro M1 Pro (32 GB) through that shared code: a scratch harness drove `LocalPilotCleaner` (sections with context, guards, timeouts) over the 48 dev + heldout fixtures as lines and as takes, scored with `cleanup-eval`'s scorer and guards. llama.cpp b12843 (`macos-arm64` slice), n1000 adapter, 4 threads, flash attention auto, `nice -n 10`, while other builds ran (1-min load average 5–52 across runs). Two runs per base; ranges show both.
+
+| base | term recall lines / takes | must-not viol. | raw sections | section call p50 / p95 ms | first token p50 ms | decode tok/s | load ms (model + adapter + prefix) | resident MiB | footprint MiB |
+|---|---|---|---|---|---|---|---|---|---|
+| Q5_K_M, Metal | 73.8 % / 73.0–73.8 % | 53–54 | 3–5 of 107 | 530–745 / 880–1,203 | 70–98 | 34–47 | 3,440–4,410 | 3,680–3,760 | 330–345 |
+| **Q6_K, Metal** | **75.0 % / 75.0 %** | 50 | 4 of 107 | 489–582 / 951–1,073 | 74–83 | 43–51 | 2,190–3,450 | 3,900–3,970 | 329–336 |
+| Q5_K_M, CPU only (1 run) | 70.6 % / 73.8 % | 54–56 | 5–9 of 107 | 1,710–2,454 / 3,333–3,709 | 725–1,106 | 15–22 | 3,630 | 5,310 | 1,945 |
+
+- **Default on the Mac: Q6_K.** It is as fast as Q5_K_M per section on Metal and keeps 1.2 points more term recall with fewer must-not violations, for about 280 MiB more resident memory (the base is memory-mapped: resident counts its pages, the footprint does not). The iPhone keeps Q5_K_M. Q8_0 was not measured (no Q8_0 base on this Mac).
+- **Parity.** Q5_K_M lines score exactly as the earlier `llama-server` run with context (183 of 248 terms, 53 violations), so the app's own template and engine match that method. A take is the same sections as a line, so its quality matches unless a section times out under load (the second Q5_K_M run lost two sections to raw words).
+- **Load.** The first load after a build or reboot took 9.1 s wall: Metal compiles ggml's embedded shader library once (about 5–6 s). Later loads took 2.3–4.5 s wall. The model loads when dictation warms up and stays 5 minutes after the last call.
+- **CPU only** is 3–5× slower per section on the Mac and loses sections to timeouts, so Metal stays the default (`dictation.localCleanup.gpuLayers`).
+
 ## Round 2: small open-weight models and open-weight teachers
 
 ### Environment and method
