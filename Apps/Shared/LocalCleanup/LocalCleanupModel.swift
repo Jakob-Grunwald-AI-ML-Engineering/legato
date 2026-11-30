@@ -20,12 +20,19 @@ enum LocalCleanupHost {
     #else
     /// The Mac app's standard defaults, where `DictationSendSetting` keeps the cleanup model.
     static var defaults: UserDefaults { .standard }
-    /// `~/Library/Application Support/Legato/LocalCleanup/`, beside the app's other data.
+    /// `~/Library/Application Support/Legato/LocalCleanup/`, beside the app's other data. `LEGATO_LOCAL_CLEANUP_ROOT` moves
+    /// the files and the logs elsewhere (a headless harness that must not touch the app's data).
     static var filesRoot: URL {
-        URL.applicationSupportDirectory.appending(path: "Legato/LocalCleanup", directoryHint: .isDirectory)
+        override ?? URL.applicationSupportDirectory.appending(path: "Legato/LocalCleanup", directoryHint: .isDirectory)
     }
     /// `~/Library/Caches/Legato/` (the app is not sandboxed: the bare caches directory is shared by every app).
-    static var engineLogDirectory: URL { URL.cachesDirectory.appending(path: "Legato", directoryHint: .isDirectory) }
+    static var engineLogDirectory: URL {
+        override?.appending(path: "logs", directoryHint: .isDirectory)
+            ?? URL.cachesDirectory.appending(path: "Legato", directoryHint: .isDirectory)
+    }
+    private static var override: URL? {
+        ProcessInfo.processInfo.environment["LEGATO_LOCAL_CLEANUP_ROOT"].flatMap { $0.hasPrefix("/") ? URL(filePath: $0, directoryHint: .isDirectory) : nil }
+    }
     static var callLogDirectory: URL? { engineLogDirectory }
     #endif
 }
