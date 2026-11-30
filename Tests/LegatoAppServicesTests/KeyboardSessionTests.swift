@@ -549,9 +549,34 @@ private final class HeldCleaner: SentenceCleaning {
         try await keyboard.debugDictationLine("delta echo foxtrot")
         #expect(pipeline.liveRun?.runID == runID && !pipeline.isPaused)
         #expect(pipeline.liveRun?.wholeRaw.text == "alpha bravo charlie delta echo foxtrot")
+        // The bridge's stop is the mic key's Stop: the take pauses; ending it writes the continued take whole.
         try keyboard.debugDictationStop()
+        try await until { pipeline.isPaused }
+        await pipeline.finishTake()
         try await cleanedHistory("Alpha bravo charlie delta echo foxtrot")
         #expect(!logged.has("live2.run.drop"))
+    }
+
+    /// Tap mode and "Clean as I speak, send when I tap": a take ending with the keyboard there (a replay's end, the bridge's
+    /// stop) never puts words in the field while "Pause sends to field" is off. They stay in the preview, the run pauses, and
+    /// nothing in it is ready for the keyboard to type.
+    enum TakeEnd: CaseIterable { case replay, stop }
+    @Test(arguments: [true, false], TakeEnd.allCases) func aTakeEndingNeverSendsToTheFieldWhilePauseSendsIsOff(manual: Bool, end: TakeEnd) async throws {
+        let (pipeline, keyboard) = try await session(HeldCleaner(), manual: manual)
+        switch end {
+        case .replay:
+            let timeline = DictationReplayTimeline(frames: [
+                .init(at: 0.05, json: #"{"tokens":[{"text":"we ship on friday","is_final":true},{"text":"<end>","is_final":true}]}"#)])
+            try await keyboard.debugDictationReplay(timeline, speed: 10)
+        case .stop:
+            try await keyboard.debugDictationLine("we ship on friday")
+            try keyboard.debugDictationStop()
+        }
+        try await until { pipeline.isPaused }
+        let run = try #require(pipeline.liveRun)
+        #expect(!run.complete && run.wholeRaw.text == "we ship on friday")
+        #expect(!run.snapshot.segments.contains { $0.ready == true }, "Nothing is ready for the field without a gesture")
+        #expect(!logged.has("live2.run.end"))
     }
 
     /// #343's bound: a kept take whose keyboard never comes back ends as the old hide did once the hold limit passed.

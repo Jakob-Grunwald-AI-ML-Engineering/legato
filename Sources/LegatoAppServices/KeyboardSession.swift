@@ -25,7 +25,7 @@ import LegatoVocabulary
             if gate.route != .idle { await perform(gate.close()) }
             await takeFinish?.value
             // A paused staged take ends here: the microphone is leaving.
-            finishDictationTake(waitingForWords: false)
+            finishDictationTake(waitingForWords: false, ending: true)
             await takeFinish?.value
             await closeDictation()
             isOpen = false
@@ -154,7 +154,8 @@ import LegatoVocabulary
         guard target.surface != gate.surface else { return false }
         if let action = gate.show(target.surface) {
             await perform(action)
-            // Leaving the typing surface mid-take: the words already final are written, not lost.
+            // Leaving the typing surface mid-take: the words already final are kept, not lost (a staged take's wait in the
+            // preview, as at Stop).
             if action == .abandon(.dictation) { finishDictationTake(waitingForWords: false) }
         }
         await cool(except: gate.surface)
@@ -442,7 +443,7 @@ import LegatoVocabulary
         case .finalize(.dictation):
             microphone.setRoute(.idle)
             await dictation.finalizeTake()
-            finishDictationTake(waitingForWords: true, pausing: true)
+            finishDictationTake(waitingForWords: true)
         case .abandon(.dictation):
             microphone.setRoute(.idle)
             // Drop half-spoken words: close without finalizing. Delivered lines stay with the sink.
@@ -474,10 +475,13 @@ import LegatoVocabulary
     // MARK: Dictation route
 
     private func openDictation() { dictation.open() }
-    /// Ends a take: after its last words (bounded), the sink cleans and writes it. Ends run in take order, and a later
-    /// stop never cancels an earlier take's end (that take would never complete); only closing the session does.
-    /// `pausing`: the mic key's Stop; a staged take with words waiting stays open (`DictationRouteSink.pauseTake`).
-    private func finishDictationTake(waitingForWords: Bool, pausing: Bool = false, previewOnly: Bool = false) {
+    /// Ends a take while the keyboard stays: after its last words (bounded) the sink handles it as the mic key's Stop
+    /// (`DictationRouteSink.pauseTake`): a staged take with words waiting stays in the preview, and nothing reaches the field
+    /// unless "Pause sends to field" is on. Every take end with the keyboard present (Stop, a replay's end, the bridge's stop,
+    /// a surface switch) goes through here. `ending`: the microphone leaves (a meeting), so the take ends and is written.
+    /// Ends run in take order, and a later stop never cancels an earlier take's end (that take would never complete); only
+    /// closing the session does.
+    private func finishDictationTake(waitingForWords: Bool, ending: Bool = false, previewOnly: Bool = false) {
         let dictation = self.dictation, sink = self.sink
         let previous = takeFinish, generation = takeGeneration
         takeFinish = Task { [weak self] in
@@ -486,7 +490,7 @@ import LegatoVocabulary
             guard !Task.isCancelled, self?.takeGeneration == generation else { return }
             self?.speechRoute.finishPreviewHold()
             if previewOnly { return }
-            if pausing { await sink.pauseTake() } else { await sink.finishTake() }
+            if ending { await sink.finishTake() } else { await sink.pauseTake() }
         }
     }
     private func closeDictation() async { await dictation.close() }
@@ -530,8 +534,8 @@ import LegatoVocabulary
         guard isOpen, gate.surface == .dictation else { throw DebugDictationError.notOnDictationSurface }
         sink.boundary("endpoint")
     }
-    /// Debug bridge: ends the take as the mic key's stop does (no microphone is involved), so the held take is
-    /// cleaned and written now. The next line begins a new take.
+    /// Debug bridge: ends the take as the mic key's stop does (no microphone is involved): a staged take's words wait in the
+    /// preview unless "Pause sends to field" is on. The next line begins a new take (or continues the paused one).
     public func debugDictationStop() throws {
         guard isOpen, gate.surface == .dictation else { throw DebugDictationError.notOnDictationSurface }
         dictation.debugTail("")
@@ -544,7 +548,8 @@ import LegatoVocabulary
         speechRoute.beginTake()
     }
     /// Debug bridge: replays a recorded Soniox token timeline into the dictation route (no microphone), then ends the
-    /// take as the mic key's stop does. Returns when the take is written.
+    /// take as the mic key's stop does (`finishDictationTake`): a staged take's words wait in the preview unless "Pause sends
+    /// to field" is on. Returns when the take has ended or paused.
     public func debugDictationReplay(_ timeline: DictationReplayTimeline, speed: Double = 1, pcm: DictationReplayPCM? = nil) async throws {
         guard isOpen, gate.surface == .dictation else { throw DebugDictationError.notOnDictationSurface }
         endDebugTake()
@@ -553,7 +558,7 @@ import LegatoVocabulary
         try Task.checkCancellation()
         await dictation.waitForFinish(timeout: Self.takeEndWait)
         try Task.checkCancellation()
-        await sink.finishTake()
+        await sink.pauseTake()
     }
     /// Joins only the synthetic input clock; an already-started downstream cleanup retains its own lifetime.
     public func cancelDebugDictationReplay() async { await dictation.cancelDebugReplay() }
