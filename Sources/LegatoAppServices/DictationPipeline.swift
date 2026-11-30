@@ -848,7 +848,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             liveHistoryFallbacks.insert(-1 - open.key)
             changed = true
         }
-        for (id, unit) in liveKeys where !run.isMarkedForPreview(key: unit.key) && run.setRaw(key: unit.key) {
+        // A draft (marked for preview) and a chunk tap's whole pass (never raw) wait for their cleanup.
+        for (id, unit) in liveKeys where !run.isMarkedForPreview(key: unit.key) && chunkTapFallbacks[id] == nil && run.setRaw(key: unit.key) {
             rawSent.insert(id)
             liveHistoryFallbacks.insert(id)
             changed = true
