@@ -6,7 +6,7 @@ import LegatoSoniox
 import LegatoVoiceIdentity
 
 let usage = """
-Usage: legato-voice-replay [--transcribe] [--profiles FILE] [--exclude-own-profile] [--scores] [--sweep] [--json] [--models DIR] PATH...
+Usage: legato-voice-replay [--transcribe] [--profiles FILE] [--exclude-own-profile] [--scores] [--sweep] [--json] [--models DIR] [--save-profiles] PATH...
 
 PATH is an exported recordings zip, a folder of recordings, or one recording folder (recording.wav + recording.json).
 A zip is unpacked once next to itself, so cached tokens persist.
@@ -21,6 +21,8 @@ A zip is unpacked once next to itself, so cached tokens persist.
   --sweep                 Also replay a grid of filter thresholds and print own voice and background admitted for each.
   --json                  Print the results as JSON.
   --models DIR            Where the pinned voice model is kept (default ~/Library/Caches/legato-voice-replay).
+  --save-profiles         Also write the profiles matched against as profiles.json in the models folder, which then
+                          serves as a voice folder (`legato meetings speakers --replay --voice-root DIR`).
 
 Profiles from an earlier voice model are rebuilt in memory from the kept recordings they came from (the export is
 never written to); profiles without one are dropped.
@@ -37,6 +39,7 @@ struct Options {
     var scores = false
     var sweep = false
     var models: String?
+    var saveProfiles = false
     init(_ arguments: [String]) throws {
         var iterator = arguments.makeIterator()
         while let argument = iterator.next() {
@@ -46,6 +49,7 @@ struct Options {
             case "--json": json = true
             case "--scores": scores = true
             case "--sweep": sweep = true
+            case "--save-profiles": saveProfiles = true
             case "--profiles": guard let value = iterator.next() else { throw Failure(description: usage) }; profiles = value
             case "--models": guard let value = iterator.next() else { throw Failure(description: usage) }; models = value
             case "-h", "--help": throw Failure(description: usage)
@@ -107,7 +111,7 @@ actor ScoreMemo {
 /// The thresholds a sweep tries: the standard policy first.
 func sweepPolicies() -> [VoiceFilterPolicy] {
     var policies = [VoiceFilterPolicy.standard]
-    for reject in [Float(0.20), 0.25, 0.30, 0.35, 0.40] {
+    for reject in [Float(0.25), 0.30, 0.35, 0.40, 0.45, 0.50] {
         for after in [1, 2, 3] {
             let policy = VoiceFilterPolicy(admitScore: max(0.45, reject), rejectScore: reject, rejectAfter: after)
             if !policies.contains(policy) { policies.append(policy) }
@@ -239,6 +243,7 @@ func percent(_ part: Int, _ whole: Int) -> String {
 func line(_ label: String, _ score: VoiceReplayScore) -> String {
     var text = "\(label): own voice admitted \(percent(score.ownAdmitted, score.ownWords)), background admitted \(percent(score.backgroundAdmitted, score.backgroundWords))"
     var notes: [String] = []
+    if score.otherWhileReadingWords > 0 { text += ", other words while reading admitted \(percent(score.otherWhileReadingAdmitted, score.otherWhileReadingWords))" }
     if score.ownPartial > 0 { notes.append("\(score.ownPartial) own partly") }
     if score.backgroundPartial > 0 { notes.append("\(score.backgroundPartial) background partly") }
     if score.unlabelledWords > 0 { notes.append("\(score.unlabelledWords) unlabelled") }
@@ -261,6 +266,12 @@ func main() async -> Int32 {
         // the export is never written to.
         let rebuild = try await service.rebuildProfiles(saved, from: found.map(\.folder), heard: VoiceFilterReplay.TokenCache.heard(in:))
         let profiles = rebuild.set
+        if options.saveProfiles {
+            let url = modelsRoot.appendingPathComponent(VoiceIdentityService.profilesName)
+            try VoiceJSON.encoder.encode(profiles).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            if !options.json { print("Saved \(profiles.profiles.count) profiles to \(url.path)") }
+        }
         var floors: [String: Float] = [:]
         for profile in rebuild.rebuilt { if let floor = profile.crossFloor { floors["\(profile.situationName) · \(profile.route.displayName)"] = floor } }
         var rows: [Row] = [], skipped: [String] = []
@@ -297,14 +308,16 @@ func main() async -> Int32 {
             let matcher: @Sendable ([Float]) async throws -> Float = { try await memo.score($0, base) }
             let (decisions, evidence) = await VoiceFilterReplay.runMeasured(samples: audio.samples, responses: cache.responses, policy: policy, matcher: matcher)
             spreads[recording.sidecar.situationName, default: ScoreSpread()].add(evidence, intervals: recording.sidecar.intervals)
+            // Own words are the sentence's words where the reader read them, as setup takes them for the profile.
+            let readerSpans = Array(recording.sidecar.enrollmentParts(heard: cache.heard).joined())
             if options.sweep {
                 for (index, policy) in policies.enumerated() {
                     let replayed = await VoiceFilterReplay.run(samples: audio.samples, responses: cache.responses, policy: policy, matcher: matcher)
-                    sweep[index] = sweep[index] + VoiceReplayScore(decisions: replayed, intervals: recording.sidecar.intervals)
+                    sweep[index] = sweep[index] + VoiceReplayScore(decisions: replayed, intervals: recording.sidecar.intervals, readerSpans: readerSpans)
                 }
             }
             rows.append(Row(recording: name, setting: recording.sidecar.situationName, route: recording.sidecar.route.displayName,
-                            score: VoiceReplayScore(decisions: decisions, intervals: recording.sidecar.intervals)))
+                            score: VoiceReplayScore(decisions: decisions, intervals: recording.sidecar.intervals, readerSpans: readerSpans)))
         }
         var groups: [String: VoiceReplayScore] = [:]
         for row in rows { groups["\(row.setting) · \(row.route)", default: VoiceReplayScore()] = groups["\(row.setting) · \(row.route)", default: VoiceReplayScore()] + row.score }

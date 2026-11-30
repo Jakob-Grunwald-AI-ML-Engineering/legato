@@ -73,7 +73,7 @@ actor VoiceTokenFilter {
         } else if unavailable { result = Decision(admit: true, status: "unavailable") }
         else {
             let upper = Int(end * 16)
-            let lower = max(audioOffset, max(speechRunStartSample, upper - 32000))
+            let lower = max(audioOffset, max(speechRunStartSample, upper - VoiceIdentityService.filterWindowSamples))
             let availableUpper = audioOffset + audio.count
             if upper > availableUpper || upper - lower < 5600 {
                 lowEvidenceCount = 0

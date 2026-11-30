@@ -118,17 +118,16 @@ public struct VoiceProfileSet: Codable, Sendable, Equatable {
     }
 
     /// Below this best cosine to the saved profiles, a new setting recording asks whether someone else was reading.
-    /// An estimate, set low on purpose: the check only asks and never rejects, and the user's own voice on another
-    /// microphone has scored 0.22–0.29 against a profile from a different one, so a stricter value would ask real users.
-    /// It catches only a clearly different voice: between twelve macOS `say` voices reading the setup sentences, the
-    /// median score was 0.39 and only 17% of pairs fell below 0.2 (the same voice reading other text: 0.96–0.99).
-    /// Calibrate it once kept recordings of real users on several microphones exist.
+    /// An estimate, set low on purpose: the check only asks and never rejects. Under the earlier model (CAM++) the
+    /// user's own voice on another microphone scored 0.22–0.29 against a profile from a different one; under
+    /// ReDimNet2-B3 that drift is unmeasured (no kept recordings of one user on two microphones yet), while other
+    /// voices score 0.01–0.37 against the user's. Calibrate it once such recordings exist.
     public static let differentVoiceScore: Float = 0.2
     /// The same check against profiles recorded on the same microphone route, where the cross-microphone drift above
-    /// does not apply. Measured: one real user's settings on the iPhone microphone (alone, TV, bathroom echo, whispering)
-    /// scored 0.48–0.76 against each other, so 0.5 would have asked about the user's own whispering; different `say`
-    /// voices scored a median of 0.39. It only asks.
-    public static let differentVoiceScoreSameRoute: Float = 0.4
+    /// does not apply. Measured under ReDimNet2-B3 (#365) on one user's six iPhone settings: each setting's best match
+    /// among the others was 0.68–0.97; fifteen macOS `say` voices reading about 25 s scored 0.01–0.37 against them, and
+    /// 10 s of TV or YouTube speech 0.15–0.28. It only asks.
+    public static let differentVoiceScoreSameRoute: Float = 0.5
 
     /// Whether a new recording's `embedding` on `route` sounds like someone other than the saved voice: its best match
     /// among comparable profiles of the same route is below ``differentVoiceScoreSameRoute``, or, with none on that

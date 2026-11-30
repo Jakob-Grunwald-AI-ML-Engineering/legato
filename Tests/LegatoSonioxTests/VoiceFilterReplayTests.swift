@@ -28,8 +28,27 @@ import LegatoVoiceIdentity
         #expect(doubled.ownWords == 4 && doubled.backgroundAdmitted == 2 && doubled.unlabelledWords == 4)
     }
 
+    /// A TV talking over the reading is not the reader: with the reader's spans known, a reading-interval word outside
+    /// them counts apart, so withholding it is not a lost own word.
+    @Test func wordsOverTheReadingOutsideTheReadersSpansCountApart() {
+        let intervals = [VoiceRecordingInterval(kind: .reading, startMs: 0, endMs: 3000, prompt: "Hello wonder.")]
+        let spans = [VoiceRecordingInterval(kind: .reading, startMs: 0, endMs: 1100, prompt: "Hello wonder.")]
+        let decisions: [VoiceFilterReplay.Decision] = [
+            .init(token: token(" Hello", 0, 400), admitted: true),
+            .init(token: token(" wonder.", 500, 950), admitted: true),
+            .init(token: token(" konnichiwa", 1600, 2100), admitted: false),
+            .init(token: token(" news", 2300, 2700), admitted: true),
+        ]
+        let score = VoiceReplayScore(decisions: decisions, intervals: intervals, readerSpans: spans)
+        #expect(score.ownWords == 2 && score.ownAdmitted == 2)
+        #expect(score.otherWhileReadingWords == 2 && score.otherWhileReadingAdmitted == 1)
+        let unsplit = VoiceReplayScore(decisions: decisions, intervals: intervals)
+        #expect(unsplit.ownWords == 4 && unsplit.otherWhileReadingWords == 0)
+    }
+
     /// Loud audio stands for the user and matches; quiet audio stands for the TV and does not. The production filter
-    /// lets the user's words through and, after its recall-first grace, withholds the TV's.
+    /// with the standard policy lets the user's words through and, the TV starting after a pause, withholds every TV
+    /// word.
     @Test func replayRunsTheProductionFilterOverCachedTokens() async throws {
         var samples = [Float](repeating: 0.5, count: 10 * 16000)
         samples += [Float](repeating: 0.1, count: 10 * 16000)
@@ -51,7 +70,7 @@ import LegatoVoiceIdentity
                          VoiceRecordingInterval(kind: .quiet, startMs: 11_000, endMs: 20_000)]
         let score = VoiceReplayScore(decisions: decisions, intervals: intervals)
         #expect(score.ownWords == 18 && score.ownAdmitted == 18)
-        #expect(score.backgroundWords == 16 && score.backgroundAdmitted == 2)
+        #expect(score.backgroundWords == 16 && score.backgroundAdmitted == 0)
         // The cache's file shape round-trips.
         let cache = VoiceFilterReplay.TokenCache(model: "stt-rt-v6", responses: responses)
         #expect(try VoiceFilterReplay.TokenCache.decode(cache.encoded()) == cache)

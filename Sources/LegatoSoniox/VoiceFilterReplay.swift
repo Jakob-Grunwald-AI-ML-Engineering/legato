@@ -111,10 +111,14 @@ public enum VoiceFilterReplay {
 /// leading space (or the first) to the next; it lies in the interval holding its midpoint. A word counts as
 /// admitted only when every piece got through; `partial` counts words that got through in part.
 public struct VoiceReplayScore: Sendable, Equatable, Codable {
-    /// Words inside reading intervals (the user's own voice).
+    /// Words the user read: inside a reading interval and, when the reader's spans are known, inside one of them.
     public var ownWords = 0
     public var ownAdmitted = 0
     public var ownPartial = 0
+    /// Words inside a reading interval but outside the reader's spans (``VoiceRecordingSidecar/enrollmentParts(heard:)``):
+    /// words that are not the sentence's, mostly a TV or another person talking over the reading.
+    public var otherWhileReadingWords = 0
+    public var otherWhileReadingAdmitted = 0
     /// Words inside quiet intervals (the surroundings: TV, other people).
     public var backgroundWords = 0
     public var backgroundAdmitted = 0
@@ -123,7 +127,8 @@ public struct VoiceReplayScore: Sendable, Equatable, Codable {
     public var unlabelledWords = 0
     public init() {}
 
-    public init(decisions: [VoiceFilterReplay.Decision], intervals: [VoiceRecordingInterval]) {
+    /// `readerSpans`: where the user read the sentences (nil: every word of a reading interval is the user's).
+    public init(decisions: [VoiceFilterReplay.Decision], intervals: [VoiceRecordingInterval], readerSpans: [VoiceRecordingInterval]? = nil) {
         var words: [(start: Double?, end: Double?, admitted: Int, pieces: Int)] = []
         for decision in decisions {
             let token = decision.token
@@ -141,7 +146,12 @@ public struct VoiceReplayScore: Sendable, Equatable, Codable {
             let middle = (start + (word.end ?? start)) / 2
             let all = word.admitted == word.pieces, some = word.admitted > 0 && !all
             switch intervals.first(where: { $0.contains(ms: middle) })?.kind {
-            case .reading: ownWords += 1; if all { ownAdmitted += 1 }; if some { ownPartial += 1 }
+            case .reading:
+                if let readerSpans, !readerSpans.contains(where: { $0.contains(ms: middle) }) {
+                    otherWhileReadingWords += 1; if all { otherWhileReadingAdmitted += 1 }
+                } else {
+                    ownWords += 1; if all { ownAdmitted += 1 }; if some { ownPartial += 1 }
+                }
             case .quiet: backgroundWords += 1; if all { backgroundAdmitted += 1 }; if some { backgroundPartial += 1 }
             case nil: unlabelledWords += 1
             }
@@ -152,6 +162,7 @@ public struct VoiceReplayScore: Sendable, Equatable, Codable {
         var sum = a
         sum.ownWords += b.ownWords; sum.ownAdmitted += b.ownAdmitted; sum.ownPartial += b.ownPartial
         sum.backgroundWords += b.backgroundWords; sum.backgroundAdmitted += b.backgroundAdmitted; sum.backgroundPartial += b.backgroundPartial
+        sum.otherWhileReadingWords += b.otherWhileReadingWords; sum.otherWhileReadingAdmitted += b.otherWhileReadingAdmitted
         sum.unlabelledWords += b.unlabelledWords
         return sum
     }

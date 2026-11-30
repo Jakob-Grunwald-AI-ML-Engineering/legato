@@ -69,12 +69,14 @@ import Testing
         let airPods = VoiceInputRoute(kind: "bluetooth", name: "AirPods Pro")
         let me = unit([1, 0.1, 0])
         let set = VoiceProfileSet(profiles: [profile("alone", builtIn, me)])
-        // Someone else on the same microphone: 0.39 (the measured median between different voices) asks.
+        // Someone else on the same microphone: about 0.39 (other voices measured 0.01–0.37) asks.
         let other = unit([0.3, 0.95, 0])
         #expect(VoiceProfileSet.bestScore(other, among: [me])! < VoiceProfileSet.differentVoiceScoreSameRoute)
         #expect(set.soundsDifferent(other, route: builtIn, revision: "r"))
-        // The user whispering on that microphone (0.48, as measured) does not, nor the user again.
-        #expect(!set.soundsDifferent(unit([0.39, 0.92, 0]), route: builtIn, revision: "r"))
+        // The user's least similar setting (whispering, 0.68 measured; here about 0.71) does not, nor the user again.
+        let whisper = unit([0.62, 0.75, 0])
+        #expect(VoiceProfileSet.bestScore(whisper, among: [me])! < 0.75)
+        #expect(!set.soundsDifferent(whisper, route: builtIn, revision: "r"))
         #expect(!set.soundsDifferent(unit([0.95, 0.2, 0.05]), route: builtIn, revision: "r"))
         // On a microphone with no profile yet, only the lenient cross-microphone threshold applies.
         #expect(!set.soundsDifferent(other, route: airPods, revision: "r"))

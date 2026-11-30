@@ -10,13 +10,14 @@ public struct VoiceFilterPolicy: Sendable, Equatable, Codable {
     public init(admitScore: Float, rejectScore: Float, rejectAfter: Int) {
         self.admitScore = admitScore; self.rejectScore = rejectScore; self.rejectAfter = rejectAfter
     }
-    /// The thresholds every user starts with (estimates from the first spike).
-    public static let standard = VoiceFilterPolicy(admitScore: 0.45, rejectScore: 0.20, rejectAfter: 3)
+    /// The thresholds every user starts with. Measured under ReDimNet2-B3 (#365) by replaying one user's six iPhone
+    /// settings (two with English YouTube, one with a Japanese TV) through this filter, own words being the sentence's
+    /// words where the user read them: one score below 0.30 withholds, which kept 99.3% of own words and let 37% of
+    /// background words through (three in a row: 99.5% and 69%).
+    public static let standard = VoiceFilterPolicy(admitScore: 0.45, rejectScore: 0.30, rejectAfter: 1)
 
     /// Rejection rises with the user's own voice: to the lowest cross floor of their settings less ``floorMargin``,
     /// never below the standard and never above ``highestRejectScore``. With no cross floor, the standard policy.
-    /// Measured on one user's iPhone recordings: their voice in a setting with no profile of its own scored a
-    /// 5th percentile of 0.28–0.39; a Japanese-language TV scored a median of 0.17–0.21 (p75 0.24–0.26).
     public static func personal(crossFloors: [Float]) -> VoiceFilterPolicy {
         guard let lowest = crossFloors.filter(\.isFinite).min() else { return .standard }
         let reject = min(highestRejectScore, max(standard.rejectScore, lowest - floorMargin))
@@ -24,6 +25,7 @@ public struct VoiceFilterPolicy: Sendable, Equatable, Codable {
     }
     /// An estimate: room below the user's weakest setting.
     public static let floorMargin: Float = 0.03
-    /// An estimate: own-voice windows start to be withheld above it (0.35 cost 1–2 points of own words on the recordings above).
-    public static let highestRejectScore: Float = 0.30
+    /// Measured as ``standard``: 0.35 kept 99.3% of own words and let 30% of background through; at 0.40 own words
+    /// started to go (98.6%).
+    public static let highestRejectScore: Float = 0.35
 }

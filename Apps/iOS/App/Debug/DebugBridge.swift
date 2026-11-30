@@ -31,6 +31,7 @@ import UIKit
         }
         #if DEBUG
         DebugLearningExport.register(harness)
+        DebugVoiceBench.register(harness)
         harness.register("dictation-vocabulary") { _ in
             ["terms": await AppController.shared.keyboardSession.debugRecognitionTerms()]
         }

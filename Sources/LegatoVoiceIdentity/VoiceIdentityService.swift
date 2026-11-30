@@ -181,9 +181,11 @@ public actor VoiceIdentityService {
         }
         return profile
     }
-    /// The window the background filter scores at most.
-    static let filterWindowSamples = 2 * 16000
-    /// How `segments` score against `others` in the filter's two-second windows (one per second): the 5th percentile,
+    /// The audio the background filter scores at most per word: the second before the word's end. Measured on one user's
+    /// six iPhone settings (#365): against two seconds, one second kept as much background out and lost fewer of the
+    /// user's words at the start of a sentence, where a longer window still holds the TV that talked just before.
+    public static let filterWindowSamples = 16000
+    /// How `segments` score against `others` in the filter's windows (one per second): the 5th percentile,
     /// so the voice of a setting without its own profile. Nil with nothing to compare or fewer than ten windows.
     public func crossFloor(reading segments: [[Float]], against others: [[Float]]) throws -> Float? {
         guard !others.isEmpty else { return nil }
