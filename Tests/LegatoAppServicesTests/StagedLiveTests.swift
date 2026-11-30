@@ -254,7 +254,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         #expect(snapshot.complete)
         #expect(snapshot.segments.map(\.text) == ["We should ship it on friday. uh and the budget"])
         #expect(snapshot.segments.allSatisfy { $0.ready == true && $0.cleaned })
-        #expect(cleaner.inputs.withLock { $0.count } == 2, "No pause: the sentence end started a pass, the stop one more call")
+        #expect(cleaner.inputs.withLock { $0.count } == 1, "Six words and a sentence end are too few for a pass: the stop's one call")
     }
 
     @Test func aCleanupThatRunsOutOfTimeIsTypedAsItsRawWords() async throws {
@@ -269,9 +269,11 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
 
     // MARK: Chunk mode (clean as I speak, send when I tap)
 
-    private func chunked(_ cleaner: any SentenceCleaning, pauseSends: Bool = false) -> DictationPipeline {
+    /// `longPause`: short by default, so a pause after a few words still passes soon (`LiveChunking.longPause`).
+    private func chunked(_ cleaner: any SentenceCleaning, pauseSends: Bool = false, longPause: Duration = .milliseconds(20)) -> DictationPipeline {
         let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveSend: { .sentence },
-                                         pauseSends: { pauseSends }, liveTimeout: .milliseconds(500), stagedLive: true)
+                                         pauseSends: { pauseSends }, liveTimeout: .milliseconds(500), stagedLive: true,
+                                         chunkLongPause: longPause)
         pipeline.cutRecognizer = { false }
         return pipeline
     }
@@ -358,7 +360,9 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         let calls = cleaner.count
         await pipeline.receive(line(sequence, "then we cross")); sequence += 1
         pipeline.boundary("endpoint")
-        #expect(skips.withLock { $0 } == ["pendingPreview"] && cleaner.count == calls)
+        try await until { skips.withLock { $0 }.contains("pendingPreview") }
+        #expect(skips.withLock { $0 } == ["fewWords", "pendingPreview"] && cleaner.count == calls,
+                "Too few words for the pause; the long pause finds the draft still waiting")
         let snapshot = try #require(pipeline.liveRun?.snapshot)
         pipeline.acknowledgeDelivery(.init(runID: snapshot.runID, version: snapshot.version, stats: .init(), delivered: true,
                                            deliveredThrough: snapshot.segments.first?.id))
@@ -419,21 +423,45 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         return reasons
     }
 
-    /// Continuous speech never reaches an endpoint: final words still start passes, at a sentence end and at ten new words.
-    @Test func chunkModePassesWithoutPausesAtASentenceEndAndAtTenFinalWords() async throws {
+    /// A pass needs `LiveChunking.minWords` new final words and an endpoint or a sentence end; `maxWords` of run-on speech pass
+    /// alone; a pause after fewer words waits for the long pause.
+    @Test func chunkModePassesAtEnoughWordsWithAnEndpointOrASentenceEndOrAtManyWords() async throws {
         let cleaner = Punct()
-        let pipeline = chunked(cleaner)
+        let pipeline = chunked(cleaner, longPause: .seconds(3600))
         let reasons = triggers(pipeline)
         pipeline.beginTake()
         await pipeline.receive(line(0, "we leave at five. bring"))
+        #expect(cleaner.count == 0, "A sentence end after five words: no pass")
+        await pipeline.receive(line(1, "the charts and"))
         try await until { cleaner.count == 1 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
-        await pipeline.receive(line(1, "the charts and the fuel and"))
-        #expect(cleaner.count == 1, "Six new words, no sentence end: no pass")
-        await pipeline.receive(line(2, "the water for two days"))
-        try await until { cleaner.count == 2 }
-        #expect(reasons.list.withLock { $0 } == ["sentence", "words"])
-        #expect(cleaner.inputs.withLock { $0.map(\.text) } == ["we leave at five. bring",
-                                                               "we leave at five. bring the charts and the fuel and the water for two days"])
+        await pipeline.receive(line(2, "the fuel and the water for the boat"))
+        #expect(cleaner.count == 1, "Eight new words, no sentence end, no endpoint: no pass")
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 2 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        await pipeline.receive(line(3, "and then we sail along the coast past the old lighthouse and the harbour wall until"))
+        #expect(cleaner.count == 2, "Sixteen run-on words: no pass")
+        await pipeline.receive(line(4, "we reach the bay"))
+        try await until { cleaner.count == 3 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        await pipeline.receive(line(5, "and anchor"))
+        pipeline.boundary("endpoint")
+        #expect(cleaner.count == 3, "A pause after two words: no pass before the long pause")
+        #expect(reasons.list.withLock { $0 } == ["sentence+words", "endpoint+words", "words"])
+        await pipeline.reset()
+    }
+
+    /// After a long pause (`LiveChunking.longPause`) any new final words pass, however few.
+    @Test func chunkModePassesAfterALongPauseOverFewWords() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner, longPause: .milliseconds(100))
+        let reasons = triggers(pipeline)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave"))
+        pipeline.boundary("endpoint")
+        #expect(cleaner.count == 0)
+        try await until { cleaner.count == 1 }
+        #expect(reasons.list.withLock { $0 } == ["longPause"])
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(cleaner.count == 1, "Nothing new: no second pass")
         await pipeline.reset()
     }
 
@@ -452,21 +480,23 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     /// Triggers while a pass runs queue exactly one follow-up, over everything final by then.
     @Test func chunkModeTriggersDuringAPassQueueOneFollowUp() async throws {
         let cleaner = Gated()
-        let pipeline = chunked(cleaner)
+        let pipeline = chunked(cleaner, longPause: .seconds(3600))
         let reasons = triggers(pipeline)
         pipeline.beginTake()
         cleaner.shut.withLock { $0 = true }
-        await pipeline.receive(line(0, "we leave at five."))
+        await pipeline.receive(line(0, "we leave at five and bring the charts."))
         try await until { self.cleaning(pipeline) != nil }
-        await pipeline.receive(line(1, "bring the charts."))
-        await pipeline.receive(line(2, "and fuel."))
+        await pipeline.receive(line(1, "then we fuel up and check the forecast."))
+        await pipeline.receive(line(2, "and cast off at six."))
         pipeline.boundary("endpoint")
         cleaner.shut.withLock { $0 = false }
         try await until { cleaner.count == 2 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
         try await Task.sleep(for: .milliseconds(50))
         #expect(cleaner.count == 2, "One follow-up, not one per trigger")
-        #expect(cleaner.punct.inputs.withLock { $0.map(\.text) } == ["we leave at five.", "we leave at five. bring the charts. and fuel."])
-        #expect(reasons.list.withLock { $0 } == ["sentence", "sentence", "sentence", "endpoint"])
+        #expect(cleaner.punct.inputs.withLock { $0.map(\.text) } == [
+            "we leave at five and bring the charts.",
+            "we leave at five and bring the charts. then we fuel up and check the forecast. and cast off at six."])
+        #expect(reasons.list.withLock { $0 } == ["sentence+words", "sentence+words", "sentence+words", "endpoint+sentence+words"])
         await pipeline.reset()
     }
 

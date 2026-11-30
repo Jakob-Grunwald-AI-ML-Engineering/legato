@@ -148,6 +148,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     @ObservationIgnored private let pauseSends: @MainActor () -> Bool
     @ObservationIgnored private let pauseSeconds: @MainActor () -> Double
     @ObservationIgnored private let clock: any Clock<Duration>
+    /// `LiveChunking.longPause`, shorter in tests.
+    @ObservationIgnored private let chunkLongPause: Duration
     @ObservationIgnored private let takeTimeout: (@Sendable (Int) -> Duration)?
     @ObservationIgnored private var quietTask: Task<Void, Never>?
     @ObservationIgnored private var takeTask: Task<Void, Never>?
@@ -333,14 +335,14 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         guard mode == .live, reason == "endpoint" else { return }
         setVoiceActive(false)
         if cleanupDuringPauses { fieldCleanup?.request() }
-        if cleanupSentences { scheduleWholePause() }
+        schedulePauseTimer()
         closeUnitAtPause()
-        chunkAtPause(.endpoint)
+        chunkOnWords(endpoint: true)
         speculateOpenUnit()
     }
 
     /// Counts only: each pause the recognizer reported during a staged run, whether it was admitted (only an admitted endpoint
-    /// starts a chunk pass) and how long the audio had been quiet then.
+    /// is a chunk pass's `endpoint` signal) and how long the audio had been quiet then.
     public func pauseHeard(_ reason: String, admitted: Bool, quietSeconds: Double) {
         guard stagedLive, mode == .live, let run = liveRun, !run.complete else { return }
         diagnostics?("live2.boundary", ["run": String(run.runID.prefix(8)), "reason": reason, "admitted": admitted,
@@ -414,13 +416,21 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The run word where the chunk state's last pass ended: the one running, else the last that landed, else the frozen end.
     private static func passEnd(_ state: ChunkState) -> Int { state.running?.end ?? state.unit.last?.end ?? state.unit.frozenEnd }
 
-    /// Final words arrived in a chunk run: a pass starts without waiting for a pause once the final words since the last pass
-    /// end a sentence or reach `LiveChunking.triggerWords` (`LiveChunking.trigger`). Words still being recognised (the head,
-    /// cut-short parts) are not in the open unit's raw words, so the pass window ends at the last final word.
-    private func chunkOnFinals() {
+    /// Final words arrived in a chunk run, an admitted pause came (`endpoint`) or the pause timer ran out (`longPause`): a pass
+    /// starts when the final words since the last pass meet `LiveChunking.trigger`'s rule. Words still being recognised (the
+    /// head, cut-short parts) are not in the open unit's raw words, so the pass window ends at the last final word.
+    private func chunkOnWords(endpoint: Bool = false, longPause: Bool = false) {
         guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete, let open = run.openWords else { return }
         let since = Self.passEnd(chunkState(for: run, start: open.start))
-        guard let trigger = LiveChunking.trigger(text: open.text, start: open.start, since: since) else { return }
+        guard let trigger = LiveChunking.trigger(text: open.text, start: open.start, since: since, endpoint: endpoint,
+                                                 longPause: longPause) else {
+            // Counts only: an admitted pause after too few new words (the long pause will take them).
+            let new = open.start + Self.wordCount(open.text) - since
+            if endpoint, new > 0 {
+                diagnostics?("live2.chunk.skip", ["run": String(run.runID.prefix(8)), "guard": "fewWords", "words": new])
+            }
+            return
+        }
         chunkAtPause(trigger)
     }
 
@@ -432,7 +442,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         guard stagedLive, mode == .live, let run = liveRun, run.chunked, !run.complete else { return }
         if let trigger {
             // Counts only: what started a pass, how many final words it found since the last pass, and whether one was running.
-            var fields: [String: Any] = ["run": String(run.runID.prefix(8)), "reason": trigger.rawValue,
+            var fields: [String: Any] = ["run": String(run.runID.prefix(8)), "reason": trigger.reason,
                                          "running": chunk?.runID == run.runID && chunk?.running != nil]
             if let open = run.openWords {
                 fields["words"] = open.start + Self.wordCount(open.text) - Self.passEnd(chunkState(for: run, start: open.start))
@@ -826,12 +836,28 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// A pause this long after an endpoint runs the whole-take pass with the raw words, as the stop does. Unmeasured: a
     /// guess between a breath (well under a second) and the speaker being done; to be measured on the phone.
     public static let wholeTakePause = Duration.seconds(3)
-    @ObservationIgnored private var wholePause: Task<Void, Never>?
+    /// The one pause timer (`schedulePauseTimer`).
+    @ObservationIgnored private var pauseTimer: Task<Void, Never>?
 
-    private func scheduleWholePause() {
-        wholePause?.cancel()
-        guard let runID = liveRun?.runID else { return }
-        wholePause = Task { [weak self] in
+    /// Starts the pause timer again, measured from now (an endpoint, or words heard): in a chunk run `chunkLongPause` later a
+    /// pass cleans any new final words (`LiveChunking.longPause`); with field cleanup per sentence, `wholeTakePause` after
+    /// an endpoint runs the whole-take pass. New words cancel it (`setVoiceActive`); a chunk run starts it again with them.
+    private func schedulePauseTimer() {
+        pauseTimer?.cancel(); pauseTimer = nil
+        guard let run = liveRun else { return }
+        let runID = run.runID
+        if stagedLive, run.chunked {
+            guard !run.complete else { return }
+            pauseTimer = Task { [weak self, clock, chunkLongPause] in
+                do { try await clock.sleep(for: chunkLongPause) } catch { return }
+                guard let self, !Task.isCancelled, self.liveRun?.runID == runID else { return }
+                self.pauseTimer = nil
+                self.chunkOnWords(longPause: true)
+            }
+            return
+        }
+        guard cleanupSentences else { return }
+        pauseTimer = Task { [weak self] in
             guard let self else { return }
             do { try await self.clock.sleep(for: Self.wholeTakePause) } catch { return }
             guard !Task.isCancelled, !self.voiceActive, self.mode == .live, let run = self.liveRun, run.runID == runID, !run.complete,
@@ -841,7 +867,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
 
     private func setVoiceActive(_ active: Bool) {
-        if active { wholePause?.cancel(); wholePause = nil }
+        if active { pauseTimer?.cancel(); pauseTimer = nil }
         guard voiceActive != active else { return }
         voiceActive = active
         onSpeechActivity?(active)
@@ -926,7 +952,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
                 liveSend: @escaping @MainActor () -> DictationSendSetting.LiveSend = { .sentence },
                 pauseSends: @escaping @MainActor () -> Bool = { DictationSendSetting.defaultPauseSends },
                 liveTimeout: Duration = .seconds(6), speakingGrace: Duration = .milliseconds(1500),
-                groupsLiveHistory: Bool = false, stagedLive: Bool = false) {
+                groupsLiveHistory: Bool = false, stagedLive: Bool = false, chunkLongPause: Duration = LiveChunking.longPause) {
+        self.chunkLongPause = chunkLongPause
         self.liveSend = liveSend
         self.pauseSends = pauseSends
         self.groupsLiveHistory = groupsLiveHistory
@@ -1125,6 +1152,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         var run = currentLiveRun(straggler: false)
         run.setHead(head)
         publishLive(run)
+        // Words still being spoken: no long pause yet in a chunk run.
+        if run.chunked, !head.isEmpty { schedulePauseTimer() }
     }
 
     /// A take began (the mic key): its speech is a run of its own. A finished run takes no more stragglers; a run that
@@ -1187,7 +1216,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         if let remainingTail { run.setHead(remainingTail) }
         let pieces = run.drainSplitUnits()
         publishLive(run)
-        chunkOnFinals()
+        chunkOnWords()
+        if run.chunked { schedulePauseTimer() }
         if let cleanup = fieldCleanup, cleanupFieldAvailable() {
             if run.complete { cleanup.request(final: true) }
             // A sentence ended: it is cleaned now, not only at the stop. The field holds it (the queue types speech
@@ -1559,7 +1589,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             diagnostics?("live2.run.drop", ["run": String(run.runID.prefix(8)), "sentences": run.finalCount, "units": run.unitCount,
                                             "paused": pausedRunID == run.runID, "ending": liveFinishing != nil])
         }
-        wholePause?.cancel(); wholePause = nil
+        pauseTimer?.cancel(); pauseTimer = nil
         discardTimer?.cancel(); discardTimer = nil
         chunk?.running?.task.cancel(); chunk = nil
         previewHoldRunID = nil
