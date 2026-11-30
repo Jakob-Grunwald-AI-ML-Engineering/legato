@@ -38,15 +38,27 @@ private struct ComposerMagicRewrite {
     let diff: PreviewRewriteDiff
     let start = Date()
     let glyphsPerPiece: Int
+    /// A chunk pass landed: only the changed words crossfade (`changed`), nothing moves. Magic's rewrite poofs and enters.
+    let pass: Bool
+    /// Pass: the characters both texts share at the start and at the end; what lies between crossfades.
+    let sharedPrefix: Int
+    let sharedSuffix: Int
 
-    static let duration = MagicPreviewEffects.poofSeconds / 2 + ChunkEntrance.capMs / 1000 + MagicPreviewEffects.entranceSeconds
+    static let magicDuration = MagicPreviewEffects.poofSeconds / 2 + ChunkEntrance.capMs / 1000 + MagicPreviewEffects.entranceSeconds
+    static let crossfadeSeconds = 0.25
+    var duration: Double { pass ? Self.crossfadeSeconds : Self.magicDuration }
 
-    init(source: String, result: String) {
+    init(source: String, result: String, pass: Bool) {
         self.source = source
         self.result = result
+        self.pass = pass
         diff = PreviewRewriteDiff(original: source, target: result)
         let pieces = Int(ChunkEntrance.capMs / ChunkEntrance.gapMs) + 1
         glyphsPerPiece = max(1, (diff.inserted.count + pieces - 1) / pieces)
+        let old = Array(source), new = Array(result)
+        let prefix = zip(old, new).prefix { $0 == $1 }.count
+        sharedPrefix = prefix
+        sharedSuffix = zip(old.dropFirst(prefix).reversed(), new.dropFirst(prefix).reversed()).prefix { $0 == $1 }.count
     }
 }
 
@@ -188,7 +200,7 @@ private struct ComposerDeparture {
         if let revision = draft.visualRevision, revision.id != lastRewriteID {
             lastRewriteID = revision.id
             model.rewrite = revision.source != revision.result && text.hasPrefix(revision.result)
-                ? ComposerMagicRewrite(source: revision.source, result: revision.result) : nil
+                ? ComposerMagicRewrite(source: revision.source, result: revision.result, pass: revision.pass) : nil
         } else if let rewrite = model.rewrite, !text.hasPrefix(rewrite.result) {
             model.rewrite = nil
         }
@@ -307,7 +319,9 @@ private struct ComposerDeparture {
                                height: .greatestFiniteMagnitude)
         let body = NSFont.systemFont(ofSize: NotchIslandTokens.bodyPointSize)
         let caption = NSFont.systemFont(ofSize: NotchIslandTokens.captionPointSize, weight: .medium)
-        let lines = [(model.text, body), (model.instruction, body), (model.message ?? "", caption)].filter { !$0.0.isEmpty }
+        // An interactive panel shows its message in the toolbar (`toolbar`), not under the draft.
+        let message = model.interactive ? "" : model.message ?? ""
+        let lines = [(model.text, body), (model.instruction, body), (message, caption)].filter { !$0.0.isEmpty }
         let textHeight = lines.reduce(CGFloat.zero) { height, line in
             let bounds = (line.0 as NSString).boundingRect(with: available,
                 options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: line.1])
@@ -351,8 +365,8 @@ private struct DictationPillView: View {
         }
         .accessibilityHidden(departing)
         .task(id: model.rewrite?.start) {
-            guard let start = model.rewrite?.start else { return }
-            do { try await Task.sleep(for: .seconds(ComposerMagicRewrite.duration)) }
+            guard let start = model.rewrite?.start, let duration = model.rewrite?.duration else { return }
+            do { try await Task.sleep(for: .seconds(duration)) }
             catch { return }
             if model.rewrite?.start == start, !departing { model.rewrite = nil }
         }
@@ -364,7 +378,7 @@ private struct DictationPillView: View {
         }
     }
 
-    private var hasDraftContent: Bool { !model.text.isEmpty || !model.instruction.isEmpty || model.message != nil }
+    private var hasDraftContent: Bool { !model.text.isEmpty || !model.instruction.isEmpty || (model.message != nil && !model.interactive) }
 
     private var draftViewport: some View {
         ViewThatFits(in: .vertical) {
@@ -374,7 +388,8 @@ private struct DictationPillView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background {
             ZStack {
-                if magic {
+                // A spoken instruction glows; a running Magic shimmers the text lightly, as a chunk pass's words do.
+                if model.instructing {
                     MagicPreviewGlow().transition(.opacity)
                 }
                 if let start = model.rippleStart, !departing {
@@ -384,7 +399,7 @@ private struct DictationPillView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .animation(reduceMotion || departing ? nil : .smooth, value: magic)
+        .animation(reduceMotion || departing ? nil : .smooth, value: model.instructing)
     }
 
     private var draftContent: some View {
@@ -399,7 +414,8 @@ private struct DictationPillView: View {
                 Text(verbatim: model.instruction).font(NotchIslandTokens.body).foregroundStyle(.purple)
                     .accessibilityLabel("Instruction: \(model.instruction)")
             }
-            if let message = model.message {
+            // With the toolbar there, a message sits in it and never takes the draft's room.
+            if let message = model.message, !model.interactive {
                 Text(message).font(NotchIslandTokens.caption).foregroundStyle(.secondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -408,7 +424,14 @@ private struct DictationPillView: View {
     private var toolbar: some View {
         HStack(spacing: 6) {
             action(.discard, actions.discard)
-            Spacer(minLength: 0)
+            if let message = model.message {
+                Text(message).font(NotchIslandTokens.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(message).accessibilityIdentifier("composer.message")
+            } else {
+                Spacer(minLength: 0)
+            }
             microphone
             magicControl
             action(.insert, actions.insert)
@@ -524,6 +547,10 @@ private struct ComposerGlyph: TextAttribute, Hashable {
         case poof
         case survivor(Int)
         case incoming(Int)
+        /// A chunk pass's crossfade: the old words fade out where they stood, the new ones fade in; the rest stays still.
+        case fadeOut
+        case fadeIn
+        case hidden
     }
     var role: Role?
     var waiting = false
@@ -562,15 +589,28 @@ private struct ComposerDraftText: View {
 
     private var animatedText: some View {
         let trailing = rewrite.map { String(text.dropFirst($0.result.count)) } ?? ""
-        let previous = rewrite.map { rewrite in
-            MagicPreviewEffects.marked(rewrite.source + trailing) { index in
+        let previous = rewrite.map { rewrite -> Text in
+            if rewrite.pass {
+                let changed = rewrite.sharedPrefix..<max(rewrite.sharedPrefix, rewrite.source.count - rewrite.sharedSuffix)
+                return MagicPreviewEffects.marked(rewrite.source + trailing) { index -> ComposerGlyph? in
+                    ComposerGlyph(role: changed.contains(index) ? .fadeOut : .hidden)
+                }
+            }
+            return MagicPreviewEffects.marked(rewrite.source + trailing) { index -> ComposerGlyph? in
                 if rewrite.diff.removed.contains(index) { return ComposerGlyph.poof }
                 return .survivor(index)
             }
         }
         let waiting = self.waiting
         func waits(_ index: Int) -> Bool { index < waiting.count && waiting[index] }
-        let current = rewrite.map { rewrite in
+        let current = rewrite.map { rewrite -> Text in
+            if rewrite.pass {
+                let changed = rewrite.sharedPrefix..<max(rewrite.sharedPrefix, rewrite.result.count - rewrite.sharedSuffix)
+                return MagicPreviewEffects.marked(text) { index -> ComposerGlyph? in
+                    let fades = changed.contains(index)
+                    return fades || waits(index) ? ComposerGlyph(role: fades ? .fadeIn : nil, waiting: waits(index)) : nil
+                }
+            }
             let targetCount = rewrite.result.count
             let sourceCount = rewrite.source.count
             var entrance = 0
@@ -622,8 +662,16 @@ private struct ComposerGlyphRenderer: TextRenderer {
             for run in line {
                 let glyph = run[ComposerGlyph.self]
                 // Words a chunk pass is cleaning shimmer (all of them while Magic runs), through a pass's transition too.
-                if glyph?.role != .poof, correcting || glyph?.waiting == true { shimmers.append(contentsOf: run) }
+                if glyph?.role != .poof, glyph?.role != .fadeOut, glyph?.role != .hidden, correcting || glyph?.waiting == true {
+                    shimmers.append(contentsOf: run)
+                }
                 switch glyph?.role {
+                case .hidden?: break
+                case .fadeOut?, .fadeIn?:
+                    let fade = min(1, max(0, elapsed / ComposerMagicRewrite.crossfadeSeconds))
+                    var faded = context
+                    faded.opacity = glyph?.role == .fadeIn ? fade : 1 - fade
+                    faded.draw(run)
                 case .poof?: MagicPreviewEffects.drawPoof(run, progress: poof, in: context)
                 case .incoming(let ordinal)?:
                     let delay = Double(ordinal / glyphsPerPiece) * ChunkEntrance.gapMs / 1000

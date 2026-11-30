@@ -50,6 +50,8 @@ import LegatoKeyboardCore
         public let id: Int
         public let source: String
         public let result: String
+        /// A chunk pass landed (calm: the changed words crossfade), not a Magic rewrite of the whole draft.
+        public var pass = false
     }
     public private(set) var visualRevision: VisualRevision?
     public internal(set) var message: String?
@@ -185,16 +187,16 @@ import LegatoKeyboardCore
                 base = result
             } catch {
                 guard revision == generation else { return }
-                message = "Magic couldn't finish. Your draft is ready to retry."
+                message = "Magic couldn't finish. Try again."
             }
             isCorrecting = false
             correction = nil
         }
     }
 
-    private func showRevision(from source: String, to result: String) {
+    private func showRevision(from source: String, to result: String, pass: Bool = false) {
         visualID += 1
-        visualRevision = .init(id: visualID, source: source, result: result)
+        visualRevision = .init(id: visualID, source: source, result: result, pass: pass)
     }
 
     /// A new open unit: the chunk state, the shown pass and its shimmer are dropped (a pass still running lands nowhere).
@@ -289,7 +291,7 @@ import LegatoKeyboardCore
                 let before = self.text
                 self.chunkMark = nil
                 self.chunkShown = shown.map { ChunkShown(end: $0.end, text: $0.text) }
-                if self.text != before { self.showRevision(from: before, to: self.text) }
+                if self.text != before { self.showRevision(from: before, to: self.text, pass: true) }
             },
             log: { [weak self] event, fields in self?.diagnostics?(event, fields) })
     }
