@@ -519,8 +519,8 @@ private struct ComposerOverflow<Content: View>: View {
 
 /// How a glyph of the draft is drawn: its part in a rewrite transition (`role`) and whether a chunk pass is cleaning it now
 /// (`waiting`, the shimmer; `PreviewLayout.marks(for:)`, as on the iPhone).
-private struct ComposerGlyph: TextAttribute, Equatable {
-    enum Role: Equatable {
+private struct ComposerGlyph: TextAttribute, Hashable {
+    enum Role: Hashable {
         case poof
         case survivor(Int)
         case incoming(Int)
