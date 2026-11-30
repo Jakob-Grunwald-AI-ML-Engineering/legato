@@ -528,18 +528,38 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
 
     /// Chunk mode: a tap or the stop closed the open unit (`open`), which the preview showed as `shown`: it keeps showing that and
-    /// shimmers what `chunkText` still cleans: the words after the frozen sentences, or none when the last pass covers them all.
-    /// True when the run changed.
-    private func markChunkRest(_ run: inout LiveDictationRun, open: (key: Int, text: String), shown: String?) -> Bool {
+    /// shimmers what is cleaned now. A tap (`whole`): all of it (`chunkWhole`). The stop: what `chunkText` still cleans, the
+    /// words after the frozen sentences, or none when the last pass covers them all. True when the run changed.
+    private func markChunkRest(_ run: inout LiveDictationRun, open: (key: Int, text: String), shown: String?, whole: Bool = false) -> Bool {
         guard run.chunked, let state = chunk, state.runID == run.runID, let start = run.wordStart(key: open.key),
               start == state.unit.start else { return false }
         let end = start + Self.wordCount(open.text)
         guard state.unit.frozenEnd <= end else { return false }
-        let skip = state.unit.text(through: end) != nil ? Self.wordCount(shown ?? open.text) : Self.wordCount(state.unit.frozenText)
+        let skip = whole ? 0
+            : state.unit.text(through: end) != nil ? Self.wordCount(shown ?? open.text) : Self.wordCount(state.unit.frozenText)
         return run.setCleaning(start: start, .init(skip: skip, end: end, shown: shown))
     }
 
-    /// A chunk run's unit closed by a tap or the stop (`unit`: its raw words): the frozen sentences and the last pass's text when
+    /// Chunk mode: a tap closed the unit `key` (`unit`: its raw words, `shown`: what the preview showed). Its draft is a final
+    /// whole pass, a line's request over all of its raw words, frozen sentences included (`submitLive`). Should that fail, be
+    /// rejected or run out of time, the draft is the preview's cleaned text: a pass still running at the tap, when it cleans,
+    /// with the raw words after it; else what the preview showed (raw words only where it showed them).
+    private func chunkFallback(_ unit: String, key: Int, run: LiveDictationRun, shown: String?) -> Task<String, Never> {
+        let start = run.wordStart(key: key)
+        let state = chunk.flatMap { $0.runID == run.runID && $0.unit.start == start ? $0 : nil }
+        return Task { await Self.chunkFallback(unit, state: state, shown: shown) }
+    }
+    private static func chunkFallback(_ unit: String, state: ChunkState?, shown: String?) async -> String {
+        if let state, let running = state.running, let pass = await running.task.value, pass.cleaned {
+            var landed = state.unit
+            if landed.land(pass) != nil, let covered = landed.shown {
+                return LiveSegment.joined([covered.text, LiveChunking.words(from: covered.end - state.unit.start, of: unit)])
+            }
+        }
+        return shown ?? unit
+    }
+
+    /// A chunk run's unit closed by the stop (`unit`: its raw words): the frozen sentences and the last pass's text when
     /// they cover it (or the pass running over the rest, awaited); otherwise the frozen sentences and the rest cleaned once more,
     /// a window of about `LiveChunking.capWords`. Nil when nothing is frozen and no pass covers it (the unit is cleaned as usual),
     /// or when that last call failed.
@@ -737,10 +757,11 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             if endsRun { Task { [weak self] in await self?.finishLive() } }
             return
         }
-        let marked = instructions == nil && markChunkRest(&run, open: open, shown: shown)
+        // Chunk mode: the tap's final whole pass cleans all of the unit, so all of it shimmers until it lands.
+        let marked = instructions == nil && markChunkRest(&run, open: open, shown: shown, whole: true)
         if (cut.editPreview && run.markForPreview(key: open.key, operationID: cut.operationID, source: shown)) || marked { publishLive(run) }
         Task { [weak self] in
-            await self?.submitLive(open.text, key: open.key, run: run, instructions: instructions)
+            await self?.submitLive(open.text, key: open.key, run: run, instructions: instructions, chunkTap: true, shown: shown)
             if endsRun { await self?.finishLive() }
         }
     }
@@ -882,6 +903,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// sequence -> the key of the segment that closed the sentence in the run, and the unit's segments when it was sent
     /// (a unit the keyboard's split cut since then is cleaned again; this result is stale).
     @ObservationIgnored private var liveKeys: [Int: (key: Int, range: Range<Int>?)] = [:]
+    /// Chunk mode, by cleanup sequence: what a tapped unit's draft becomes when its whole pass fails (`chunkFallback`).
+    @ObservationIgnored private var chunkTapFallbacks: [Int: Task<String, Never>] = [:]
     /// A take began while the run before it still ends (its stop waits for its last words and cleanup): what the later
     /// takes bring (their speech, stops and starts) waits here, in order, and goes in once that run is complete, so each
     /// take is a run of its own. The link carries one run at a time, and a new take's words never join an old run.
@@ -1287,11 +1310,17 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     @ObservationIgnored private var styleRequests: [Int: StyleRequest] = [:]
 
     /// Sends a closed unit (`key`: its last segment) to cleanup, against the text before the run and the units so far.
+    /// `chunkTap`: a tap closed the unit, which the preview showed as `shown`.
     private func submitLive(_ unit: String, key sequence: Int, run: LiveDictationRun,
-                            instructions: String? = nil, includePreviousLines: Bool = true) async {
-        // Chunk mode: the frozen sentences and the last pass already cleaned these words (or all but a bounded rest): one piece,
-        // without cleaning the whole unit again. A hold's instruction cleans afresh from the raw words below.
-        if run.chunked, instructions == nil, includePreviousLines, let text = await chunkText(for: unit, key: sequence, run: run) {
+                            instructions: String? = nil, includePreviousLines: Bool = true, chunkTap: Bool = false, shown: String? = nil) async {
+        // Chunk mode, a tap: a final whole pass cleans all of the unit once more from its raw words, as a line (below), and the
+        // preview's cleaned text stands in should it fail (`chunkFallback`).
+        let tapFallback = run.chunked && chunkTap && instructions == nil && includePreviousLines
+            ? chunkFallback(unit, key: sequence, run: run, shown: shown) : nil
+        // Chunk mode, the stop: the frozen sentences and the last pass already cleaned these words (or all but a bounded rest):
+        // one piece, without cleaning the whole unit again. A hold's instruction cleans afresh from the raw words below.
+        if run.chunked, tapFallback == nil, instructions == nil, includePreviousLines,
+           let text = await chunkText(for: unit, key: sequence, run: run) {
             guard var current = liveRun, current.runID == run.runID else { return }
             let before = [liveAnchor, current.text(before: sequence)].filter { !$0.isEmpty }.joined(separator: " ")
             if current.setCleaned(key: sequence, text: SentenceStart.capitalized(text, after: before)) { publishLive(current) } else { liveRun = current }
@@ -1308,6 +1337,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         let id = liveCleanupSequence
         liveCleanupSequence += 1
         liveKeys[id] = (sequence, run.unitRange(key: sequence))
+        if let tapFallback { chunkTapFallbacks[id] = tapFallback }
         if run.staged, let styleDiagnostics, let field = styleField?(), let takeID = UUID(uuidString: run.runID) {
             let request = StyleRequest(field: field, takeID: takeID, action: run.isMarkedForPreview(key: sequence) ? .magic : .cleanup,
                                        instruction: .init(instructions))
@@ -1469,6 +1499,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         }
         let styleRequest = styleRequests.removeValue(forKey: line.sequence)
         let specState = liveSpecState.removeValue(forKey: line.sequence)
+        let tapFallback = chunkTapFallbacks.removeValue(forKey: line.sequence)
         guard var run = liveRun, let (key, range) = liveKeys.removeValue(forKey: line.sequence) else { return }
         // The user swiped: this unit already stands as its raw words.
         if rawSent.contains(line.sequence) {
@@ -1499,6 +1530,21 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
                                            "segments": segments, "rawChars": line.raw.count, "chars": text.count, "ms": ms as Any]
                 .merging(Self.cleanupTiming(line, speculation: specState)) { $1 })
             if shown { publishLive(run) } else { liveRun = run }
+        } else if let tapFallback {
+            // Chunk mode: a tap's whole pass failed or ran out of time. The draft is the preview's cleaned text, never the raw words
+            // a pass cleaned. Counted as in cleanup until it stands, so a stop waits for it.
+            diagnostics?("live2.cleanup", ["landed": false, "reason": line.reason ?? "raw", "detail": line.detail ?? "", "rawChars": line.raw.count,
+                                           "ms": ms as Any, "fallback": "preview"].merging(Self.cleanupTiming(line, speculation: specState)) { $1 })
+            pending += 1
+            let runID = run.runID
+            Task { [weak self] in
+                let text = await tapFallback.value
+                guard let self else { return }
+                self.pending = max(0, self.pending - 1)
+                guard var run = self.liveRun, run.runID == runID, run.runID != self.sealedLiveRunID, run.unitRange(key: key) == range else { return }
+                let before = [self.liveAnchor, run.text(before: key)].filter { !$0.isEmpty }.joined(separator: " ")
+                if run.setCleaned(key: key, text: SentenceStart.capitalized(text, after: before)) { self.publishLive(run) } else { self.liveRun = run }
+            }
         } else {
             // A staged unit whose cleanup failed or ran out of time is typed as its raw words.
             let shown = run.setRaw(key: key)
@@ -1595,7 +1641,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         discardTimer?.cancel(); discardTimer = nil
         chunk?.running?.task.cancel(); chunk = nil
         previewHoldRunID = nil
-        liveSubmitted = [:]; liveKeys = [:]; rawSent = []; liveFinishedAt = nil
+        liveSubmitted = [:]; liveKeys = [:]; chunkTapFallbacks = [:]; rawSent = []; liveFinishedAt = nil
         styleRequests.removeAll()
         held = nil; heldAwaitsStop = false; liveTakeOpen = false; pausedRunID = nil
         let waiting = stopWaiters; stopWaiters = []

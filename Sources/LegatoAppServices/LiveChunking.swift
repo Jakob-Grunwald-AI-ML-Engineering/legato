@@ -10,7 +10,8 @@ import LegatoVocabulary
 /// came from (`WordAlignment`), and the preview shows it. A sentence is frozen once a later pass has seen it again and it still
 /// ends there as a sentence, with something after it (`settled`): no later pass cleans it again, so a pass's window stays near
 /// `capWords`, and a thinking pause mid-sentence never freezes half a sentence (the next pass joins the halves). Nothing goes to
-/// the field until the person taps; the tap takes the frozen sentences and a final clean of the rest as one piece. Every position
+/// the field until the person taps; the tap cleans the whole unit once more from its raw words (a final whole pass) into one
+/// piece, and the stop takes the frozen sentences and a final clean of the rest. Every position
 /// here counts the run's raw words (whitespace-separated words of its finals, in speaking order).
 public enum LiveChunking {
     /// A pass cleans at most about this many raw words: about 1.5 s for the local model on the phone CPU (measured
@@ -90,7 +91,7 @@ public enum LiveChunking {
     }
 
     /// The chunk state of one open unit, whose raw words start at `start`: the frozen sentences, then the last pass over the
-    /// raw words after them. The preview shows both; the tap sends both, with the words no pass saw cleaned once more.
+    /// raw words after them. The preview shows both; the stop sends both, with the words no pass saw cleaned once more.
     public struct Unit: Sendable, Equatable {
         public let start: Int
         public private(set) var frozen: [Sentence] = []
