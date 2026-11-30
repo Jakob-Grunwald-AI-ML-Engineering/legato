@@ -26,7 +26,8 @@ targets:
   Legato:
     type: application
     platform: macOS
-    sources: [App]
+    # Shared/LocalCleanup: the local cleanup pilot, shared with the iPhone app (compiles out without the llama opt-in).
+    sources: [App, ../Shared/LocalCleanup]
     dependencies:
       - package: LegatoKit
         product: LegatoDevHarness
@@ -58,6 +59,24 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
+    # The optional "Local (pilot)" cleanup engine (Debug, opt-in), as on the iPhone: Config/App-Debug.xcconfig includes a
+    # git-ignored Config/LocalLlama.xcconfig that points LEGATO_LLAMA_SLICE at the macos-arm64 slice of a local llama.cpp
+    # build and links it (scripts/dev/local-llama.md). Without that file nothing links, this script does nothing and the
+    # pilot's code compiles out (`DEBUG && canImport(llama)`).
+    configFiles:
+      Debug: Config/App-Debug.xcconfig
+    postBuildScripts:
+      - name: Embed llama (Debug, opt-in)
+        basedOnDependencyAnalysis: false
+        script: |
+          [ -n "${LEGATO_LLAMA_SLICE:-}" ] && [ "$CONFIGURATION" = Debug ] && [ "$PLATFORM_NAME" = macosx ] || exit 0
+          src="$LEGATO_LLAMA_SLICE/llama.framework"
+          dst="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$dst"
+          rsync -a --delete "$src" "$dst/"
+          if [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${CODE_SIGNING_ALLOWED:-YES}" = YES ]; then
+            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$dst/llama.framework"
+          fi
     settings:
       base:
         PRODUCT_NAME: Legato

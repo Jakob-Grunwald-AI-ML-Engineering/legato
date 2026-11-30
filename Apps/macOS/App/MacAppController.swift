@@ -111,7 +111,14 @@ import OSLog
                 groupsLiveHistory: true)
             instruction = InstructionSession(runner: MacOfflineInstructionRunner(), history: history)
         } else {
+            #if DEBUG && canImport(llama)
+            // Debug builds with the local llama.cpp opt-in: "Local (pilot)" beside the Claude models (Apps/Shared/LocalCleanup).
+            LocalPilot.shared.startMac()
+            pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true,
+                                         wrapCleaner: { LocalPilot.shared.makeRouter(remote: $0, personalization: $1) })
+            #else
             pipeline = DictationPipeline(vocabularyURL: vocabularyURL, recentTakes: recentTakes, history: history, groupsLiveHistory: true)
+            #endif
             instruction = InstructionSession(vocabularyURL: vocabularyURL, history: history)
         }
         #else

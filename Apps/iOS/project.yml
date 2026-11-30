@@ -44,6 +44,8 @@ targets:
       - App
       - Shared
       - KeyboardUI
+      # The local cleanup pilot's engine and router, shared with the Mac app (compiles out without the llama opt-in).
+      - ../Shared/LocalCleanup
     dependencies:
       - package: LegatoKit
         product: LegatoDevHarness
