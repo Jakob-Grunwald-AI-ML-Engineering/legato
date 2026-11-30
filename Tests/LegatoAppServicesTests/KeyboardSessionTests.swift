@@ -566,7 +566,9 @@ private final class HeldCleaner: SentenceCleaning {
         switch end {
         case .replay:
             let timeline = DictationReplayTimeline(frames: [
-                .init(at: 0.05, json: #"{"tokens":[{"text":"we ship on friday","is_final":true},{"text":"<end>","is_final":true}]}"#)])
+                .init(at: 0.05, json: #"{"tokens":[{"text":"we ship on friday","is_final":true},{"text":"<end>","is_final":true}]}"#),
+                // Quiet after the words, as in a recording: the replay's end comes after its last segment reached the sink.
+                .init(at: 5, json: #"{"tokens":[]}"#)])
             try await keyboard.debugDictationReplay(timeline, speed: 10)
         case .stop:
             try await keyboard.debugDictationLine("we ship on friday")
