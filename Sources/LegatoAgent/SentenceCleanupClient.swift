@@ -30,10 +30,7 @@ public struct SentenceCleanupInput: Sendable {
     /// Set for line-by-line dictation into a field: selects the cleanup-only prompt (cacheable, spoken
     /// formatting commands, line breaks kept) instead of the composer's copyedit.
     public let dictation: DictationCleanupContext?
-    public let writingSettings: ComposerWritingSettings?
-    public init(sentenceID: String, sequence: Int, text: String, vocabulary: [String], dictation: DictationCleanupContext? = nil,
-                writingSettings: ComposerWritingSettings? = nil) {
-        self.writingSettings = writingSettings
+    public init(sentenceID: String, sequence: Int, text: String, vocabulary: [String], dictation: DictationCleanupContext? = nil) {
         self.sentenceID = sentenceID; self.sequence = sequence; self.text = text; self.vocabulary = vocabulary; self.dictation = dictation
     }
 }
@@ -139,8 +136,8 @@ public struct SentenceCleanupClient: SentenceCleaning {
     private let onUsage: @Sendable (String, Int, JSONValue) async -> Void
     /// The model for dictation cleanup, read per request so a settings change applies to the next sentence.
     private let model: @Sendable () -> ModelChoice
-    /// The person's own instructions, appended to every dictation prompt (lines, sends, takes), read per request. An input's
-    /// `writingSettings` overrides them.
+    /// The person's own instructions, appended to every dictation prompt (lines, sends, takes), read per request
+    /// (`CleanupSettings`, their one owner).
     private let personalPrompt: @Sendable () -> String
     private static let maximumToolBytes = 65_536
     /// Reports cumulative numeric token metadata once for each attempted provider request,
@@ -166,7 +163,7 @@ public struct SentenceCleanupClient: SentenceCleaning {
         try DictationCleanupValidation.checkLine(input, wholeDraft: wholeDraft)
         let chosen = input.dictation == nil ? .haiku : model()
         let context = await requestContext(text: input.text, vocabulary: input.vocabulary, warming: input.sentenceID == "warm")
-        let personal = input.writingSettings?.personalPrompt ?? personalPrompt()
+        let personal = personalPrompt()
         let request = try Self.request(input, model: chosen, wholeDraft: wholeDraft, context: context, personal: personal)
         let (submitted, metrics) = try await submission(of: request, tool: "submit_sentence", maxToolBytes: Self.maximumToolBytes,
                                                         usageID: input.sentenceID, usageSequence: input.sequence, model: chosen.rawValue, onPreview: onPreview)

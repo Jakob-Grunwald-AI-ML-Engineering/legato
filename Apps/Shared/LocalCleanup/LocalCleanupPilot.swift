@@ -223,7 +223,7 @@ struct LocalPilotCleaner: SentenceCleaning {
     static let maxTerms = 40
 
     private static func local(_ input: SentenceCleanupInput) -> Bool {
-        LocalPilotSetting.isSelected && input.dictation != nil && input.dictation?.instructions == nil && input.writingSettings == nil
+        LocalPilotSetting.isSelected && input.dictation != nil && input.dictation?.instructions == nil
     }
 
     func boundsItself(_ input: SentenceCleanupInput) -> Bool { Self.local(input) || remote.boundsItself(input) }

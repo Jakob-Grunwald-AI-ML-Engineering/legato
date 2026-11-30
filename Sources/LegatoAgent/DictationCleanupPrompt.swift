@@ -16,7 +16,7 @@ public struct DictationCleanupPrompt: Sendable, Equatable {
     public enum Variant: String, Sendable, CaseIterable { case full, compact }
 
     /// A dictated line in its style, or the composer's sentence copyedit when `input.dictation` is nil. `personal`: the person's
-    /// own instructions, appended to a dictation prompt (Claude's; nil: the input's `writingSettings`, none for the local model).
+    /// own instructions, appended to a dictation prompt (Claude's; none for the local model).
     public static func line(_ input: SentenceCleanupInput, context: CleanupPersonalization, variant: Variant = .full,
                             personal: String? = nil) throws -> Self {
         let style = input.dictation?.style ?? .line
@@ -29,7 +29,7 @@ public struct DictationCleanupPrompt: Sendable, Equatable {
             if style == .send, let instructions = dictation.instructions { fields["instructions"] = .string(instructions) }
         }
         let system = input.dictation == nil ? context.systemPrompt(copyeditInstruction)
-            : PromptLayers.applyingPreferences(personal ?? input.writingSettings?.personalPrompt ?? "", to: context.systemPrompt(system(style, variant)))
+            : PromptLayers.applyingPreferences(personal ?? "", to: context.systemPrompt(system(style, variant)))
         return .init(system: system, user: try json(.object(fields)))
     }
 

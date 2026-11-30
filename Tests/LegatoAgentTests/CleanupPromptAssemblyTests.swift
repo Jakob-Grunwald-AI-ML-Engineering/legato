@@ -35,8 +35,7 @@ private func requests(personalization: CleanupPersonalization?) async -> [Data] 
         dictation: .init(textBeforeCursor: "", style: .send, instructions: "make it formal")))
     _ = try? await haiku.clean(.init(sentenceID: "s-5", sequence: 5, text: "dear anna thanks best regards", vocabulary: [],
         dictation: .init(style: .send, instructions: "make it formal")), preview: { _ in })
-    _ = try? await haiku.clean(.init(sentenceID: "s-6", sequence: 6, text: "fix this", vocabulary: [],
-        writingSettings: nil))
+    _ = try? await haiku.clean(.init(sentenceID: "s-6", sequence: 6, text: "fix this", vocabulary: []))
     _ = try? await haiku.cleanTake(.init(takeID: "t-1", text: "so um the release is on friday", vocabulary: ["Legato"],
         recentTakes: recent, textBeforeCursor: String(repeating: "x", count: 700), fieldDocument: false))
     _ = try? await sonnet.cleanTake(.init(takeID: "t-2", text: "the release is friday", vocabulary: [], recentTakes: [],

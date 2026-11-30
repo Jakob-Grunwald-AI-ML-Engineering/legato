@@ -43,9 +43,9 @@ private final class OfflineRequest: MessagesStreaming {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(suggest ? styleCue : "", forKey: ComposerWritingSettings.promptKey)
         let input = SentenceCleanupInput(sentenceID: "fixture", sequence: 0, text: probe.draft, vocabulary: [],
-                                         dictation: .init(style: mode, instructions: probe.instruction),
-                                         writingSettings: .init(in: defaults))
-        do { _ = try await SentenceCleanupClient(client: self).clean(input) }
+                                         dictation: .init(style: mode, instructions: probe.instruction))
+        let personal = ComposerWritingSettings(in: defaults).personalPrompt
+        do { _ = try await SentenceCleanupClient(client: self, personalPrompt: { personal }).clean(input) }
         catch SentenceCleanupError.incomplete { /* Expected; the local transport provides no model output. */ }
         return try JSONDecoder().decode(JSONValue.self, from: #require(captured.withLock { $0 }))
     }
