@@ -120,9 +120,7 @@ enum AudioDiagnostics {
             "sessionSampleRate": session.sampleRate,
             "liveActivities": Activity<DictationAttributes>.activities.count,
             "settings": [
-                "keepSessionActiveBetweenRuns": Settings.keepSessionActiveBetweenRuns,
                 "airpodsIdleBuiltIn": Settings.airpodsIdleBuiltIn,
-                "policy": Settings.audioPolicy.rawValue,
             ] as [String: Any],
         ]
     }
