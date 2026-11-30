@@ -58,15 +58,16 @@ extension InstructionRunner: InstructionRunning {}
         self.runner = runner; self.history = history
     }
 
-    /// The model from the composer's setting (`composer.liveModel`), the personal prompt and the vocabulary, as the
-    /// composer's writer uses them.
-    public convenience init(vocabularyURL: URL, history: (any HistoryStore)? = nil, defaults: UserDefaults = .standard) {
-        nonisolated(unsafe) let store = defaults
+    /// The cleanup model and the personal prompt (`CleanupSettings`: `cleanupDefaults` holds the model, the App Group on iOS) and
+    /// the vocabulary, as every cleanup uses them.
+    public convenience init(vocabularyURL: URL, history: (any HistoryStore)? = nil, defaults: UserDefaults = .standard,
+                            cleanupDefaults: UserDefaults = .standard) {
+        let settings = CleanupSettings(models: cleanupDefaults, prompts: defaults)
         let preferences = RequestVocabulary(fileURL: vocabularyURL, settings: EngineSettings(defaults: defaults), history: history)
         self.init(runner: InstructionRunner(
             client: MessagesStream(keyStore: KeychainKeyStore()),
-            model: { ComposerWritingSettings(in: store).model },
-            personalPrompt: { ComposerWritingSettings(in: store).personalPrompt },
+            model: { settings.model },
+            personalPrompt: { settings.personalPrompt },
             personalization: { await preferences.cleanup(for: $0) }), history: history)
     }
 

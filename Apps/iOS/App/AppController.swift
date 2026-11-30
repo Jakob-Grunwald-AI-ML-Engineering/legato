@@ -73,7 +73,8 @@ final class AppController {
                                           supportsLive: true, groupsLiveHistory: true, stagedLive: true)
             #endif
             keyboardSession = KeyboardSession(microphone: microphone, sink: dictation,
-                                              instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history))
+                                              instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history,
+                                                                           cleanupDefaults: AppGroup.defaults))
         }
         dictation.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
         #else
@@ -81,12 +82,13 @@ final class AppController {
                                       recentTakes: recentTakes, history: history, defaults: AppGroup.defaults,
                                       supportsLive: true, groupsLiveHistory: true, stagedLive: true)
         keyboardSession = KeyboardSession(microphone: microphone, sink: dictation,
-                                          instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history))
+                                          instruction: InstructionSession(vocabularyURL: root.appending(path: "vocabulary.json"), history: history,
+                                                                           cleanupDefaults: AppGroup.defaults))
         #endif
         #if LEGATO_INTERNAL
         keyboardSession.instruction.diagnostics = { event, fields in AudioDiagnostics.log(event, fields) }
         #endif
-        ComposerWritingSettings.migrateLegacyKeys()
+        CleanupSettings(models: AppGroup.defaults).migrate()
         holdActivity = HoldActivityPresenter(microphone: microphone, keyboard: keyboardSession)
         #if LEGATO_INTERNAL
         keyboardHost = IOSMeetingFixture.current == nil ? KeyboardLinkHost() : nil

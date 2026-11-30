@@ -22,7 +22,8 @@ public enum DictationSendSetting {
     /// the next start continues the take. Either `LiveSend`. Read when the take pauses.
     public static let pauseSendsKey = "dictation.pauseSends"
     public static let defaultPauseSends = false
-    /// Which model cleans each finished sentence in `live` (`haiku`, `sonnet`).
+    /// The one cleanup model (`CleanupSettings`): automatic passes, a tap or Magic, a hold or a spoken instruction, on both
+    /// platforms (`haiku`, `sonnet`, `opus`; a Debug build may store its local pilot here, which Claude reads as the default).
     public static let cleanupModelKey = "dictation.cleanupModel"
     public static let pauseKey = "dictation.pause"
     public static let pauseRange: ClosedRange<Double> = 1.0...10.0
@@ -50,10 +51,19 @@ public enum DictationSendSetting {
     public static func pauseSends(in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: pauseSendsKey) as? Bool ?? defaultPauseSends
     }
-    /// Haiku or Sonnet; anything else (a stale or unknown value) is the default.
+    /// Haiku, Sonnet or Opus; anything else (a stale or unknown value, the local pilot) is the default.
     public static func cleanupModel(in defaults: UserDefaults = .standard) -> ModelChoice {
         let stored = defaults.string(forKey: cleanupModelKey).flatMap(ModelChoice.init(settingValue:))
         return stored ?? defaultCleanupModel
+    }
+    /// Once: the old Writing / Instruction model (`ComposerWritingSettings.legacyModelKey` in `legacy`) becomes the cleanup model
+    /// in `defaults` when none is stored there; the old key is removed either way.
+    public static func adoptLegacyModel(from legacy: UserDefaults, into defaults: UserDefaults) {
+        guard let old = legacy.string(forKey: ComposerWritingSettings.legacyModelKey) else { return }
+        if defaults.object(forKey: cleanupModelKey) == nil, let model = ModelChoice(rawValue: old) {
+            defaults.set(model.settingValue, forKey: cleanupModelKey)
+        }
+        legacy.removeObject(forKey: ComposerWritingSettings.legacyModelKey)
     }
     public static func pause(in defaults: UserDefaults = .standard) -> Double {
         clampedPause(defaults.object(forKey: pauseKey) as? Double ?? defaultPause)
@@ -61,15 +71,30 @@ public enum DictationSendSetting {
 }
 
 public extension ModelChoice {
-    /// The two models the cleanup setting offers.
-    static let cleanupChoices: [ModelChoice] = [.haiku, .sonnet]
-    /// The stored setting value (`haiku`, `sonnet`); nil for anything else.
+    /// The models the cleanup setting offers.
+    static let cleanupChoices: [ModelChoice] = [.haiku, .sonnet, .opus]
+    /// The stored setting value (`haiku`, `sonnet`, `opus`); nil for anything else.
     init?(settingValue: String) {
         switch settingValue {
         case "haiku": self = .haiku
         case "sonnet": self = .sonnet
+        case "opus": self = .opus
         default: return nil
         }
     }
-    var settingValue: String { self == .sonnet ? "sonnet" : "haiku" }
+    var settingValue: String {
+        switch self {
+        case .haiku: "haiku"
+        case .sonnet: "sonnet"
+        case .opus: "opus"
+        }
+    }
+    /// The name a settings picker shows.
+    var displayName: String {
+        switch self {
+        case .haiku: "Haiku"
+        case .sonnet: "Sonnet"
+        case .opus: "Opus"
+        }
+    }
 }

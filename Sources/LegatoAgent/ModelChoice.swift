@@ -1,21 +1,23 @@
 import Foundation
 import LegatoRoom
 
-/// The writing preferences shared by the composer's Magic button and spoken instructions.
+/// The personal instructions every Claude cleanup pass carries (`CleanupSettings` reads them for the cleanup client); the
+/// trained local model keeps its fixed prompt without them.
 public struct ComposerWritingSettings: Sendable {
-    public static let modelKey = "composer.liveModel"
     public static let promptKey = "composer.personalPrompt"
-    public let model: ModelChoice
+    /// The old composer "Writing model" / iPhone "Instruction model": nothing reads it now. `DictationSendSetting` adopts a value
+    /// stored here once as the cleanup model (`adoptLegacyModel`) and removes it.
+    public static let legacyModelKey = "composer.liveModel"
     public let personalPrompt: String
 
     public init(in defaults: UserDefaults = .standard) {
-        model = ModelChoice(rawValue: defaults.string(forKey: Self.modelKey) ?? "") ?? .haiku
         personalPrompt = defaults.string(forKey: Self.promptKey) ?? ""
     }
+    public init(personalPrompt: String) { self.personalPrompt = personalPrompt }
 
     /// The iPhone's Settings once wrote these keys, which nothing read: a value set there moves to the owner's key
     /// (unless that already holds one) so the user's choice takes effect. The old keys are removed.
-    public static let legacyKeys = [modelKey: "microphone.liveModel", promptKey: "microphone.personalPrompt"]
+    public static let legacyKeys = [legacyModelKey: "microphone.liveModel", promptKey: "microphone.personalPrompt"]
     public static func migrateLegacyKeys(in defaults: UserDefaults = .standard) {
         for (key, legacy) in legacyKeys {
             guard let value = defaults.string(forKey: legacy) else { continue }

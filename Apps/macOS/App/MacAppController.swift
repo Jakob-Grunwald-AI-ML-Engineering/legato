@@ -98,6 +98,8 @@ import OSLog
         let recentTakes = RecentTakesStore(fileURL: root.appending(path: "recent-takes.json"))
         history = LearningHistoryStore(JSONLHistoryStore(fileURL: root.appending(path: "history.jsonl")), vocabulary: vocabulary, recentTakes: recentTakes, styleDiagnostics: styleLog)
         let vocabularyURL = root.appending(path: "vocabulary.json")
+        // One cleanup model: an old "Writing model" becomes it once.
+        CleanupSettings().migrate()
         meetings = MeetingController(root: Self.meetingsRoot(in: root), vocabularyURL: vocabularyURL)
         let pipeline: DictationPipeline
         let instruction: InstructionSession

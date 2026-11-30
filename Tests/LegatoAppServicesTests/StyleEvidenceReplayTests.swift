@@ -42,7 +42,6 @@ private final class OfflineRequest: MessagesStreaming {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(suggest ? styleCue : "", forKey: ComposerWritingSettings.promptKey)
-        defaults.set(ModelChoice.haiku.rawValue, forKey: ComposerWritingSettings.modelKey)
         let input = SentenceCleanupInput(sentenceID: "fixture", sequence: 0, text: probe.draft, vocabulary: [],
                                          dictation: .init(style: mode, instructions: probe.instruction),
                                          writingSettings: .init(in: defaults))

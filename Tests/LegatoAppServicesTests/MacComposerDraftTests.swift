@@ -180,18 +180,22 @@ private actor DraftHistory: HistoryStore {
         await session.debugStop()
     }
 
-    @Test func magicAndSpokenInstructionsReadTheCurrentMacWritingPreferences() async throws {
+    /// One cleanup model and one personal prompt (`CleanupSettings`) for the automatic pass, Magic and a spoken instruction,
+    /// read per request.
+    @Test func everyDraftCleanupReadsTheCurrentCleanupModelAndPersonalInstructions() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         func set(_ model: ModelChoice, _ preference: String) {
-            defaults.set(model.rawValue, forKey: ComposerWritingSettings.modelKey)
+            defaults.set(model.settingValue, forKey: DictationSendSetting.cleanupModelKey)
             defaults.set(preference, forKey: ComposerWritingSettings.promptKey)
         }
         let recorder = WritingRequestRecorder()
-        let (session, draft) = session(SentenceCleanupClient(client: recorder, model: { .haiku }), defaults: defaults)
+        let client = CleanupSettings(models: defaults, prompts: defaults).client(recorder)
+        let (session, draft) = session(client, defaults: defaults, cleansAsYouSpeak: true)
         set(.sonnet, "Use short paragraphs.")
-        try await session.debugLine("sample draft")
+        try await session.debugLine("we leave at five. then we bring all the charts")
+        try await poll { recorder.bodies.withLock { $0.count } == 1 && draft.previewLayout.waiting.isEmpty }
         await session.magicDraft()
         await draft.settleCorrection()
         set(.opus, "Use British spelling.")
@@ -200,8 +204,9 @@ private actor DraftHistory: HistoryStore {
         await session.endMagic()
         await draft.settleCorrection()
         let requests = try recorder.bodies.withLock { bodies in try bodies.map { try JSONDecoder().decode(JSONValue.self, from: $0) } }
-        #expect(requests.count == 2)
-        for (request, expected) in zip(requests, [(ModelChoice.sonnet, "Use short paragraphs."), (.opus, "Use British spelling.")]) {
+        #expect(requests.count == 3)
+        let expected: [(ModelChoice, String)] = [(.sonnet, "Use short paragraphs."), (.sonnet, "Use short paragraphs."), (.opus, "Use British spelling.")]
+        for (request, expected) in zip(requests, expected) {
             #expect(request["model"] == .string(expected.0.rawValue))
             let blocks = try #require(request["system"]).decode([JSONValue].self)
             let system = try #require(blocks.first?["text"]).decode(String.self)
@@ -210,7 +215,7 @@ private actor DraftHistory: HistoryStore {
         let messages = try #require(requests.last?["messages"]).decode([JSONValue].self)
         let data = try #require(messages.first?["content"]).decode(String.self)
         let raw = try JSONDecoder().decode(JSONValue.self, from: Data(data.utf8))
-        #expect(raw["instructions"] == .string("make it polite") && raw["text"] == .string("sample draft"))
+        #expect(raw["instructions"] == .string("make it polite") && raw["text"] == .string("we leave at five. then we bring all the charts"))
         await session.debugStop()
     }
 

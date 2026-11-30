@@ -169,12 +169,10 @@ import LegatoKeyboardCore
         revision += 1
         let generation = revision
         let shown = base
-        let settings = ComposerWritingSettings(in: defaults)
         correction = Task {
             do {
                 let requestID = UUID()
-                let result = try await pipeline.cleanDraft(source, instructions: instructions, writingSettings: settings,
-                                                           takeID: documentID, requestID: requestID,
+                let result = try await pipeline.cleanDraft(source, instructions: instructions, takeID: documentID, requestID: requestID,
                                                            styleDiagnostics: styleDiagnostics)
                 guard revision == generation else { return }
                 let originalText = LiveSegment.joined([shown, shownAdditions, tail])

@@ -828,17 +828,17 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The prompt cache lives 5 minutes after its last use.
     private static let warmInterval: TimeInterval = 240
 
-    /// `defaults` holds the send setting: the Mac app's standard defaults, or the App Group on iOS.
-    /// `supportsLive`: the iOS keyboard link is there to carry the live mode.
+    /// `defaults` holds the send setting and the cleanup model: the Mac app's standard defaults, or the App Group on iOS.
+    /// `promptDefaults` holds the personal instructions: the app's standard defaults (this process cleans). Every Claude call
+    /// reads both (`CleanupSettings`). `supportsLive`: the iOS keyboard link is there to carry the live mode.
     public convenience init(vocabularyURL: URL, recentTakesURL: URL? = nil, recentTakes: RecentTakesStore? = nil, history: (any HistoryStore)? = nil, defaults: UserDefaults = .standard,
+                            promptDefaults: UserDefaults = .standard,
                             supportsLive: Bool = false, groupsLiveHistory: Bool = false, stagedLive: Bool = false,
                             wrapCleaner: ((any SentenceCleaning, @escaping @Sendable (String) async -> CleanupPersonalization) -> any SentenceCleaning)? = nil) {
-        // `UserDefaults` is thread-safe by contract; the model is read on the cleanup call's thread.
-        nonisolated(unsafe) let store = defaults
         let preferences = RequestVocabulary(fileURL: vocabularyURL, settings: EngineSettings(defaults: defaults), history: history)
         let personalization: @Sendable (String) async -> CleanupPersonalization = { await preferences.cleanup(for: $0) }
-        let claude = SentenceCleanupClient(client: MessagesStream(keyStore: KeychainKeyStore()), model: { DictationSendSetting.cleanupModel(in: store) },
-                                           personalization: personalization)
+        let claude = CleanupSettings(models: defaults, prompts: promptDefaults)
+            .client(MessagesStream(keyStore: KeychainKeyStore()), personalization: personalization)
         // A Debug host may put another engine in front of Claude (`wrapCleaner`: the iPhone's opt-in local pilot).
         self.init(recentTakes: recentTakes ?? RecentTakesStore(fileURL: recentTakesURL), history: history,
                   cleaner: wrapCleaner?(claude, personalization) ?? claude,
@@ -1730,8 +1730,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     }
 
     /// An explicit Magic action uses the same staged-send prompt and validation as the keyboard.
-    func cleanDraft(_ text: String, instructions: String?, writingSettings: ComposerWritingSettings,
-                    takeID: UUID, requestID: UUID, styleDiagnostics: StyleDiagnosticLog?) async throws -> String {
+    func cleanDraft(_ text: String, instructions: String?, takeID: UUID, requestID: UUID, styleDiagnostics: StyleDiagnosticLog?) async throws -> String {
         var client = cleaner
         #if DEBUG || LEGATO_INTERNAL
         if debugFailTakes > 0 { debugFailTakes -= 1; throw SentenceCleanupError.providerError }
@@ -1739,7 +1738,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         #endif
         let terms = Array(await loadTerms().prefix(200))
         let input = SentenceCleanupInput(sentenceID: requestID.uuidString, sequence: 0, text: text, vocabulary: terms,
-                                         dictation: .init(style: .send, instructions: instructions), writingSettings: writingSettings)
+                                         dictation: .init(style: .send, instructions: instructions))
         if keepsTakes() {
             styleDiagnostics?.record(takeID: takeID, action: .request, instruction: instructions, eventID: requestID,
                                      mode: input.dictation.flatMap { .init(rawValue: $0.style.rawValue) })
