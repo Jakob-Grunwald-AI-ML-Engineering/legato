@@ -30,6 +30,9 @@ enum LocalPilotSetting {
     static var lineDraft: Int { AppGroup.defaults.object(forKey: lineDraftKey) as? Int ?? 0 }
     static let ubatchKey = "dictation.localCleanup.ubatch"
     static var ubatch: Int { AppGroup.defaults.object(forKey: ubatchKey) as? Int ?? 512 }
+    /// Sections carry the continuous context (`DictationSections.Context`): 1 on (the default), 0 off (as trained).
+    static let contextKey = "dictation.localCleanup.context"
+    static var context: Bool { (AppGroup.defaults.object(forKey: contextKey) as? Int ?? 1) != 0 }
     /// How long a call waits for the model to load before it gives up (the load is not counted in a section's timeout).
     static let loadWait: Duration = .seconds(30)
     static var loadConfig: LocalCleanupLoadConfig { .init(quant: quant, threads: threads, flashAttention: flashAttention, ubatch: ubatch) }
@@ -157,7 +160,7 @@ enum LocalPilotSetting {
 
     var state: [String: Any] {
         ["selected": LocalPilotSetting.isSelected, "config": LocalPilotSetting.loadConfig.label, "draft": LocalPilotSetting.draft,
-         "lineDraft": LocalPilotSetting.lineDraft, "flow": "sections",
+         "lineDraft": LocalPilotSetting.lineDraft, "flow": "sections", "context": LocalPilotSetting.context,
          "loaded": engine.loadedConfig?.label ?? "none", "loading": loading?.config.label ?? "none",
          "armed": microphone?.isArmed ?? false, "idleUnloadPending": idleUnload != nil, "events": LocalPilotLog.recent(12)]
             .merging(ProcessMemory.snapshot()) { a, _ in a }
@@ -204,12 +207,14 @@ enum LocalPilotLog {
 
 /// The dictation pipeline's cleaner: Claude (`remote`) or, with "Local (pilot)" selected, the local model for dictated
 /// lines, units and takes. The local model was trained on standalone lines of at most 25 words with the compact line
-/// prompt and no conversation context, so whatever reaches it is cut into sections (`DictationSections`: whole
-/// sentences, up to about 25 words) and each section is cleaned alone with that prompt: no previous lines, no text
-/// before the cursor, no recent takes; vocabulary terms stay. Sections run in order, each within its own line-sized
-/// timeout; nothing limits the whole (`boundsItself`), so any length is cleaned. A section that fails, times out or is
-/// rejected by the line guard stands as its raw words. A take streams each section as it lands. A staged send's spoken
-/// instructions and the composer's copyedit stay on Claude.
+/// prompt, so whatever reaches it is cut into sections (`DictationSections`: whole sentences, up to about 25 words) and
+/// each section is cleaned with that prompt and the continuous context Claude's request carries, kept short
+/// (`DictationSections.Context`: the last two sentences before it, chunk passes' frozen sentences included, and about 200
+/// characters before it; `LocalPilotSetting.context` off: none, as trained). No recent takes; vocabulary terms stay.
+/// Sections run in order, each within its own line-sized timeout; nothing limits the whole (`boundsItself`), so any length
+/// is cleaned. A section that fails, times out, is rejected by the line guard or repeats its context stands as its raw
+/// words. A take streams each section as it lands. A staged send's spoken instructions and the composer's copyedit stay on
+/// Claude.
 struct LocalPilotCleaner: SentenceCleaning {
     let remote: any SentenceCleaning
     let personalization: @Sendable (String) async -> CleanupPersonalization
@@ -266,8 +271,9 @@ struct LocalPilotCleaner: SentenceCleaning {
     /// the pipeline's raw fallback and its reason apply as before.
     private func cleanLocally(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
         guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SentenceCleanupError.invalidInput }
+        let context = input.dictation.flatMap { LocalPilotSetting.context ? DictationSections.Context(previous: $0.previousLines, before: $0.textBeforeCursor) : nil }
         let (pieces, timings) = try await sectioned(input.text, warming: input.sentenceID == "warm", vocabulary: input.vocabulary,
-                                                    kind: "line", turn: input.sequence, landed: nil)
+                                                    context: context, kind: "line", turn: input.sequence, landed: nil)
         guard pieces.contains(where: { $0.fallback == nil }) else { throw SectionsFailed(reasons: pieces.compactMap(\.fallback)) }
         return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: DictationSections.join(pieces),
                      metrics: Self.metrics(timings))
@@ -278,8 +284,9 @@ struct LocalPilotCleaner: SentenceCleaning {
     private func takeLocally(_ input: DictationTakeInput, onDelta: (@Sendable (String) -> Void)?) async throws -> String {
         guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SentenceCleanupError.invalidInput }
         let joiner = Mutex(DictationSections.Joiner())
-        let (pieces, _) = try await sectioned(input.text, warming: input.takeID == "warm", vocabulary: input.vocabulary, kind: "take",
-                                              turn: Int.max / 2) { piece in
+        let context = LocalPilotSetting.context ? DictationSections.Context(before: input.textBeforeCursor) : nil
+        let (pieces, _) = try await sectioned(input.text, warming: input.takeID == "warm", vocabulary: input.vocabulary, context: context,
+                                              kind: "take", turn: Int.max / 2) { piece in
             let delta = joiner.withLock { $0.append(piece) }
             if !delta.isEmpty { onDelta?(delta) }
         }
@@ -292,8 +299,8 @@ struct LocalPilotCleaner: SentenceCleaning {
     }
 
     /// `turn`: the order among waiting calls (a line's cleanup sequence; takes after lines).
-    private func sectioned(_ text: String, warming: Bool, vocabulary: [String], kind: String, turn: Int,
-                           landed: (@Sendable (DictationSections.Piece) async -> Void)?)
+    private func sectioned(_ text: String, warming: Bool, vocabulary: [String], context: DictationSections.Context?, kind: String,
+                           turn: Int, landed: (@Sendable (DictationSections.Piece) async -> Void)?)
         async throws -> ([DictationSections.Piece], [LocalCleanupTiming]) {
         // One call at a time, earliest dictation first: a section's time starts when it runs, not while it queues.
         try await LocalTurns.shared.acquire(turn)
@@ -309,9 +316,12 @@ struct LocalPilotCleaner: SentenceCleaning {
         }
         let sections = DictationSections.split(text)
         let timings = Mutex<[LocalCleanupTiming]>([])
-        let pieces = await DictationSections.clean(sections, clean: { _, section in
+        // The system text leads (the engine's cached prefix). The user message keeps the shared sorted-key layout the adapter
+        // was trained on (previous lines first); its context and terms change from section to section, so no longer prefix
+        // could be reused.
+        let pieces = await DictationSections.clean(sections, context: context, clean: { _, section, context in
             let terms = await terms(section, warming: warming, fallback: vocabulary)
-            let line = DictationSections.lineInput(section, vocabulary: terms)
+            let line = DictationSections.lineInput(section, vocabulary: terms, context: context)
             let prompt = try DictationCleanupPrompt.line(line, context: .init(vocabulary: terms), variant: .compact).textReply(.compact)
             let (output, timing) = try await Self.generate(prompt, kind: kind, characters: section.count)
             if let timing { timings.withLock { $0.append(timing) } }

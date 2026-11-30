@@ -38,7 +38,7 @@ import UIKit
             LocalPilot.shared.settingsChanged()
             return LocalPilot.shared.state
         }
-        // `threads=N flash=-1|0|1 draft=N linedraft=N ubatch=N` (App Group defaults); a load setting
+        // `threads=N flash=-1|0|1 draft=N linedraft=N ubatch=N context=0|1` (App Group defaults); a load setting
         // reloads when selected.
         harness.register("local-cleanup-config") { command in
             for argument in command.args {
@@ -50,6 +50,7 @@ import UIKit
                 case "draft": AppGroup.defaults.set(value, forKey: LocalPilotSetting.draftKey)
                 case "linedraft": AppGroup.defaults.set(value, forKey: LocalPilotSetting.lineDraftKey)
                 case "ubatch": AppGroup.defaults.set(max(32, min(512, value)), forKey: LocalPilotSetting.ubatchKey)
+                case "context": AppGroup.defaults.set(value == 0 ? 0 : 1, forKey: LocalPilotSetting.contextKey)
                 default: throw DebugBridge.Usage.invalid
                 }
             }

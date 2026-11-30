@@ -91,6 +91,19 @@ public enum DictationCleanupGuard {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
+    /// A context text an echo repeats has at least this many words (a shorter one is too likely said again).
+    static let echoWords = 2
+    /// Whether `cleaned` repeats one of the `context` texts the request carried (a previous line, the end of the text before
+    /// the cursor) that `raw` does not hold: the model wrote the context back into the result, which a cleanup never does.
+    public static func echoes(raw: String, cleaned: String, context: [String]) -> Bool {
+        let said = tokens(raw), result = tokens(cleaned)
+        func holds(_ haystack: [String], _ needle: [String]) -> Bool {
+            guard needle.count <= haystack.count else { return false }
+            return (0...(haystack.count - needle.count)).contains { haystack[$0..<($0 + needle.count)].elementsEqual(needle) }
+        }
+        return context.map(tokens).contains { $0.count >= echoWords && holds(result, $0) && !holds(said, $0) }
+    }
+
     /// How a model's text left the speaker's words in a way no cleanup does, in any style: what `accepts` and
     /// `DictationTakeGuard.accepts` reject first (the cleanup eval reports both for every engine).
     public enum Drift: String, Sendable, Equatable {
