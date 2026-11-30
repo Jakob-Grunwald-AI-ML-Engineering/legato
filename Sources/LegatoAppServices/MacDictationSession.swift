@@ -36,12 +36,17 @@ import LegatoKeyboardCore
     public var canUndoDiscard: Bool { !discardingDraft && composer?.canUndoDiscard == true }
     public struct DraftInsertion {
         let isPrivate: Bool
+        /// False: no writable field was focused when Insert was pressed; nothing would be delivered.
+        let hasTarget: Bool
         let deliver: @MainActor (String) async -> Bool
 
-        public init(isPrivate: Bool = false, deliver: @escaping @MainActor (String) async -> Bool) {
+        public init(isPrivate: Bool = false, hasTarget: Bool = true, deliver: @escaping @MainActor (String) async -> Bool) {
             self.isPrivate = isPrivate
+            self.hasTarget = hasTarget
             self.deliver = deliver
         }
+        /// Insert found no field to write to.
+        public static func noTarget(isPrivate: Bool = false) -> Self { .init(isPrivate: isPrivate, hasTarget: false) { _ in false } }
     }
     /// Captures delivery ownership on Insert, before finalizing speech or saving the draft.
     @ObservationIgnored public var prepareDraftInsertion: @MainActor () -> DraftInsertion = { .init { _ in false } }
@@ -330,6 +335,13 @@ import LegatoKeyboardCore
               composer.dismissal == nil,
               instructionTransition != nil || (speechMode == .dictation && phase != .starting) else { return nil }
         let insertion = prepareDraftInsertion()
+        // No writable field is focused (Legato's own window is key, nothing is): the draft stays open and says what to do.
+        // An insert that had a field and could not confirm it still closes the draft (its words may be in the field).
+        guard insertion.hasTarget else {
+            Self.log.info("mac.dictation.insert.noField")
+            composer.message = Self.noFieldMessage
+            return nil
+        }
         draftActionGeneration += 1
         composer.isInserting = true
         if instructionTransition == nil { composer.dismissal = .insert }
@@ -358,6 +370,9 @@ import LegatoKeyboardCore
             composer.clear()
         }
     }
+
+    /// Insert found no writable field: the draft is kept.
+    public static let noFieldMessage = "Click into a text field, then Insert."
 
     public func discardDraft() async {
         guard let composer, isActivityInteractive, !composer.isInserting, phase != .starting else { return }

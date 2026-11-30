@@ -538,7 +538,7 @@ import OSLog
         let isPrivate = secureOrigin != nil || witness.isPassword
         guard let pid, let start = witness.insertionStart(), start.pid == pid,
               secureOrigin.map({ witness.isSamePasswordField(as: $0) }) ?? true else {
-            return .init(isPrivate: isPrivate) { _ in false }
+            return .noTarget(isPrivate: isPrivate)
         }
 
         let ownsInput: @MainActor @Sendable () -> Bool = {

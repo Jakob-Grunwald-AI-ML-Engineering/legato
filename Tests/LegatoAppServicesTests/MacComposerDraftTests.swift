@@ -110,6 +110,21 @@ private actor DraftHistory: HistoryStore {
         await session.debugStop()
     }
 
+    /// Insert with no writable field focused (Legato's own Settings is key): the draft stays open and says so; nothing is dropped.
+    @Test func insertWithNoFieldKeepsTheDraftAndSaysWhatToDo() async throws {
+        let (session, draft) = session(Cleaner())
+        try await session.debugLine("keep me open")
+        await session.debugStop()
+        session.prepareDraftInsertion = { .noTarget() }
+        #expect(session.insertDraft() == nil)
+        #expect(draft.text == "keep me open" && draft.dismissal == nil && session.isActivityInteractive)
+        #expect(draft.message == MacDictationSession.noFieldMessage)
+        var delivered: [String] = []
+        session.prepareDraftInsertion = { .init { delivered.append($0); return true } }
+        await session.insertDraft()?.value
+        #expect(delivered == ["keep me open"] && draft.isEmpty)
+    }
+
     @Test func aFailedHistoryWritePreservesTheDraftAndDeliversOnlyAfterRetrySucceeds() async throws {
         let history = DraftHistory()
         await history.rejectWrites(true)
