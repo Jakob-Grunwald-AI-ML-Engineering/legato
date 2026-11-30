@@ -47,6 +47,20 @@ private final class Gated: SentenceCleaning {
     }
     var count: Int { punct.count }
 }
+/// Punct one call at a time: call `n` (counting from 0, in arrival order) waits until `released` is above `n`.
+private final class Stepped: SentenceCleaning {
+    let punct = Punct()
+    let arrived = Mutex(0)
+    let released = Mutex(0)
+    func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+        let index = arrived.withLock { value in defer { value += 1 }; return value }
+        while released.withLock({ $0 }) <= index { try await Task.sleep(for: .milliseconds(2)) }
+        return try await punct.clean(input)
+    }
+    func release() { released.withLock { $0 += 1 } }
+    var calls: Int { arrived.withLock { $0 } }
+    var count: Int { punct.count }
+}
 private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     .init(sequence: sequence, text: text, words: text.split(separator: " ").map { Word(text: String($0)) }, reason: "endpoint")
 }
@@ -497,6 +511,59 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
             "we leave at five and bring the charts.",
             "we leave at five and bring the charts. then we fuel up and check the forecast. and cast off at six."])
         #expect(reasons.list.withLock { $0 } == ["sentence+words", "sentence+words", "sentence+words", "endpoint+sentence+words"])
+        await pipeline.reset()
+    }
+
+    /// What the keyboard's preview shimmers for the pipeline's snapshot: `StagedDictation`'s layout, as the row marks it.
+    private func shimmering(_ pipeline: DictationPipeline) -> [String] {
+        guard let snapshot = pipeline.liveRun?.snapshot else { return [] }
+        var take = StagedDictation()
+        take.receive(snapshot)
+        let layout = take.previewLayout
+        let text = Array(layout.text)
+        let marks = layout.marks(for: layout.text) ?? []
+        #expect(marks.indices.filter { marks[$0] == .waiting } == layout.waiting.flatMap { Array($0) })
+        return layout.waiting.map { String(text[$0]) }
+    }
+
+    /// Whatever started it, a pass's words shimmer in the keyboard's preview until it lands, while new segments and the head keep
+    /// arriving; frozen sentences and words said after it never do. The follow-up that starts as it lands shimmers at once.
+    @Test(arguments: ["sentence+words", "endpoint+words", "words", "longPause"])
+    func chunkModeShimmersEveryPassUntilItLands(_ kind: String) async throws {
+        let cleaner = Stepped()
+        let pipeline = chunked(cleaner, longPause: kind == "longPause" ? .milliseconds(30) : .seconds(3600))
+        let reasons = triggers(pipeline)
+        pipeline.beginTake()
+        let first: String
+        switch kind {
+        case "sentence+words": first = "we leave at five and bring the charts."
+        case "endpoint+words": first = "we leave at five and bring the charts"
+        case "words": first = "we leave at five and bring the charts and the fuel and the water for the long trip out west"
+        default: first = "we leave"
+        }
+        await pipeline.receive(line(0, first))
+        if kind.hasPrefix("endpoint") || kind == "longPause" { pipeline.boundary("endpoint") }
+        try await until { !self.shimmering(pipeline).isEmpty }
+        #expect(reasons.list.withLock { $0 } == [kind])
+        #expect(shimmering(pipeline) == [first])
+        // Words keep coming while it runs: final segments, the head. Only the pass's words shimmer.
+        await pipeline.receive(line(1, "then we sail"))
+        pipeline.tailChanged("along the")
+        #expect(shimmering(pipeline) == [first], "Words said during the pass are not in it")
+        await pipeline.receive(line(2, "along the coast to the bay."))
+        pipeline.tailChanged("past")
+        #expect(shimmering(pipeline) == [first], "Words said during the pass are not in it")
+        // A trigger during the pass queues one follow-up: it starts as the pass lands and shimmers at once.
+        pipeline.boundary("endpoint")
+        try await Task.sleep(for: .milliseconds(60))
+        cleaner.release()
+        try await until { cleaner.count == 1 && cleaner.calls == 2 }
+        let landed = try #require(pipeline.liveRun?.snapshot.segments.first?.text)
+        #expect(landed.hasSuffix("then we sail along the coast to the bay."), "The landed pass, then the raw words said since")
+        #expect(shimmering(pipeline) == [landed], "The follow-up cleans the landed pass again and the words since")
+        cleaner.release()
+        try await until { cleaner.count == 2 && self.shimmering(pipeline).isEmpty }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.cleaning == nil, "Landed: nothing shimmers")
         await pipeline.reset()
     }
 

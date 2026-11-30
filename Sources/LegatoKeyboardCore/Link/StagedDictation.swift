@@ -154,6 +154,24 @@ public struct StagedDictation: Sendable, Equatable {
             result.kept = max(0, kept - count)
             return result
         }
+
+        /// How the row draws a character of the preview.
+        public enum Mark: Sendable, Equatable { case leaving, waiting }
+
+        /// The mark of each character of `shown`: the preview text as the row shows it, this layout's text with a leading `…`
+        /// when its start is cut off (`KeyboardController.previewTail`). Nil when `shown` is not this layout's text. The row
+        /// draws the waiting characters with the shimmer, during a chunk pass's rewrite transition too (the next pass often
+        /// starts while the last one's transition plays).
+        public func marks(for shown: String) -> [Mark?]? {
+            let prefix = shown.hasPrefix("…") ? 1 : 0
+            guard String(shown.dropFirst(prefix)) == text else { return nil }
+            var marks = [Mark?](repeating: nil, count: prefix + text.count)
+            let body = prefix..<marks.count
+            func shifted(_ range: Range<Int>) -> Range<Int> { (range.lowerBound + prefix)..<(range.upperBound + prefix) }
+            for range in waiting { for index in shifted(range).clamped(to: body) { marks[index] = .waiting } }
+            for index in shifted(leaving).clamped(to: body) { marks[index] = .leaving }
+            return marks
+        }
     }
 
     /// The units not typed yet, in order (raw words until their cleanup landed).
