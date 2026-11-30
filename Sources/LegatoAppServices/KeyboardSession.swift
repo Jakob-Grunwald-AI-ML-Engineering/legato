@@ -24,7 +24,7 @@ import LegatoVocabulary
         await serial { [self] in
             if gate.route != .idle { await perform(gate.close()) }
             await takeFinish?.value
-            // A paused manual take ends here: the microphone is leaving.
+            // A paused staged take ends here: the microphone is leaving.
             finishDictationTake(waitingForWords: false)
             await takeFinish?.value
             await closeDictation()
@@ -411,7 +411,7 @@ import LegatoVocabulary
         speechRoute.endPreviewHoldWithTake(hold, apply: false)
     }
 
-    /// A take is running, or a manual one is paused with words waiting (Stop keeps them pending, #313).
+    /// A take is running, or a staged one is paused with words waiting (Stop keeps them pending, #313).
     private var canSend: Bool {
         #if DEBUG || LEGATO_INTERNAL
         if debugTakeOpen { return true }
@@ -481,7 +481,7 @@ import LegatoVocabulary
     private func openDictation() { dictation.open() }
     /// Ends a take: after its last words (bounded), the sink cleans and writes it. Ends run in take order, and a later
     /// stop never cancels an earlier take's end (that take would never complete); only closing the session does.
-    /// `pausing`: the mic key's Stop; a manual take with words waiting stays open (`DictationRouteSink.pauseTake`).
+    /// `pausing`: the mic key's Stop; a staged take with words waiting stays open (`DictationRouteSink.pauseTake`).
     private func finishDictationTake(waitingForWords: Bool, pausing: Bool = false, previewOnly: Bool = false) {
         let dictation = self.dictation, sink = self.sink
         let previous = takeFinish, generation = takeGeneration
@@ -528,6 +528,12 @@ import LegatoVocabulary
         guard isOpen, gate.surface == .dictation else { throw DebugDictationError.notOnDictationSurface }
         if !text.trimmingCharacters(in: .whitespaces).isEmpty { beginDebugTake() }
         dictation.debugTail(text)
+    }
+    /// Debug bridge: a pause in speech as the recognizer reports it (an endpoint), without a microphone: a manual run
+    /// cleans its open unit ahead (speculation), as after a real pause.
+    public func debugDictationEndpoint() throws {
+        guard isOpen, gate.surface == .dictation else { throw DebugDictationError.notOnDictationSurface }
+        sink.boundary("endpoint")
     }
     /// Debug bridge: ends the take as the mic key's stop does (no microphone is involved), so the held take is
     /// cleaned and written now. The next line begins a new take.

@@ -1,0 +1,7 @@
+// Copy to LocalLlama.xcconfig (git-ignored) and set the path: the "Local (pilot)" cleanup engine then builds into Debug
+// device builds (scripts/dev/local-llama.md). The simulator and Release never link llama.
+LEGATO_LLAMA_SLICE = /absolute/path/to/llama.xcframework/ios-arm64
+FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*] = $(inherited) $(LEGATO_LLAMA_SLICE)
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -framework llama
+// The embed script copies the framework from outside the project.
+ENABLE_USER_SCRIPT_SANDBOXING = NO

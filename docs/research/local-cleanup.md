@@ -6,6 +6,15 @@
 
 **Verdict, round 1 (Apple's model):** Apple's on-device model was wired end to end and guarded. On the M1 Pro it is too slow and too weak to replace Claude: most lines take longer than the app waits, every take timed out, and its term recall was a quarter of Haiku's. It kept the language: in 77 returned texts the model translated once, English into German, and the guard caught it. It never wrote a lead-in. It does not ship: the apps offer Haiku and Sonnet only, and `LegatoOnDevice` survives as an eval arm (`scripts/dev/cleanup-eval`).
 
+## iPhone pilot: llama.cpp on the CPU (2026-11-30)
+
+The tuned student (Gemma 4 E2B + the n1000 LoRA) on an iPhone 17 (A19), in the keyboard condition (Legato in the background, its keyboard in a host app). It ships as the opt-in Debug engine "Local (pilot)" ([setup](../../scripts/dev/local-llama.md)).
+
+- **Runtime.** MLX on the CPU is unusable: 28–44 s a line. Core ML on the Neural Engine is 2–3× slower than llama.cpp on the CPU: the A19 refuses batched prefill and the head chunk, which falls back to the CPU ([ane-cleanup.md](ane-cleanup.md#gemma-4-e2b-on-core-ml-2026-11-29)). **llama.cpp b12843**, built for the A19 (`armv8.6-a+dotprod+i8mm`), CPU only, Q5_K_M with 4 threads (as fast as 6, cooler), the model pre-warmed while the microphone is armed: lines take about 1.0–1.2 s.
+- **Sections.** Every call is cut into sections of whole sentences up to about 25 words (`DictationSections`), each cleaned alone with the line prompt and its own timeout; a section that fails stands raw. A take shows its first section after about 1.25 s instead of waiting for the whole take.
+- **Quality** (Mac `cleanup-eval`, term recall lines / takes): Q6_K 76.6 % / 77.0 %, Q5_K_M 75.0 % / 75.4 % whole and 74.2 % sectioned (`--sections`). Q5_K_M is the default: about 1.5 points below Q6_K at about 200 MB less and faster takes.
+- **Chunk mode** ("Clean as I speak, send when I tap") hides the latency behind speech: a pass cleans the open words at each admitted pause, at a new sentence end or after 10 final words, over a window of about 40 raw words that overlaps the previous pass. A sentence two passes agree on freezes and is not cleaned again. The preview shows the cleaned text; nothing goes to the field without a gesture, and a swipe right inserts exactly what the preview shows. Soniox endpoints come within 1 s (`max_endpoint_delay_ms`), so pauses start passes sooner.
+
 ## Round 2: small open-weight models and open-weight teachers
 
 ### Environment and method

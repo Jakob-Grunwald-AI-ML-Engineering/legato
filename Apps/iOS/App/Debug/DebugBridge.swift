@@ -31,6 +31,9 @@ import UIKit
         }
         #if DEBUG
         DebugLearningExport.register(harness)
+        #if canImport(llama)
+        LocalCleanupBench.register(harness)
+        #endif
         DebugVoiceBench.register(harness)
         harness.register("dictation-vocabulary") { _ in
             ["terms": await AppController.shared.keyboardSession.debugRecognitionTerms()]
@@ -62,6 +65,11 @@ import UIKit
             guard command.args.count <= 1 else { throw Usage.invalid }
             try AppController.shared.keyboardSession.debugDictationTail(command.args.first ?? "")
             return AppController.shared.microphone.debugState
+        }
+        // A pause in speech (the recognizer's endpoint), no microphone: a manual run cleans its open unit ahead.
+        harness.register("dictation-debug-endpoint") { _ in
+            try AppController.shared.keyboardSession.debugDictationEndpoint()
+            return AppController.shared.dictation.takeState
         }
         // Ends the take as the keyboard's mic key does (no microphone): the held take is cleaned and typed now.
         harness.register("dictation-debug-stop") { _ in
@@ -98,7 +106,7 @@ import UIKit
             AppGroup.defaults.set(mode.rawValue, forKey: DictationSendSetting.modeKey)
             return AppController.shared.dictation.takeState
         }
-        // The "Send to field" setting of "As you speak" (App Group): `manual` or `sentence`.
+        // The "Send to field" setting of "As you speak" (App Group): `manual` (tap) or `sentence` (chunk mode: cleans in the preview, sends at the tap).
         harness.register("dictation-debug-live-send") { command in
             guard command.args.count == 1, let send = DictationSendSetting.LiveSend(rawValue: command.args[0]) else { throw Usage.invalid }
             AppGroup.defaults.set(send.rawValue, forKey: DictationSendSetting.liveSendKey)
@@ -216,6 +224,9 @@ import UIKit
         harness.register("harness-state") { _ in KeyboardHarnessModel.shared.state }
         harness.register("harness-preview-tap") { _ in KeyboardHarnessModel.shared.press { $0.composePreviewWithoutInstructions() } }
         harness.register("harness-preview-swipe") { _ in KeyboardHarnessModel.shared.press { $0.previewSwiped() } }
+        // The preview's swipe left and its undo chip.
+        harness.register("harness-preview-clear") { _ in KeyboardHarnessModel.shared.press { $0.discardPreview() } }
+        harness.register("harness-preview-undo") { _ in KeyboardHarnessModel.shared.press { $0.undoDiscard() } }
         // The keyboard comes on screen / leaves it, as the extension's viewWillAppear / viewDidDisappear.
         harness.register("harness-visible") { _ in KeyboardHarnessModel.shared.setVisible(true) }
         harness.register("harness-hidden") { _ in KeyboardHarnessModel.shared.setVisible(false) }

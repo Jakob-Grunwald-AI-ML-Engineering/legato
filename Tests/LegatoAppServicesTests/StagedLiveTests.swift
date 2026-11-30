@@ -17,6 +17,36 @@ private final class Upper: SentenceCleaning {
         return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: input.text.prefix(1).uppercased() + input.text.dropFirst())
     }
 }
+/// Cleans like a model that tidies a fragment into a sentence: each sentence starts with a capital and the text ends with a full
+/// stop. Records each input with its instructions.
+private final class Punct: SentenceCleaning {
+    let inputs = Mutex<[(text: String, instructions: String?)]>([])
+    func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+        inputs.withLock { $0.append((input.text, input.dictation?.instructions)) }
+        var text = ""
+        var capital = true
+        for character in input.text {
+            text.append(capital && character.isLetter ? Character(character.uppercased()) : character)
+            if character.isLetter { capital = false }
+            if ".!?".contains(character) { capital = true }
+        }
+        if let last = text.last, !".!?".contains(last) { text += "." }
+        return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: text)
+    }
+    var count: Int { inputs.withLock { $0.count } }
+}
+/// Punct behind a gate: a call waits while the gate is shut, and fails instead when `fails` is set.
+private final class Gated: SentenceCleaning {
+    let punct = Punct()
+    let shut = Mutex(false)
+    let fails = Mutex(false)
+    func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+        while shut.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(2)) }
+        if fails.withLock({ $0 }) { throw CancellationError() }
+        return try await punct.clean(input)
+    }
+    var count: Int { punct.count }
+}
 private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     .init(sequence: sequence, text: text, words: text.split(separator: " ").map { Word(text: String($0)) }, reason: "endpoint")
 }
@@ -31,9 +61,10 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveTimeout: timeout, stagedLive: true)
     }
 
-    private func manual(_ cleaner: any SentenceCleaning, clock: any Clock<Duration> = ContinuousClock()) -> DictationPipeline {
+    private func manual(_ cleaner: any SentenceCleaning, clock: any Clock<Duration> = ContinuousClock(),
+                        pauseSends: Bool = false) -> DictationPipeline {
         DictationPipeline(cleaner: cleaner, sendMode: { .live }, clock: clock, supportsLive: true, liveSend: { .manual },
-                          liveTimeout: .milliseconds(200), stagedLive: true)
+                          pauseSends: { pauseSends }, liveTimeout: .milliseconds(200), stagedLive: true)
     }
 
     @Test func aManualRunIgnoresPausesAndSentenceEndsUntilSendNowFlushesAfterTheFinalizeBoundary() async throws {
@@ -196,22 +227,24 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    @Test func aPauseClosesTheOpenUnitEarlyAndItsCleanedTextIsPublishedWhileTheTakeGoesOn() async throws {
+    /// Chunk mode (`staged` here): a pause cleans the open unit ahead and shows it, and sends nothing.
+    @Test func aPauseCleansTheOpenUnitAheadAndShowsItWithoutSendingIt() async throws {
         let cleaner = Upper()
         let pipeline = staged(cleaner)
         await pipeline.receive(line(0, "ship it friday"))
-        #expect(cleaner.inputs.withLock { $0.isEmpty }, "A short unit waits for its sentence end")
+        #expect(cleaner.inputs.withLock { $0.isEmpty }, "Nothing is cleaned before a pause")
         pipeline.boundary("endpoint")
-        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.text == "Ship it friday" }
         let snapshot = try #require(pipeline.liveRun?.snapshot)
         #expect(snapshot.staged == true && !snapshot.complete)
-        #expect(snapshot.segments.first == .init(id: 0, text: "Ship it friday", cleaned: true, final: true, ready: true, closed: true))
-        // The next words open a new unit.
+        #expect(snapshot.segments.first == .init(id: 0, text: "Ship it friday", final: true, ready: false, closed: false))
+        // The next words join the open unit, raw after the cleaned part.
         await pipeline.receive(line(1, "and the budget"))
-        #expect(pipeline.liveRun?.snapshot.segments.map(\.id) == [0, 1])
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == ["Ship it friday and the budget"])
+        await pipeline.reset()
     }
 
-    @Test func theStopClosesTheOpenUnitAndEveryUnitIsReadyWhenTheTakeEnds() async throws {
+    @Test func theStopCleansEverythingNotSentAndEveryUnitIsReadyWhenTheTakeEnds() async throws {
         let cleaner = Upper()
         let pipeline = staged(cleaner)
         await pipeline.receive(line(0, "we should ship it on friday."))
@@ -219,19 +252,424 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.finishTake()
         let snapshot = try #require(pipeline.liveRun?.snapshot)
         #expect(snapshot.complete)
-        #expect(snapshot.segments.map(\.text) == ["We should ship it on friday.", "Uh and the budget"])
+        #expect(snapshot.segments.map(\.text) == ["We should ship it on friday. uh and the budget"])
         #expect(snapshot.segments.allSatisfy { $0.ready == true && $0.cleaned })
-        #expect(cleaner.inputs.withLock { $0.count } == 2, "No whole-take pass: typed units are never replaced")
+        #expect(cleaner.inputs.withLock { $0.count } == 2, "No pause: the sentence end started a pass, the stop one more call")
     }
 
     @Test func aCleanupThatRunsOutOfTimeIsTypedAsItsRawWords() async throws {
         let cleaner = Upper(slow: ["this one never comes back in time."])
         let pipeline = staged(cleaner)
         await pipeline.receive(line(0, "this one never comes back in time."))
-        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        await pipeline.finishTake()
         let segment = try #require(pipeline.liveRun?.snapshot.segments.first)
-        #expect(segment.text == "this one never comes back in time." && !segment.cleaned)
-        pipeline.boundary("finalize")
+        #expect(segment.ready == true && segment.text == "this one never comes back in time." && !segment.cleaned)
+        await pipeline.reset()
+    }
+
+    // MARK: Chunk mode (clean as I speak, send when I tap)
+
+    private func chunked(_ cleaner: any SentenceCleaning, pauseSends: Bool = false) -> DictationPipeline {
+        let pipeline = DictationPipeline(cleaner: cleaner, sendMode: { .live }, supportsLive: true, liveSend: { .sentence },
+                                         pauseSends: { pauseSends }, liveTimeout: .milliseconds(500), stagedLive: true)
+        pipeline.cutRecognizer = { false }
+        return pipeline
+    }
+
+    /// Three pauses, three passes: the preview shows each cleaned, settled sentences are frozen (the next pass cleans only the
+    /// words after them), and nothing reaches the field. The tap sends the whole preview as one piece, without another call.
+    private func spokenWithThreePauses(_ cleaner: Punct, _ pipeline: DictationPipeline) async throws {
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. bring the charts"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 1 && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts." }
+        await pipeline.receive(line(1, "please. and fuel"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 2 && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts please. And fuel." }
+        await pipeline.receive(line(2, "for two days"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 3 && pipeline.liveRun?.snapshot.segments.first?.text.hasSuffix("two days.") == true }
+    }
+
+    @Test func chunkModeCleansInThePreviewButNeverSendsWithoutATapAndTheTapSendsOnePiece() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner, pipeline)
+        var segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.map(\.text) == ["We leave at five. Bring the charts please. And fuel for two days."])
+        #expect(segments.map(\.ready) == [false] && segments.map(\.closed) == [false], "Nothing goes to the field before the tap")
+        #expect(cleaner.inputs.withLock { $0.map(\.text) } == ["we leave at five. bring the charts",
+                                                               "we leave at five. bring the charts please. and fuel",
+                                                               "bring the charts please. and fuel for two days"],
+                "A frozen sentence is not cleaned again")
+        await pipeline.sendNow()
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.map(\.text) == ["We leave at five. Bring the charts please. And fuel for two days."], "One piece")
+        #expect(cleaner.count == 3, "The tap reused the passes")
+        await pipeline.reset()
+    }
+
+    /// The stop delivers as the sentence mode always did: the frozen sentences and the words no pass saw, cleaned once more as a
+    /// bounded window, go in as one piece.
+    @Test func chunkModeStopDeliversOnePieceCleaningOnlyWhatNoPassSaw() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner, pipeline)
+        await pipeline.receive(line(3, "thanks"))
+        await pipeline.finishTake()
+        #expect(cleaner.inputs.withLock { $0.last?.text } == "and fuel for two days thanks", "Only the words after the frozen ones")
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == ["We leave at five. Bring the charts please. And fuel for two days thanks."])
+        #expect(pipeline.liveRun?.complete == true && pipeline.liveRun?.snapshot.segments.allSatisfy { $0.ready == true } == true)
+        await pipeline.reset()
+    }
+
+    /// The characters a snapshot segment marks as being cleaned (`LiveSegment.cleaning`).
+    private func cleaning(_ pipeline: DictationPipeline) -> String? {
+        guard let segment = pipeline.liveRun?.snapshot.segments.first, let range = segment.cleaning else { return nil }
+        return String(Array(segment.text)[range])
+    }
+
+    /// Every admitted pause of a long chunk take starts a pass, whatever came before in the run: passes that landed, a tap
+    /// whose draft the keyboard typed, a swipe-left whose undo window ended, a Stop and the next start.
+    @Test func chunkModeKeepsPassingAtEveryPauseAfterATapADiscardAndAResume() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        var sequence = 0
+        func speakAndPause(_ text: String) async throws {
+            let before = cleaner.count
+            await pipeline.receive(line(sequence, text)); sequence += 1
+            pipeline.boundary("endpoint")
+            try await until { cleaner.count == before + 1 }
+            #expect(cleaner.count == before + 1, "A pass at the pause after \"\(text)\"")
+        }
+        for text in ["we leave at five", "bring the charts", "and fuel for two days", "the forecast looks fine"] {
+            try await speakAndPause(text)
+        }
+        // A tap: the draft is cleaned and waits in the preview. Until the keyboard has typed it, a pause starts no pass and the
+        // log says why.
+        let skips = Mutex<[String]>([])
+        pipeline.diagnostics = { event, fields in
+            if event == "live2.chunk.skip", let reason = fields["guard"] as? String { skips.withLock { $0.append(reason) } }
+        }
+        await pipeline.sendNow(editPreview: true)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        let calls = cleaner.count
+        await pipeline.receive(line(sequence, "then we cross")); sequence += 1
+        pipeline.boundary("endpoint")
+        #expect(skips.withLock { $0 } == ["pendingPreview"] && cleaner.count == calls)
+        let snapshot = try #require(pipeline.liveRun?.snapshot)
+        pipeline.acknowledgeDelivery(.init(runID: snapshot.runID, version: snapshot.version, stats: .init(), delivered: true,
+                                           deliveredThrough: snapshot.segments.first?.id))
+        try await speakAndPause("to the island")
+        // A swipe left, and its undo window ends.
+        await pipeline.discardNow()
+        try await until { pipeline.liveRun?.snapshot.segments.last?.discarded == true }
+        try await until { pipeline.liveRun?.snapshot.segments.contains { $0.discarded == true } == false }
+        for text in ["no wait", "we stay one more night"] { try await speakAndPause(text) }
+        // A Stop, and the next start.
+        await pipeline.pauseTake()
+        try await until { pipeline.isPaused }
+        pipeline.beginTake()
+        for text in ["and leave on monday", "early in the morning"] { try await speakAndPause(text) }
+        try await until { pipeline.liveRun?.snapshot.segments.last?.text
+            == "No wait we stay one more night and leave on monday early in the morning." }
+        await pipeline.reset()
+    }
+
+    /// The words in a pass shimmer until it lands: the whole window, not the frozen sentences, not words said meanwhile.
+    @Test func chunkModeMarksTheWordsInAPassUntilItLands() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(0, "we leave at five. bring the charts"))
+        pipeline.boundary("endpoint")
+        try await until { self.cleaning(pipeline) != nil }
+        #expect(cleaning(pipeline) == "we leave at five. bring the charts")
+        await pipeline.receive(line(1, "please. and fuel"))
+        #expect(cleaning(pipeline) == "we leave at five. bring the charts", "Words said during the pass are not in it")
+        cleaner.shut.withLock { $0 = false }
+        // Those words end a sentence: they queued one follow-up pass, which starts when the first lands.
+        try await until { cleaner.count == 2 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil
+            && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts please. And fuel." }
+        pipeline.boundary("endpoint")
+        #expect(cleaner.count == 2 && cleaning(pipeline) == nil, "Nothing new at the pause: no pass")
+        // The third pass starts after the frozen sentence.
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(2, "for two days"))
+        pipeline.boundary("endpoint")
+        try await until { self.cleaning(pipeline) != nil }
+        #expect(cleaning(pipeline) == "Bring the charts please. And fuel. for two days")
+        cleaner.shut.withLock { $0 = false }
+        try await until { cleaner.count == 3 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        await pipeline.reset()
+    }
+
+    /// The reasons of the passes a chunk run started (`live2.chunk.trigger`).
+    private final class Reasons: Sendable {
+        let list = Mutex<[String]>([])
+    }
+    private func triggers(_ pipeline: DictationPipeline) -> Reasons {
+        let reasons = Reasons()
+        pipeline.diagnostics = { event, fields in
+            if event == "live2.chunk.trigger", let reason = fields["reason"] as? String { reasons.list.withLock { $0.append(reason) } }
+        }
+        return reasons
+    }
+
+    /// Continuous speech never reaches an endpoint: final words still start passes, at a sentence end and at ten new words.
+    @Test func chunkModePassesWithoutPausesAtASentenceEndAndAtTenFinalWords() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        let reasons = triggers(pipeline)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. bring"))
+        try await until { cleaner.count == 1 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        await pipeline.receive(line(1, "the charts and the fuel and"))
+        #expect(cleaner.count == 1, "Six new words, no sentence end: no pass")
+        await pipeline.receive(line(2, "the water for two days"))
+        try await until { cleaner.count == 2 }
+        #expect(reasons.list.withLock { $0 } == ["sentence", "words"])
+        #expect(cleaner.inputs.withLock { $0.map(\.text) } == ["we leave at five. bring",
+                                                               "we leave at five. bring the charts and the fuel and the water for two days"])
+        await pipeline.reset()
+    }
+
+    /// Words still being recognised (the head) never enter a pass: its window ends at the last final word.
+    @Test func chunkModePassesNeverTakeWordsStillBeingRecognised() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        await pipeline.receive(.init(sequence: 0, text: "we leave at five.", words: [], reason: "endpoint",
+                                     remainingTail: "bring the charts and the fuel and the water for two days."))
+        try await until { cleaner.count == 1 }
+        #expect(cleaner.inputs.withLock { $0.map(\.text) } == ["we leave at five."])
+        await pipeline.reset()
+    }
+
+    /// Triggers while a pass runs queue exactly one follow-up, over everything final by then.
+    @Test func chunkModeTriggersDuringAPassQueueOneFollowUp() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        let reasons = triggers(pipeline)
+        pipeline.beginTake()
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(0, "we leave at five."))
+        try await until { self.cleaning(pipeline) != nil }
+        await pipeline.receive(line(1, "bring the charts."))
+        await pipeline.receive(line(2, "and fuel."))
+        pipeline.boundary("endpoint")
+        cleaner.shut.withLock { $0 = false }
+        try await until { cleaner.count == 2 && pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(cleaner.count == 2, "One follow-up, not one per trigger")
+        #expect(cleaner.punct.inputs.withLock { $0.map(\.text) } == ["we leave at five.", "we leave at five. bring the charts. and fuel."])
+        #expect(reasons.list.withLock { $0 } == ["sentence", "sentence", "sentence", "endpoint"])
+        await pipeline.reset()
+    }
+
+    @Test func chunkModeAFailedPassClearsTheMark() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        cleaner.shut.withLock { $0 = true }
+        cleaner.fails.withLock { $0 = true }
+        await pipeline.receive(line(0, "we leave at five"))
+        pipeline.boundary("endpoint")
+        try await until { self.cleaning(pipeline) != nil }
+        cleaner.shut.withLock { $0 = false }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.cleaning == nil }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "we leave at five" && cleaner.count == 0)
+        await pipeline.reset()
+    }
+
+    /// After a tap the preview keeps the text it showed and only the rest a final call cleans shimmers; nothing when the last
+    /// pass covered everything.
+    @Test func chunkModeATapMarksOnlyTheUnfrozenRest() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner.punct, pipeline)
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(3, "thanks"))
+        await pipeline.sendNow(editPreview: true)
+        let segment = try #require(pipeline.liveRun?.snapshot.segments.first)
+        #expect(segment.closed == true && segment.ready == false)
+        #expect(segment.text == "We leave at five. Bring the charts please. And fuel for two days. thanks", "The text it showed")
+        #expect(cleaning(pipeline) == "And fuel for two days. thanks", "Not the frozen sentences")
+        cleaner.shut.withLock { $0 = false }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.cleaning == nil)
+        await pipeline.reset()
+
+        // Nothing new since the last pass: the tap reuses it and nothing is being cleaned.
+        let punct = Punct()
+        let reused = chunked(punct)
+        try await spokenWithThreePauses(punct, reused)
+        await reused.sendNow(editPreview: true)
+        #expect(reused.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts please. And fuel for two days.")
+        #expect(cleaning(reused) ?? "" == "", "Nothing shimmers")
+        try await until { reused.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(punct.count == 3)
+        await reused.reset()
+    }
+
+    /// The keyboard's tap composes a draft: it starts from the cleaned text the preview showed, not from the raw words.
+    @Test func chunkModeTapComposesADraftFromTheShownText() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. bring the charts"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 1 && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts." }
+        await pipeline.receive(line(1, "please"))
+        await pipeline.sendNow(editPreview: true)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        let draft = try #require(pipeline.liveRun?.snapshot.segments.first)
+        #expect(draft.editPreview == true && draft.text == "We leave at five. Bring the charts please.")
+        #expect(draft.previewSource == "We leave at five. Bring the charts. please", "The transition starts from what the preview showed")
+        await pipeline.reset()
+    }
+
+    /// Holding the preview to speak an instruction drops the live cleanup, frozen sentences included: the raw words are cleaned
+    /// afresh with it, as in tap mode.
+    @Test func chunkModeHoldWithAnInstructionCleansAgainFromTheRawWords() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner, pipeline)
+        let runID = try #require(pipeline.liveRun?.runID)
+        let hold = KeyboardRequest.PreviewHold(id: UUID().uuidString, runID: runID)
+        #expect(pipeline.beginPreviewHold(hold, anchor: nil))
+        pipeline.endPreviewHold(hold, anchor: nil, instructions: "make it formal")
+        try await until { cleaner.count == 4 }
+        let last = try #require(cleaner.inputs.withLock { $0.last })
+        #expect(last.text == "we leave at five. bring the charts please. and fuel for two days" && last.instructions == "make it formal")
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.editPreview == true)
+        #expect(cleaner.count == 4)
+        await pipeline.reset()
+    }
+
+    /// The text the preview shows for the run's first unit.
+    private func shown(_ pipeline: DictationPipeline) throws -> String {
+        try #require(pipeline.liveRun?.snapshot.segments.first?.text)
+    }
+
+    /// Swipe right: what the preview shows is what lands, at once and with no further call: the frozen sentences and the last
+    /// pass cleaned, then any raw words said since, as displayed.
+    @Test func chunkModeSwipeRightInsertsExactlyWhatThePreviewShows() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner, pipeline)
+        var displayed = try shown(pipeline)
+        await pipeline.sendRawNow()
+        var segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.map(\.ready) == [true] && segments.map(\.text) == [displayed])
+        #expect(displayed == "We leave at five. Bring the charts please. And fuel for two days.")
+        #expect(cleaner.count == 3, "No call: the passes' text as shown")
+        await pipeline.reset()
+
+        // A raw tail no pass saw lands raw after the cleaned part, as displayed.
+        let tailCleaner = Punct()
+        let tail = chunked(tailCleaner)
+        try await spokenWithThreePauses(tailCleaner, tail)
+        await tail.receive(line(3, "thanks"))
+        displayed = try shown(tail)
+        #expect(displayed == "We leave at five. Bring the charts please. And fuel for two days. thanks")
+        await tail.sendRawNow()
+        segments = try #require(tail.liveRun?.snapshot.segments)
+        #expect(segments.map(\.ready) == [true] && segments.map(\.text) == [displayed])
+        #expect(segments.first?.cleaning == nil && tailCleaner.count == 3)
+        await tail.reset()
+
+        // No pass yet: the preview shows the raw words, and they land.
+        let rawCleaner = Punct()
+        let fresh = chunked(rawCleaner)
+        fresh.beginTake()
+        await fresh.receive(line(0, "we leave at five"))
+        displayed = try shown(fresh)
+        await fresh.sendRawNow()
+        #expect(fresh.liveRun?.snapshot.segments.map(\.text) == ["we leave at five"] && displayed == "we leave at five")
+        #expect(fresh.liveRun?.snapshot.segments.first?.ready == true && rawCleaner.count == 0)
+        await fresh.reset()
+    }
+
+    /// A pass still running at the swipe is not waited for, and its late result changes nothing that landed.
+    @Test func chunkModeSwipeRightDuringAPassInsertsTheShownTextWithoutWaiting() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner.punct, pipeline)
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(3, "thanks."))
+        try await until { self.cleaning(pipeline) != nil }
+        let displayed = try shown(pipeline)
+        await pipeline.sendRawNow()
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == [displayed])
+        #expect(pipeline.liveRun?.snapshot.segments.first?.ready == true)
+        cleaner.shut.withLock { $0 = false }
+        try await until { cleaner.count == 4 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == [displayed], "The late pass changes nothing")
+        await pipeline.reset()
+    }
+
+    /// Swipe left discards for the undo window, and the undo shows the words cleaned again, as the preview had them.
+    @Test func chunkModeSwipeLeftDiscardsWithUndo() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. bring the charts"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 1 && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts." }
+        await pipeline.discardNow()
+        try await until { pipeline.liveRun?.snapshot.segments.first?.discarded == true }
+        await pipeline.undoDiscardNow()
+        let unit = try #require(pipeline.liveRun?.snapshot.segments.first)
+        #expect(unit.text == "We leave at five. Bring the charts." && unit.closed == false && unit.ready == false)
+        #expect(cleaner.count == 1)
+        await pipeline.reset()
+    }
+
+    // MARK: Tap mode
+
+    /// Tap mode cleans ahead at pauses, but the tap sends the whole text as one piece, reusing the background result.
+    @Test func aTapSendsEverythingSpokenAsOnePieceAndReusesTheBackgroundCleanup() async throws {
+        let cleaner = Punct()
+        let pipeline = manual(cleaner)
+        pipeline.cutRecognizer = { false }
+        await pipeline.receive(line(0, "we met at the harbour today."))
+        pipeline.boundary("endpoint")
+        await pipeline.receive(line(1, "the boat looks fine. the engine needs work"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 2 }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == "we met at the harbour today. the boat looks fine. the engine needs work",
+                "The preview shows the raw words until the tap")
+        await pipeline.sendNow()
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        let segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.map(\.text) == ["We met at the harbour today. The boat looks fine. The engine needs work."])
+        #expect(cleaner.count == 2, "The tap reused the pause's cleanup")
+        await pipeline.reset()
+    }
+
+    /// Holding the preview to speak an instruction drops the background cleanup: the words are cleaned afresh with it.
+    @Test func aHoldWithAnInstructionDiscardsTheBackgroundCleanup() async throws {
+        let cleaner = Punct()
+        let pipeline = manual(cleaner)
+        pipeline.cutRecognizer = { false }
+        await pipeline.receive(line(0, "we met at the harbour today"))
+        pipeline.boundary("endpoint")
+        try await until { cleaner.count == 1 }
+        let runID = try #require(pipeline.liveRun?.runID)
+        let hold = KeyboardRequest.PreviewHold(id: UUID().uuidString, runID: runID)
+        #expect(pipeline.beginPreviewHold(hold, anchor: nil))
+        pipeline.endPreviewHold(hold, anchor: nil, instructions: "make it formal")
+        try await until { cleaner.count == 2 }
+        let second = try #require(cleaner.inputs.withLock { $0.last })
+        #expect(second.text == "we met at the harbour today" && second.instructions == "make it formal")
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(cleaner.count == 2)
         await pipeline.reset()
     }
 
@@ -309,7 +747,7 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    @Test func aPauseWithNothingPendingEndsTheTakeLikeAStopAndSentenceModeStopsAsBefore() async throws {
+    @Test func aPauseWithNothingPendingEndsTheTakeLikeAStop() async throws {
         let cleaner = Upper()
         let pipeline = manual(cleaner)
         pipeline.cutRecognizer = { false }
@@ -320,13 +758,45 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.pauseTake()
         #expect(pipeline.liveRun?.complete == true && !pipeline.isPaused, "Everything was sent: nothing to hold")
         await pipeline.reset()
+    }
 
-        let sentence = staged(Upper())
-        sentence.beginTake()
-        await sentence.receive(line(0, "ship it friday"))
-        await sentence.pauseTake()
-        #expect(sentence.liveRun?.complete == true && !sentence.isPaused && sentence.liveRun?.snapshot.paused == nil)
-        await sentence.reset()
+    /// "Pause sends to field" on: Stop ends the take and delivers what is left, in tap mode and in chunk mode.
+    @Test(arguments: [true, false]) func withPauseSendsAStopEndsTheTakeAndDelivers(manual: Bool) async throws {
+        let cleaner = Punct()
+        let pipeline = manual ? self.manual(cleaner, pauseSends: true) : chunked(cleaner, pauseSends: true)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "ship it friday"))
+        await pipeline.pauseTake()
+        let snapshot = try #require(pipeline.liveRun?.snapshot)
+        #expect(snapshot.complete && snapshot.paused == nil && !pipeline.isPaused)
+        #expect(snapshot.segments.map(\.text) == ["Ship it friday."] && snapshot.segments.allSatisfy { $0.ready == true })
+        await pipeline.reset()
+    }
+
+    /// Chunk mode, "Pause sends to field" off (the default): Stop pauses like tap mode. Nothing goes to the field, a pass over
+    /// the words no pass saw shows them cleaned in the preview, and the next start continues the same run.
+    @Test func aChunkModeStopPausesKeepsTheCleanedPreviewAndTheNextStartContinues() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
+        pipeline.beginTake()
+        await pipeline.receive(line(0, "we leave at five. bring the charts"))
+        let runID = try #require(pipeline.liveRun?.runID)
+        await pipeline.pauseTake()
+        #expect(pipeline.isPaused && pipeline.liveRun?.snapshot.paused == true && pipeline.liveRun?.complete == false)
+        try await until { pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts." }
+        var segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.map(\.ready) == [false] && segments.map(\.closed) == [false], "Nothing is sent by the pause")
+        #expect(cleaner.count == 1)
+        pipeline.beginTake()
+        #expect(!pipeline.isPaused && pipeline.liveRun?.runID == runID && pipeline.liveRun?.snapshot.paused == nil)
+        await pipeline.receive(line(1, "please"))
+        segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.count == 1 && segments.first?.text == "We leave at five. Bring the charts. please", "The words join the unit")
+        await pipeline.sendNow()
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == ["We leave at five. Bring the charts please."])
+        #expect(pipeline.liveRun?.runID == runID)
+        await pipeline.reset()
     }
 
     @Test func aSpeculativeCleanupStartedAtThePauseIsReusedAfterTheResume() async throws {

@@ -70,6 +70,16 @@ public struct StagedDictation: Sendable, Equatable {
 
     public init() {}
 
+    /// How many times the open unit's words were rewritten in place (chunk mode: a pass's cleaned text replaced raw words or an
+    /// earlier pass), counted per run. The preview plays its cleanup transition from what it showed to the new text at each.
+    /// Words joining the open unit are growth, not a rewrite: an open unit of raw words only ever grows.
+    public private(set) var openRewrites = 0
+
+    static func rewrites(_ old: String, to new: String) -> Bool {
+        let old = old.trimmingCharacters(in: .whitespaces), new = new.trimmingCharacters(in: .whitespaces)
+        return !old.isEmpty && old != new && !new.hasPrefix(old)
+    }
+
     /// How much of the record's end the field's context must show for the proxy to count as agreeing with the take.
     static let agreeCharacters = 12
     /// The record keeps only what a separator or a capital can need.
@@ -96,7 +106,10 @@ public struct StagedDictation: Sendable, Equatable {
         if snapshot.runID != runID { self = StagedDictation(); runID = snapshot.runID }
         guard snapshot.version >= version else { return }
         version = snapshot.version
+        let before = units.last { $0.closed == false }
         units = snapshot.segments.filter(\.final)
+        if let before, let after = units.last(where: { $0.closed == false }), after.id == before.id,
+           Self.rewrites(before.text, to: after.text) { openRewrites += 1 }
         head = snapshot.segments.last(where: { !$0.final })?.text ?? ""
         complete = snapshot.complete
         if units.contains(where: { $0.discarded == true }) { clearing = false }
@@ -120,8 +133,11 @@ public struct StagedDictation: Sendable, Equatable {
         /// The unit being typed (a prefix of `text`) and how many of its characters are in the field.
         public var leaving: Range<Int> = 0..<0
         public var exited = 0
-        /// Closed units whose cleanup has not landed: sent for cleanup, not yet typed ("thinking"). The open unit is not among them.
+        /// Words whose cleanup has not landed ("thinking"): closed units sent for cleanup, not yet typed, and in chunk mode only
+        /// the words being cleaned now (`LiveSegment.cleaning`), of the open unit too. Text that is cleaned or still is not here.
         public var waiting: [Range<Int>] = []
+        /// Where the words a clear would throw away start: after the closed units sent for cleanup (`leaving` too).
+        public var kept = 0
 
         /// The layout of the text without its first `count` characters (the row shows only the end of a long preview).
         public func dropping(_ count: Int) -> PreviewLayout {
@@ -135,6 +151,7 @@ public struct StagedDictation: Sendable, Equatable {
             result.leaving = shifted(leaving) ?? 0..<0
             result.exited = max(0, exited - count)
             result.waiting = waiting.compactMap(shifted)
+            result.kept = max(0, kept - count)
             return result
         }
     }
@@ -162,9 +179,16 @@ public struct StagedDictation: Sendable, Equatable {
                 layout.text = LiveSegment.joined([layout.text, piece])
             }
             let range = (layout.text.count - piece.count)..<layout.text.count
+            if unit.id >= 0, unit.ready != true, unit.closed != false { layout.kept = range.upperBound }
             if unit.id == inFlight {
                 layout.leaving = range
                 layout.exited = min(exited, piece.count)
+            } else if unit.id >= 0, unit.ready != true, let cleaning = unit.cleaning {
+                // Chunk mode: only the words being cleaned now. `piece` may be `text` without its leading spaces.
+                let lead = unit.editPreview == true ? 0 : unit.text.prefix { $0.isWhitespace }.count
+                let lower = max(range.lowerBound, range.lowerBound + cleaning.lowerBound - lead)
+                let upper = min(range.upperBound, range.lowerBound + cleaning.upperBound - lead)
+                if lower < upper { layout.waiting.append(lower..<upper) }
             } else if unit.id >= 0, unit.ready != true, unit.closed != false {
                 layout.waiting.append(range)
             }

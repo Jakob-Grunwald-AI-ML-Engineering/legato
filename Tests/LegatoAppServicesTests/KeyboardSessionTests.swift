@@ -440,12 +440,12 @@ private final class HeldCleaner: SentenceCleaning {
     fileprivate let history = CloseHistory()
     fileprivate let logged = LogBox()
 
-    private func session(_ cleaner: any SentenceCleaning, manual: Bool,
+    private func session(_ cleaner: any SentenceCleaning, manual: Bool, pauseSends: Bool = false,
                          clock: VirtualSleep? = nil) async throws -> (DictationPipeline, KeyboardSession) {
         // Without a virtual clock the hold bound waits in real time, past any test.
         let pipeline = DictationPipeline(history: history, cleaner: cleaner, sendMode: { .live }, supportsLive: true,
-                                         liveSend: { manual ? .manual : .sentence }, liveTimeout: .seconds(30),
-                                         groupsLiveHistory: true, stagedLive: true)
+                                         liveSend: { manual ? .manual : .sentence }, pauseSends: { pauseSends },
+                                         liveTimeout: .seconds(30), groupsLiveHistory: true, stagedLive: true)
         let logged = self.logged
         pipeline.diagnostics = { event, _ in logged.add(event) }
         let composer = MicrophoneHost(microphone: mic, activateAudioSession: {})
@@ -514,12 +514,13 @@ private final class HeldCleaner: SentenceCleaning {
         let runID = try #require(pipeline.liveRun?.runID)
         keyboard.update(visible: false, surface: .dictation); await keyboard.settle()
         try await until { pipeline.isPaused }
-        #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.snapshot.text == "we should ship it on friday")
+        #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.wholeRaw.text == "we should ship it on friday")
         #expect(!logged.has("live2.run.end") && !logged.has("live2.run.drop"), "The take is neither ended nor dropped")
     }
 
+    /// Manual send with "Pause sends to field" off pauses at the Stop; chunk mode with it on ends the take.
     @Test(arguments: [true, false]) func aStopBeforeTheHideStillDecidesTheTake(manual: Bool) async throws {
-        let (pipeline, keyboard) = try await session(HeldCleaner(), manual: manual)
+        let (pipeline, keyboard) = try await session(HeldCleaner(), manual: manual, pauseSends: !manual)
         try await keyboard.debugDictationLine("bring the laptop")
         let runID = try #require(pipeline.liveRun?.runID)
         await pipeline.pauseTake()
@@ -530,7 +531,7 @@ private final class HeldCleaner: SentenceCleaning {
             #expect(pipeline.isPaused && pipeline.liveRun?.runID == runID)
             #expect(!logged.has("live2.run.end"))
         } else {
-            // Sentence-end mode: Stop ended it; its units stay published for the keyboard to type when it comes back.
+            // Pause sends to field: Stop ended it; its units stay published for the keyboard to type when it comes back.
             try await cleanedHistory("Bring the laptop")
             try await until { self.logged.has("live2.run.end") }
             #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.complete == true)
@@ -548,7 +549,7 @@ private final class HeldCleaner: SentenceCleaning {
         #expect(keyboard.isOpen)
         try await keyboard.debugDictationLine("delta echo foxtrot")
         #expect(pipeline.liveRun?.runID == runID && !pipeline.isPaused)
-        #expect(pipeline.liveRun?.snapshot.text == "alpha bravo charlie delta echo foxtrot")
+        #expect(pipeline.liveRun?.wholeRaw.text == "alpha bravo charlie delta echo foxtrot")
         try keyboard.debugDictationStop()
         try await cleanedHistory("Alpha bravo charlie delta echo foxtrot")
         #expect(!logged.has("live2.run.drop"))
@@ -587,9 +588,9 @@ private final class HeldCleaner: SentenceCleaning {
         keyboard.update(visible: true, surface: .dictation); await keyboard.settle()
         try await until { pipeline.isPaused }
         #expect(keyboard.isOpen && clock.sleepers == 0, "No bound under an open session")
-        #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.snapshot.text == "alpha bravo charlie")
+        #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.wholeRaw.text == "alpha bravo charlie")
         try await keyboard.debugDictationLine("delta echo foxtrot")
-        #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.snapshot.text == "alpha bravo charlie delta echo foxtrot")
+        #expect(pipeline.liveRun?.runID == runID && pipeline.liveRun?.wholeRaw.text == "alpha bravo charlie delta echo foxtrot")
         #expect(!logged.has("live2.run.end") && !logged.has("live2.run.drop"))
     }
 

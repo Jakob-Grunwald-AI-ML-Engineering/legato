@@ -83,7 +83,7 @@ import LegatoSoniox
 
     func beginTake() { modeSink.beginTake() }
 
-    /// A manual take is paused with words pending (`DictationPipeline.pauseTake`): a send still works without a take running.
+    /// A staged take is paused with words pending (`DictationPipeline.pauseTake`): a send still works without a take running.
     var isPaused: Bool { pipeline?.isPaused ?? false }
     /// The staged run waits for the keyboard's return (`DictationPipeline.holdsTakeForKeyboard`): a closing session keeps it.
     var holdsTakeForKeyboard: Bool { pipeline?.holdsTakeForKeyboard ?? false }

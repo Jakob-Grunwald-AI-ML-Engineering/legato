@@ -71,6 +71,24 @@ targets:
         product: LegatoMeetings
       - package: LegatoKit
         product: LegatoSoniox
+    # The optional "Local (pilot)" cleanup engine (Debug device builds, opt-in): Config/App-Debug.xcconfig includes a
+    # git-ignored Config/LocalLlama.xcconfig that points LEGATO_LLAMA_SLICE at a local llama.cpp build and links it
+    # (scripts/dev/local-llama.md). Without that file nothing links, this script does nothing and the pilot's code
+    # compiles out (`DEBUG && canImport(llama)`).
+    configFiles:
+      Debug: Config/App-Debug.xcconfig
+    postBuildScripts:
+      - name: Embed llama (Debug device, opt-in)
+        basedOnDependencyAnalysis: false
+        script: |
+          [ -n "${LEGATO_LLAMA_SLICE:-}" ] && [ "$CONFIGURATION" = Debug ] && [ "$PLATFORM_NAME" = iphoneos ] || exit 0
+          src="$LEGATO_LLAMA_SLICE/llama.framework"
+          dst="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+          mkdir -p "$dst"
+          rsync -a --delete "$src" "$dst/"
+          if [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${CODE_SIGNING_ALLOWED:-YES}" = YES ]; then
+            codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --timestamp=none "$dst/llama.framework"
+          fi
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.gruenwald.legato

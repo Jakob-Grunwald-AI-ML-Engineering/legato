@@ -240,8 +240,11 @@ import LegatoVoiceIdentity
             let hints = (try? event.payload["metadata"]?["recognitionCues"]?.decode([String].self)) ?? []
             await deliver(words: words, reason: reason, remainingTail: remainingTail, hints: hints)
         case .asrBoundary:
-            if case .string(let reason) = event.payload["reason"],
-               reason == "finalize" || reason == "finished" || admitsPause(reason) { sink.boundary(reason) }
+            guard case .string(let reason) = event.payload["reason"] else { return }
+            let quiet = activity.quietSeconds
+            let admitted = reason == "finalize" || reason == "finished" || admitsPause(reason)
+            if reason == "endpoint" || reason == "gap" { sink.pauseHeard(reason, admitted: admitted, quietSeconds: quiet) }
+            if admitted { sink.boundary(reason) }
         case .asrRawTail:
             let text = (try? event.payload["text"]?.decode(String.self)) ?? ""
             tail = text

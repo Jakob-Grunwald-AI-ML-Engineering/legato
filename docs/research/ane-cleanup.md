@@ -301,3 +301,95 @@ A standalone pipeline must own RMSNorm/QK normalization, RoPE/GQA, ANE-friendly 
 | History-search embeddings | Stronger first candidate: batched encoder inference has bounded outputs and no autoregressive loop; validate language/retrieval quality and incremental index costs |
 
 Prefer Foundation Models when available for the tested set: it passed 3/3 short fixtures and had the lowest observed acceptable latency. Warm Qwen1.7 also passed 3/3 and remains a viable optional/custom-weights candidate. Gemma passed 1/3; the conversion-confounded experimental 0.6 artifact passed 0/3 and is not cleared. MLX CPU remains unavailable as a measured baseline on the exercised pinned path. This small set is not a universal quality/performance ranking. Observed ANE placement, broader quality and shared warmup integration remain required before an ANE-default recommendation. The user-accepted feasibility scope is complete; production integration and sustained validation continue in #58, with no shipping backend change.
+
+## Gemma 4 E2B on Core ML (2026-11-29)
+
+Question: can the tuned cleanup student (Gemma 4 E2B + the private n1000 LoRA) run on the Neural Engine, and is it faster than llama.cpp on the A19 CPU (line p50 1.3–1.8 s, take p50 5.6–14.6 s, 1.8–2.2 GiB)? Tools, commands and the phone procedure: [spikes/ane-gemma4](../../spikes/ane-gemma4/README.md).
+
+**Convertible, with quality intact, but slower than llama.cpp on the iPhone 17: lines 3.4 s against 1.2 s, takes 11.4 s against 5.0–5.8 s.** The A19 Neural Engine refuses batched prefill and the head chunk, so prefill runs one token at a time and the head runs on the CPU ([phone run](#phone-run-iphone-17-2026-11-29)).
+
+### Converter
+
+- ANEMLL has no Gemma 4 (or Gemma 3n) converter on any branch (`main` at `8d2791c`, `0.3.6`, `dev_gemma3n` has 3n work only).
+- [CoreML-LLM](https://github.com/john-rocky/CoreML-LLM) (MIT, pinned `6273b0988`) converts Gemma 4 E2B as three stateful chunks. Per-layer embeddings and the token embedding are int8 sidecars read in Swift; layers 15–34 share layers 13/14's KV; sliding and full attention have separate MLState caches. It ships a Swift runtime. The model card reports 33–35 tok/s decode on an iPhone 17 Pro.
+- Changes in `spikes/ane-gemma4/tools/build_bundle.py`:
+  - The LoRA is fused in fp32 before the fp16 cast; no fused checkpoint is written.
+  - Weights stream tensor by tensor (peak 6–8 GiB RSS instead of more than 18).
+  - The full-attention RoPE table follows transformers (64 of 256 frequency pairs rotate). CoreML-LLM rotates all 256 ([CoreML-LLM#173](https://github.com/john-rocky/CoreML-LLM/issues/173), open).
+- Built: context 1024, uniform 8-bit palettization (32-row groups), Conv2d projections, `prefill_b8` functions. 4.8 GB on disk: 2.2 GB chunks plus 2.8 GB sidecars, 2.35 GB of it the per-layer table, which is memory-mapped.
+- M1 Pro limits:
+  - The Neural Engine compiler rejects int8-linear and fp16 chunks of this graph (`ANECCompile() FAILED`, load error −14). Palettized ones compile.
+  - The two stateful chunks' `prefill_b8` fails to compile for the ANE. Upstream records the same on the iPhone 17 Pro for every stateful variant (`ANECCompile FAILED 11`). So prefill runs one token per step.
+
+### Parity and quality (Mac)
+
+- **Parity.** Against transformers in bf16 with the adapter applied unfused (5 public fixtures, 280 reference tokens), teacher-forced top-1 agreement is 99.6% and greedy output is identical in 4 of 5 cases; the fifth diverges at token 15 of 116. In the one case where the adapter changes the reference output, Core ML follows the adapter for all 106 tokens and the base for 8.
+- **Quality, compact prompt, 48 fixtures (dev + heldout):**
+
+| model | term recall line / take | must-not violations line / take | WER line / take | guard accepted | language kept |
+|---|---|---|---|---|---|
+| Core ML lut8u, n1000 fused (this spike) | **77.0 % / 75.8 %** | 45 / 48 | 5.0 % / 5.3 % | 96/96 | 100 % |
+| GGUF Q6_K + n1000 (llama.cpp, reference) | 76.6 % / 77.0 % | – | – | – | – |
+| MLX 4-bit + n1000 unfused ([pilot](local-fine-tuning.md)) | 74.2 % / 73.0 % | 101 (sum) | 5.5 % / 5.8 % | – | – |
+| MLX 4-bit base, untuned ([pilot](local-fine-tuning.md)) | 71.4 % / 70.2 % | 120 (sum) | 6.8 % / 6.9 % | – | – |
+
+The adapter's gain survives fusion at fp32 and 8-bit palettization. Most misses remain spoken numbers left as words, as in the training pilot. The aggregates are in [`spikes/ane-gemma4/results/`](../../spikes/ane-gemma4/results/).
+
+### Latency on the M1 Pro (not iPhone)
+
+Swift engine (the same file the phone uses), Neural Engine via `.cpuAndNeuralEngine`, `nice 19`, 440-token system prefix restored from a KV snapshot. MLComputePlan prefers the Neural Engine for 3,475 ops and the CPU for 8.
+
+| | M1 Pro |
+|---|---|
+| cold load incl. first ANE compile | 97 s |
+| warm load | 38–42 s |
+| decode | 18.4 tok/s (54 ms/step) |
+| prefill after the prefix | 54 ms per token (T = 1) |
+| 16 fixture calls: line p50 / max | 4.4 s / 14.6 s |
+| 16 fixture calls: take p50 / max | 3.6 s / 21.8 s |
+| all 96 eval calls (Python runner): p50 line / take | 4.8 s / 3.9 s |
+| process footprint peak (Swift) | 163 MiB (ANE allocations are not counted here) |
+
+### iPhone estimate (not measured)
+
+- **Per step:** about 30 ms for CoreML-LLM's 4-bit build on the iPhone 17 Pro. The 8-bit palette carries twice the weights, so this build is estimated at 35–50 ms per step on the iPhone 17.
+- **Per call:** the fixture p50 is about 59 prefilled + 24 decoded tokens, so 2.9–4.2 s. A long fixture (about 185 + 140 tokens) takes 11–16 s.
+- **Against llama.cpp:** slower than its lines (1.3–1.8 s), and comparable to its takes.
+- **What would change it:**
+  - Batched prefill of the tokens after the prefix would cut a p50 call to roughly 1.3–1.8 s (estimate). CoreML-LLM's non-stateful layout has batched prefill and `verify_qK` functions that run on the iPhone; wiring them into the prefix-cache path is a separate piece of work.
+  - A 4-bit palette, preferably quantization-aware ([WTPieh/gemma-4-E2B-it-ane-qat-coreml](https://huggingface.co/WTPieh/gemma-4-E2B-it-ane-qat-coreml) reports plain 4-bit k-means at 0.67 top-1 against 0.86 with QAT), would bring roughly 30 ms per step.
+
+### Phone run (iPhone 17, 2026-11-29)
+
+iPhone 17 (A19), Debug device build with the local pilot and a Core ML bench around [the engine](../../spikes/ane-gemma4/mac-cli/Gemma4CoreMLEngine.swift) (the bench left the app after this run). The bundle was loaded in the foreground. The calls ran with the Legato keyboard open in a Safari test field, Legato in the background with the microphone armed and no take running. The fixtures are the pilot's 8 lines + 4 takes and its 8-take set, with a 1.5 s gap between calls. The llama.cpp rows ran in the same block, with the recommended setting: Q5_K_M, 4 threads, pre-warm on, draft 4 for takes only.
+
+**What the A19 Neural Engine accepts:**
+
+- `prefill_b8` of the stateful chunk_1 is refused, so prefill runs at T = 1. As on the M1 Pro, Core ML reports the refusal misleadingly (`functionName must be nil unless the model type is ML Program`), and every load spends 5.8–9.5 s on it.
+- chunk_3 (the stateless head with the 262k LM head) fails on the Neural Engine, both by function name and as the default function, although the M1 Pro accepts it. It loads on the CPU (`ane-cleanup-load <variant> 8 cpu`). The GPU is not an option in the background.
+- chunks 1–2 run on the Neural Engine: 27.9 ms per prefilled token.
+- The engine now skips the stateless chunk_3 during prefill and runs it only for the last prompt token.
+
+| keyboard condition | Core ML (chunks 1–2 ANE, head CPU) | llama.cpp Q5_K_M, real path (`local-cleanup-run`) | llama.cpp, engine alone (`local-cleanup-bench`) |
+|---|---|---|---|
+| lines p50 / max (8 × 2 runs) | 3.36 / 6.49 s; 3.47 / 5.69 s | 1.16 / 1.47 s | 1.11 / 1.46 s |
+| takes p50 / max (4 of the mixed set) | 11.28 / 11.68 s; 11.42 / 11.83 s | 5.01 / 6.48 s | 5.28 / 6.79 s |
+| takes p50 / max (8-take set) | 11.77 / 14.63 s | 5.77 / 8.75 s | 5.74 / 9.14 s |
+| prefill | 27.9 ms per token at T = 1 (55–117 tokens after a 440-token cached prefix) | – | – |
+| decode | 10.9 tok/s (92 ms per step: about 28 ms on the ANE, about 64 ms for the head on the CPU) | 22–25 tok/s on lines, 12–24 on takes | same |
+| app footprint while loaded | 217 MiB (948 MiB peak during load; ANE memory not counted) | 2,045 MiB | 2,045 MiB |
+| thermal after each run | nominal (one fair) | nominal | nominal → fair |
+
+- **Lines are slow from the first call after a pause.** The first line after idle took 4.7–6.5 s: its prefill ran at about 87 ms per token.
+- **App-only background:** lines 3.52 / 6.27 s and takes 11.44 / 12.03 s, the same as the keyboard condition.
+- **Loads:**
+  - The first load compiles chunks 1–2 for the Neural Engine.
+  - A load that succeeded: 39.9 s for the chunks plus 12.1 s to prefill the 440-token prefix, and another ~100 s for the `MLComputePlan` diagnostic.
+  - A warm reload: 1.1 s for the three chunks, 5.8 s for the refused `prefill_b8`, and 12.4 s for the prefix.
+- **Outputs:**
+  - They are deterministic across runs.
+  - 13 of 16 fixtures are byte-identical to llama.cpp Q5_K_M's, and the other three differ by a few characters (palettized 8-bit against Q5_K_M).
+  - The guard accepted all of them.
+- **No memory warnings occurred.** However, llama.cpp could not load (`llama_model_load_from_file failed`) while the Core ML model was resident, so only one of the two engines can be held at a time.
+
+**Verdict:** with this converter on the A19, the Neural Engine path is 2–3× slower than llama.cpp on the CPU and no cooler. Even with the head on the ANE (decode about 28–35 ms per step), T = 1 prefill would leave lines at about 2.3 s (estimate). The Neural Engine can only compete with batched prefill, which needs a different conversion: CoreML-LLM's non-stateful layout, or a stateful graph whose batched function the A19 compiler accepts. The head also has to be split so that it compiles for the A19.

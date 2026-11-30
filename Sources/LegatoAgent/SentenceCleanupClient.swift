@@ -79,8 +79,15 @@ public protocol SentenceCleaning: Sendable {
     /// Streams the take's cleaned text as deltas (their concatenation is the `cleanTake` result); throws when the
     /// call or its validation fails, after any deltas already yielded.
     func cleanTakeStream(_ input: DictationTakeInput) -> AsyncThrowingStream<String, any Error>
+    /// True when this cleaner bounds the call itself, piece by piece, so the caller must not cut it off as a whole for its
+    /// length (the Debug-only local pilot cleans any length section by section, each with its own timeout). Default false:
+    /// the caller's timeout applies.
+    func boundsItself(_ input: SentenceCleanupInput) -> Bool
+    func boundsItself(_ input: DictationTakeInput) -> Bool
 }
 public extension SentenceCleaning {
+    func boundsItself(_ input: SentenceCleanupInput) -> Bool { false }
+    func boundsItself(_ input: DictationTakeInput) -> Bool { false }
     func clean(_ input: SentenceCleanupInput, preview: @escaping @Sendable (String) async -> Void) async throws -> ValidatedSentence {
         try await clean(input)
     }

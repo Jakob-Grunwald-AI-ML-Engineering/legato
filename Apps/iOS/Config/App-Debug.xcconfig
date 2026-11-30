@@ -1,0 +1,5 @@
+// Debug settings of the Legato app target (project.yml `configFiles`); the target's own settings still win.
+// Opt-in: a git-ignored LocalLlama.xcconfig beside this file links a local llama.cpp build into Debug device builds for
+// the "Local (pilot)" cleanup engine (copy LocalLlama.example.xcconfig; scripts/dev/local-llama.md). Without it the
+// build is unchanged.
+#include? "LocalLlama.xcconfig"

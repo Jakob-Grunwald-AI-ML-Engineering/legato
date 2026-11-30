@@ -31,6 +31,10 @@ Run `scripts/ci/test.sh` locally on the final candidate before enqueueing a PR. 
 
 `scripts/dev/cleanup-eval/` is a Swift package of its own (neither CI nor the root build compiles it) that sends fixtures through a dictation-cleanup engine (Claude Haiku/Sonnet, Apple's on-device model, local or Bedrock models) and reports quality and latency. Usage, a cheap first run and warnings: [scripts/dev/cleanup-eval/README.md](scripts/dev/cleanup-eval/README.md). Results: [docs/research/local-cleanup.md](docs/research/local-cleanup.md).
 
+## Local cleanup pilot (optional)
+
+Debug iPhone builds can carry a third cleanup engine, "Local (pilot)": a fine-tuned Gemma 4 E2B through llama.cpp on the phone's CPU. It is opt-in through a git-ignored `Apps/iOS/Config/LocalLlama.xcconfig`; without it the app builds as usual. Setup (llama.cpp build, model conversion, copying the files to the phone): [scripts/dev/local-llama.md](scripts/dev/local-llama.md).
+
 ## Device debugging
 
 `scripts/device/ctl.sh` drives a Debug build on a physical iPhone without taps (run it without arguments for the usage). A bridge in the app (`Apps/iOS/App/Debug/DebugBridge.swift`, `LEGATO_INTERNAL` builds; Debug starts it at launch, TestFlight-internal builds with `-LegatoDebugBridge YES`) polls `Library/Caches/debug-bridge/inbox/` every 0.5 s while the process lives, runs each `{id, command, args}` file on the main actor and appends `{ts, id, event, ...}` lines to `Library/Caches/debug-bridge/log.jsonl`.
