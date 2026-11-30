@@ -597,6 +597,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// The user's swipe right on the preview: like `sendNow()`, but nothing is cleaned. The open unit and every closed unit still
     /// waiting for cleanup stand as their raw words now (they are history's uncleaned fallbacks), a speculative request is
     /// dropped, and a cleanup result that arrives later is ignored. A tap's cut already in flight becomes raw.
+    /// Chunk mode: the open unit lands exactly as the preview shows it (a pass's cleaned text, then any raw words said since).
     public func sendRawNow(preview: KeyboardRequest.PreviewAnchor? = nil) async { await send(raw: true, preview: preview) }
 
     /// How long a discard can be taken back (`undoDiscardNow()`; `LiveDictationRun.discardUndoSeconds`).
@@ -711,7 +712,12 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         liveRun = run
         diagnostics?("live2.send", ["run": String(run.runID.prefix(8)), "via": via, "ms": ms, "sent": open != nil, "raw": cut.raw])
         if cut.raw {
-            if standRaw(&run, open: open) { publishLive(run) } else { liveRun = run }
+            // What the preview shows is what lands: in chunk mode the open unit's shown text (`openShownText`, the frozen sentences,
+            // the last pass and the raw words after it), as is, with no further cleanup; otherwise its raw words.
+            var changed = false
+            if let open, let shown, run.setCleaned(key: open.key, text: shown) { changed = true }
+            if standRaw(&run, open: open) { changed = true }
+            if changed { publishLive(run) } else { liveRun = run }
             if endsRun { Task { [weak self] in await self?.finishLive() } }
             return
         }

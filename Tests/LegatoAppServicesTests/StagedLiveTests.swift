@@ -551,29 +551,83 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         await pipeline.reset()
     }
 
-    /// The swipes act as on main: right inserts the raw words, left discards for the undo window, and the undo shows the words
-    /// cleaned again, as the preview had them.
-    @Test func chunkModeSwipesInsertRawOrDiscardWithUndo() async throws {
+    /// The text the preview shows for the run's first unit.
+    private func shown(_ pipeline: DictationPipeline) throws -> String {
+        try #require(pipeline.liveRun?.snapshot.segments.first?.text)
+    }
+
+    /// Swipe right: what the preview shows is what lands, at once and with no further call: the frozen sentences and the last
+    /// pass cleaned, then any raw words said since, as displayed.
+    @Test func chunkModeSwipeRightInsertsExactlyWhatThePreviewShows() async throws {
         let cleaner = Punct()
-        var pipeline = chunked(cleaner)
+        let pipeline = chunked(cleaner)
         try await spokenWithThreePauses(cleaner, pipeline)
+        var displayed = try shown(pipeline)
         await pipeline.sendRawNow()
-        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
-        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == ["we leave at five. bring the charts please. and fuel for two days"])
-        #expect(cleaner.count == 3)
+        var segments = try #require(pipeline.liveRun?.snapshot.segments)
+        #expect(segments.map(\.ready) == [true] && segments.map(\.text) == [displayed])
+        #expect(displayed == "We leave at five. Bring the charts please. And fuel for two days.")
+        #expect(cleaner.count == 3, "No call: the passes' text as shown")
         await pipeline.reset()
 
-        pipeline = chunked(cleaner)
+        // A raw tail no pass saw lands raw after the cleaned part, as displayed.
+        let tailCleaner = Punct()
+        let tail = chunked(tailCleaner)
+        try await spokenWithThreePauses(tailCleaner, tail)
+        await tail.receive(line(3, "thanks"))
+        displayed = try shown(tail)
+        #expect(displayed == "We leave at five. Bring the charts please. And fuel for two days. thanks")
+        await tail.sendRawNow()
+        segments = try #require(tail.liveRun?.snapshot.segments)
+        #expect(segments.map(\.ready) == [true] && segments.map(\.text) == [displayed])
+        #expect(segments.first?.cleaning == nil && tailCleaner.count == 3)
+        await tail.reset()
+
+        // No pass yet: the preview shows the raw words, and they land.
+        let rawCleaner = Punct()
+        let fresh = chunked(rawCleaner)
+        fresh.beginTake()
+        await fresh.receive(line(0, "we leave at five"))
+        displayed = try shown(fresh)
+        await fresh.sendRawNow()
+        #expect(fresh.liveRun?.snapshot.segments.map(\.text) == ["we leave at five"] && displayed == "we leave at five")
+        #expect(fresh.liveRun?.snapshot.segments.first?.ready == true && rawCleaner.count == 0)
+        await fresh.reset()
+    }
+
+    /// A pass still running at the swipe is not waited for, and its late result changes nothing that landed.
+    @Test func chunkModeSwipeRightDuringAPassInsertsTheShownTextWithoutWaiting() async throws {
+        let cleaner = Gated()
+        let pipeline = chunked(cleaner)
+        try await spokenWithThreePauses(cleaner.punct, pipeline)
+        cleaner.shut.withLock { $0 = true }
+        await pipeline.receive(line(3, "thanks."))
+        try await until { self.cleaning(pipeline) != nil }
+        let displayed = try shown(pipeline)
+        await pipeline.sendRawNow()
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == [displayed])
+        #expect(pipeline.liveRun?.snapshot.segments.first?.ready == true)
+        cleaner.shut.withLock { $0 = false }
+        try await until { cleaner.count == 4 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(pipeline.liveRun?.snapshot.segments.map(\.text) == [displayed], "The late pass changes nothing")
+        await pipeline.reset()
+    }
+
+    /// Swipe left discards for the undo window, and the undo shows the words cleaned again, as the preview had them.
+    @Test func chunkModeSwipeLeftDiscardsWithUndo() async throws {
+        let cleaner = Punct()
+        let pipeline = chunked(cleaner)
         pipeline.beginTake()
         await pipeline.receive(line(0, "we leave at five. bring the charts"))
         pipeline.boundary("endpoint")
-        try await until { cleaner.count == 4 && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts." }
+        try await until { cleaner.count == 1 && pipeline.liveRun?.snapshot.segments.first?.text == "We leave at five. Bring the charts." }
         await pipeline.discardNow()
         try await until { pipeline.liveRun?.snapshot.segments.first?.discarded == true }
         await pipeline.undoDiscardNow()
         let unit = try #require(pipeline.liveRun?.snapshot.segments.first)
         #expect(unit.text == "We leave at five. Bring the charts." && unit.closed == false && unit.ready == false)
-        #expect(cleaner.count == 4)
+        #expect(cleaner.count == 1)
         await pipeline.reset()
     }
 
