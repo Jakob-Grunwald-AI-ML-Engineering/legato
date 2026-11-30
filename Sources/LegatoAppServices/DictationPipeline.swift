@@ -472,6 +472,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     /// How long `sendNow()` waits for the recognizer's `finalize` boundary before it sends what it has. An estimate: the
     /// latency is logged (`live2.send`) to be measured on the phone.
     public static let sendCutWait = Duration.milliseconds(1500)
+    /// `sendCutWait` here; tests whose recognizer answers pass a hang guard so a loaded runner cannot outrun their finalize.
+    @ObservationIgnored private let cutWait: Duration
     /// A `sendNow()` cut in flight: the run it belongs to, when it began (on the pipeline's clock) and the fallback timer.
     /// `raw`: the user swiped (`sendRawNow()`): the unit stands as its raw words instead of going to cleanup.
     /// `discard`: the user swiped it away (`discardNow()`): the unit is kept for the undo window instead of being cleaned.
@@ -579,8 +581,8 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         if run.complete { return sendCutThrough("complete") }
         // Paused (#313): no recognizer holds words back, so there is nothing to cut.
         if pausedRunID == runID { return sendCutThrough("paused") }
-        let timeout = Task { [weak self, clock] in
-            do { try await clock.sleep(for: Self.sendCutWait) } catch { return }
+        let timeout = Task { [weak self, clock, cutWait] in
+            do { try await clock.sleep(for: cutWait) } catch { return }
             self?.sendCutThrough("timeout")
         }
         sendCut?.timeout = timeout
@@ -857,6 +859,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
                 liveSend: @escaping @MainActor () -> DictationSendSetting.LiveSend = { .sentence },
                 pauseSends: @escaping @MainActor () -> Bool = { DictationSendSetting.defaultPauseSends },
                 liveTimeout: Duration = .seconds(6), speakingGrace: Duration = .milliseconds(1500),
+                sendCutWait: Duration = DictationPipeline.sendCutWait,
                 groupsLiveHistory: Bool = false, stagedLive: Bool = false, chunkLongPause: Duration = LiveChunking.longPause) {
         self.chunkLongPause = chunkLongPause
         self.liveSend = liveSend
@@ -864,6 +867,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         self.groupsLiveHistory = groupsLiveHistory
         self.stagedLive = stagedLive
         self.supportsLive = supportsLive; self.liveTimeout = liveTimeout; self.speakingGrace = speakingGrace
+        self.cutWait = sendCutWait
         self.recentTakes = recentTakes; self.history = history
         self.cleaner = cleaner; self.vocabulary = vocabulary; self.timeout = timeout
         self.sendMode = sendMode; self.pauseSeconds = pauseSeconds; self.clock = clock; self.takeTimeout = takeTimeout
