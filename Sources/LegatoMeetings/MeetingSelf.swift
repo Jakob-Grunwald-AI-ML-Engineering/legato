@@ -59,8 +59,9 @@ public enum MeetingSelf {
     public static let micShare: Double = 0.8
     /// …and when it has at least this many of them. An estimate.
     public static let minimumWords = 5
-    /// A voice matches the user's profile at this cosine similarity (best of the user's profiles). An estimate, the
-    /// level dictation accepts the user's voice at; meetings give longer, cleaner stretches.
+    /// A voice matches the user's profile at this cosine similarity (best of the user's profiles). Measured under
+    /// ReDimNet2-B3 (#365) on four Mac meetings against the owner's iPhone profiles: the owner's meeting voice scored
+    /// 0.66–0.79, other people on the same microphone 0.11–0.29.
     public static let profileThreshold: Float = 0.45
 
     /// Which track the word is clearly louder on, from the mean power of each over the word; nil when neither is.

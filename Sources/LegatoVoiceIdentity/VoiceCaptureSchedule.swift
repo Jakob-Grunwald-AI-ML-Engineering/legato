@@ -178,11 +178,7 @@ public struct VoiceCaptureSchedule: Sendable {
     /// counts only the words that matched it, slightly padded (``VoiceReadingSpans``), so a TV, another person or a
     /// wrong sentence inside its interval is left out; one read without the engine counts its whole interval.
     public var enrollmentParts: [[VoiceRecordingInterval]] {
-        zip(intervals, followed).compactMap { interval, followed in
-            guard interval.kind == .reading else { return nil }
-            guard followed else { return [interval] }
-            return VoiceReadingSpans.spans(of: interval, heard: heard.words(from: interval.startMs - Self.shownSlackMs))
-        }
+        VoiceReadingSpans.enrollmentParts(of: intervals, followed: followed, heard: heard)
     }
     /// Seconds of audio in ``enrollmentParts``: what the minimum reading for a profile counts.
     public var enrollmentSeconds: Double {

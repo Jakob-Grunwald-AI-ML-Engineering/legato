@@ -38,8 +38,34 @@ Four iPhone recordings (Alone, Home with TV on, Bathroom (echo), Whispering), re
 | **ReDimNet2-B3 vb2+vox2+cnc2 (MIT weights)** | 4.5M | 82 ms | **0.45** | 0.23 | **+0.22** | **0.38** | **1%** |
 | ReDimNet2-B6 vb2+vox2 | 12.5M | 208 ms | 0.39 | 0.26 | +0.13 | 0.35 | 3% |
 
-  ReDimNet2-B3 multilingual is the only clear upgrade: whispering without a whisper profile stays above the TV, and the owner's settings sit closer together (cross-cosine ≥0.67, against 0.47). The English-only checkpoints separate the TV well but lose whispering. Open before a swap: a same-language TV recording (the hard case), the VoxBlink2 training data's non-commercial licence, Core ML conversion, and recalibration (each model scores on its own scale; silence scores 0.30–0.43 under ReDimNet, which matters for meetings).
-- **Session voiceprint (#364):** a temporary print per take, seeded from ≥3 s that clearly match the stored voice, frozen and discarded after the take. Closest precedent: Amazon's anchored speech detection, which uses the wake word as the anchor. The risk is seeding from the wrong voice; a stricter bar for learning than for admitting is the published safeguard. Gain unmeasured; it needs an offline poisoning test first.
+  ReDimNet2-B3 multilingual is the only clear upgrade: whispering without a whisper profile stays above the TV, and the owner's settings sit closer together (cross-cosine ≥0.67, against 0.47). The English-only checkpoints separate the TV well but lose whispering. Each model scores on its own scale; silence scores 0.30–0.43 under ReDimNet, which matters for meetings. Switched in #365 (below).
+- **Session voiceprint (#364):** a temporary print per take, seeded from ≥3 s that clearly match the stored voice, frozen and discarded after the take. Closest precedent: Amazon's anchored speech detection, which uses the wake word as the anchor. The risk is seeding from the wrong voice; a stricter bar for learning than for admitting is the published safeguard. Measured in #365 (below): it helps only with a clean seed and is harmful in a TV room.
+
+### Model switch to ReDimNet2-B3 multilingual (#365, 2026-11-30)
+
+Two more iPhone recordings with an English YouTube talk in the room (the same-language case), six settings in all. Same windowing as above; 2 s windows that span a switch between reading and TV hold both voices and are left out.
+
+| Model | Own p5 | Background p95 / max | Margin | Own above background max |
+|---|---|---|---|---|
+| CAM++ zh-cn (before) | 0.36 | 0.42 / 0.50 | −0.06 | 74% |
+| **ReDimNet2-B3 vb2+vox2+cnc2** | **0.49** | 0.33 / 0.38 | **+0.16** | **99%** |
+| ReDimNet2-B6 vb2+vox2 | 0.45 | 0.27 / 0.32 | +0.18 | 98% |
+
+- English speech scores higher than the Japanese TV did (B3 max 0.38 against 0.31) and still stays below the owner. B6 gains little for 2.3× the time and is weaker on whispering, so B3 it is.
+- **Different reader** (a whole reading's profile against the owner's): the owner's settings match each other at 0.66–0.97 under B3; 15 macOS `say` voices score 0.01–0.37 and 10 s of TV or YouTube speech 0.15–0.28. Under CAM++ the two ranges touched (owner 0.47 and up, others up to 0.48). Several `say` voices share one engine (Eddy, Reed, Grandpa, Rocko: 0.59–0.99 among themselves), so a test with two synthetic readers must pick voices from different engines.
+- **Core ML:** the whole network, front end included, converts to one FP32 ML program with a flexible input of 0.35–60 s; embeddings match PyTorch to a cosine of 1.00000. FP16 overflows in the front end (NaN). 19.5 MB, published as the GitHub release `voice-model-redimnet2-b3-v1` and rebuilt with `scripts/dev/voice-model-convert.py`.
+- Licence: MIT weights; the VoxBlink2 training data is CC BY-NC-SA 4.0, which Legato, being non-commercial, accepts.
+- **Filter recalibrated** with `scripts/dev/voice-replay.sh --sweep`. The replay now counts as own words only the sentence's words where the reader read them (setup's reading parts); words of a TV talking over the reading count apart. Before, those counted as the user's, which made withholding a TV word look like losing an own word. Results over the six settings:
+
+  | Model, window, policy | Own words kept | Background let through | Other words over the reading let through |
+  |---|---|---|---|
+  | CAM++, 2 s, personal (0.26, three in a row) | 99.8% | 96% | 98% |
+  | CAM++, 2 s, best at equal own recall (0.35, one) | 99.3% | 49% | 67% |
+  | **B3, 1 s, personal (0.35, one)** | **99.3%** | **30%** | 55% |
+  | B3, 2 s, same policy | 97.9% | 30% | 53% |
+
+  One second of context per word beats two: a two-second window at the start of a sentence still holds the TV that talked just before, and the user's first words were withheld. The background that still gets through sits within about 1.5 s of the user's own speech (the filter's grace after an admitted word) or in words too short to score. Standard policy: admit 0.45, withhold on one score below 0.30; per user up to 0.35 (the lowest cross floor less 0.03). Different-reader check on the same mic: 0.5.
+- **Session voiceprint (#364), offline:** each setting replayed as a take against the other settings' profiles, a print seeded from the take's first ≥3 s scoring ≥0.55. With clean seed audio the user's 5th percentile rose from 0.50 to 0.62 and the background stayed put (p95 0.33, max 0.38); TV audio spliced before the take never entered the seed. But a seed with TV speech mixed under the user's voice is harmful: at equal loudness it lifts the TV to 0.82. The score bar cannot catch that, because mixed windows pass it easily (TV at −6 dB: 92% of 2 s windows pass 0.55, 66% pass 0.65). The print only works where the room is quiet, which is where it is least needed; a TV room, the case it targets, is where it poisons. Not built.
 
 **Shape for the user (as built, #350):** one voice; the profiles stay behind the scenes. A guided first setup (about a minute of reading in a quiet room), then named settings the user records in their own situations (Office, Train, Whispering…), speaking as they naturally do there. "Whispering" is the one suggested setting named after how one speaks rather than where. Legato keeps one profile per setting and mic, scores against all of them and takes the best match. Deleting the voice removes all of them.
 

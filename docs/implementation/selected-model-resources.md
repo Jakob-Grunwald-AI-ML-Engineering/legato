@@ -14,4 +14,4 @@ The prompt assembly (`DictationCleanupPrompt`, the prompts in `Sources/LegatoAge
 
 ## Voice identity
 
-"Reduce background voices" downloads one Core ML speaker-embedding model (CAM++, `Sources/LegatoVoiceIdentity/ModelAssets.json`: pinned revision, exact file list, SHA-256 per file) on first setup, verifies it and keeps it on the device. Only the voice profile is stored, not the recording.
+"Reduce background voices" downloads one Core ML speaker-embedding model (ReDimNet2-B3 multilingual, front end included, from the `voice-model-redimnet2-b3-v1` release of this repository; `Sources/LegatoVoiceIdentity/ModelAssets.json`: exact file list, release asset and SHA-256 per file) on first setup, verifies it and keeps it on the device. It runs on the CPU. Only the voice profile is stored, not the recording. A voice saved with the earlier CAM++ model is updated from Settings ("Update voice"), which rebuilds it from kept recordings. Licence: [Third-party models](../../README.md#third-party-models).

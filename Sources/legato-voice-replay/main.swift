@@ -6,7 +6,7 @@ import LegatoSoniox
 import LegatoVoiceIdentity
 
 let usage = """
-Usage: legato-voice-replay [--transcribe] [--profiles FILE] [--exclude-own-profile] [--scores] [--sweep] [--json] [--models DIR] PATH...
+Usage: legato-voice-replay [--transcribe] [--profiles FILE] [--exclude-own-profile] [--scores] [--sweep] [--json] [--models DIR] [--save-profiles] PATH...
 
 PATH is an exported recordings zip, a folder of recordings, or one recording folder (recording.wav + recording.json).
 A zip is unpacked once next to itself, so cached tokens persist.
@@ -21,6 +21,11 @@ A zip is unpacked once next to itself, so cached tokens persist.
   --sweep                 Also replay a grid of filter thresholds and print own voice and background admitted for each.
   --json                  Print the results as JSON.
   --models DIR            Where the pinned voice model is kept (default ~/Library/Caches/legato-voice-replay).
+  --save-profiles         Also write the profiles matched against as profiles.json in the models folder, which then
+                          serves as a voice folder (`legato meetings speakers --replay --voice-root DIR`).
+
+Profiles from an earlier voice model are rebuilt in memory from the kept recordings they came from (the export is
+never written to); profiles without one are dropped.
 """
 
 struct Failure: Error, CustomStringConvertible { let description: String }
@@ -34,6 +39,7 @@ struct Options {
     var scores = false
     var sweep = false
     var models: String?
+    var saveProfiles = false
     init(_ arguments: [String]) throws {
         var iterator = arguments.makeIterator()
         while let argument = iterator.next() {
@@ -43,6 +49,7 @@ struct Options {
             case "--json": json = true
             case "--scores": scores = true
             case "--sweep": sweep = true
+            case "--save-profiles": saveProfiles = true
             case "--profiles": guard let value = iterator.next() else { throw Failure(description: usage) }; profiles = value
             case "--models": guard let value = iterator.next() else { throw Failure(description: usage) }; models = value
             case "-h", "--help": throw Failure(description: usage)
@@ -104,7 +111,7 @@ actor ScoreMemo {
 /// The thresholds a sweep tries: the standard policy first.
 func sweepPolicies() -> [VoiceFilterPolicy] {
     var policies = [VoiceFilterPolicy.standard]
-    for reject in [Float(0.20), 0.25, 0.30, 0.35, 0.40] {
+    for reject in [Float(0.25), 0.30, 0.35, 0.40, 0.45, 0.50] {
         for after in [1, 2, 3] {
             let policy = VoiceFilterPolicy(admitScore: max(0.45, reject), rejectScore: reject, rejectAfter: after)
             if !policies.contains(policy) { policies.append(policy) }
@@ -236,6 +243,7 @@ func percent(_ part: Int, _ whole: Int) -> String {
 func line(_ label: String, _ score: VoiceReplayScore) -> String {
     var text = "\(label): own voice admitted \(percent(score.ownAdmitted, score.ownWords)), background admitted \(percent(score.backgroundAdmitted, score.backgroundWords))"
     var notes: [String] = []
+    if score.otherWhileReadingWords > 0 { text += ", other words while reading admitted \(percent(score.otherWhileReadingAdmitted, score.otherWhileReadingWords))" }
     if score.ownPartial > 0 { notes.append("\(score.ownPartial) own partly") }
     if score.backgroundPartial > 0 { notes.append("\(score.backgroundPartial) background partly") }
     if score.unlabelledWords > 0 { notes.append("\(score.unlabelledWords) unlabelled") }
@@ -249,33 +257,31 @@ func main() async -> Int32 {
         let folders = try inputFolders(options.paths)
         let found = recordings(in: folders)
         guard !found.isEmpty else { throw Failure(description: "No recordings (recording.json) found.") }
-        let (profiles, profilesURL) = try loadProfiles(explicit: options.profiles, folders: folders)
+        let (saved, profilesURL) = try loadProfiles(explicit: options.profiles, folders: folders)
         let modelsRoot = URL(fileURLWithPath: ((options.models ?? "~/Library/Caches/legato-voice-replay") as NSString).expandingTildeInPath, isDirectory: true)
         let service = VoiceIdentityService(root: modelsRoot)
         try await service.prepareModels()
-        if !options.json { print("Profiles: \(profiles.profiles.count) from \(profilesURL.path)") }
+        if !options.json { print("Profiles: \(saved.profiles.count) from \(profilesURL.path)") }
+        // Profiles of an earlier model are rebuilt in memory from the kept recordings, as the app's Update voice does;
+        // the export is never written to.
+        let rebuild = try await service.rebuildProfiles(saved, from: found.map(\.folder), heard: VoiceFilterReplay.TokenCache.heard(in:))
+        let profiles = rebuild.set
+        if options.saveProfiles {
+            let url = modelsRoot.appendingPathComponent(VoiceIdentityService.profilesName)
+            try VoiceJSON.encoder.encode(profiles).write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            if !options.json { print("Saved \(profiles.profiles.count) profiles to \(url.path)") }
+        }
+        var floors: [String: Float] = [:]
+        for profile in rebuild.rebuilt { if let floor = profile.crossFloor { floors["\(profile.situationName) · \(profile.route.displayName)"] = floor } }
         var rows: [Row] = [], skipped: [String] = []
         var spreads: [String: ScoreSpread] = [:]
-        // Profiles saved before cross floors existed get theirs from their kept recording: its reading intervals scored
-        // against every other profile, as the app does when it saves a setting.
-        var measured = profiles
-        var floors: [String: Float] = [:]
-        for recording in found {
-            guard let index = measured.profiles.firstIndex(where: { $0.recordingID == recording.sidecar.id }),
-                  measured.profiles[index].crossFloor == nil,
-                  let audio = try? VoiceWAV.decode(Data(contentsOf: recording.folder.appendingPathComponent(recording.sidecar.audioFile))),
-                  audio.sampleRate == 16000 else { continue }
-            let reading = recording.sidecar.intervals.filter { $0.kind == .reading }.map { interval in
-                Array(audio.samples[min(audio.samples.count, Int(interval.startMs * 16))..<min(audio.samples.count, Int(interval.endMs * 16))])
-            }
-            var others = profiles
-            others.profiles.remove(at: index)
-            if let floor = try await service.crossFloor(reading: reading, against: others.matchable(revision: VoiceIdentityService.modelRevision)) {
-                measured.profiles[index].crossFloor = floor; floors[recording.sidecar.situationName] = floor
-            }
-        }
-        let policy = measured.filterPolicy(revision: VoiceIdentityService.modelRevision)
+        let policy = profiles.filterPolicy(revision: VoiceIdentityService.modelRevision)
         if !options.json {
+            if !rebuild.rebuilt.isEmpty || !rebuild.dropped.isEmpty {
+                print("Rebuilt \(rebuild.rebuilt.count) profiles with \(VoiceIdentityService.modelRevision) from kept recordings; dropped \(rebuild.dropped.count) without one"
+                      + (rebuild.dropped.isEmpty ? "" : " (" + rebuild.dropped.map { "\($0.situationName) · \($0.route.displayName)" }.joined(separator: ", ") + ")"))
+            }
             for key in floors.keys.sorted() { print(String(format: "Cross floor %@: %.2f", key, floors[key]!)) }
             print(String(format: "Filter policy: admit %.2f, reject below %.2f after %d", policy.admitScore, policy.rejectScore, policy.rejectAfter))
         }
@@ -302,14 +308,16 @@ func main() async -> Int32 {
             let matcher: @Sendable ([Float]) async throws -> Float = { try await memo.score($0, base) }
             let (decisions, evidence) = await VoiceFilterReplay.runMeasured(samples: audio.samples, responses: cache.responses, policy: policy, matcher: matcher)
             spreads[recording.sidecar.situationName, default: ScoreSpread()].add(evidence, intervals: recording.sidecar.intervals)
+            // Own words are the sentence's words where the reader read them, as setup takes them for the profile.
+            let readerSpans = Array(recording.sidecar.enrollmentParts(heard: cache.heard).joined())
             if options.sweep {
                 for (index, policy) in policies.enumerated() {
                     let replayed = await VoiceFilterReplay.run(samples: audio.samples, responses: cache.responses, policy: policy, matcher: matcher)
-                    sweep[index] = sweep[index] + VoiceReplayScore(decisions: replayed, intervals: recording.sidecar.intervals)
+                    sweep[index] = sweep[index] + VoiceReplayScore(decisions: replayed, intervals: recording.sidecar.intervals, readerSpans: readerSpans)
                 }
             }
             rows.append(Row(recording: name, setting: recording.sidecar.situationName, route: recording.sidecar.route.displayName,
-                            score: VoiceReplayScore(decisions: decisions, intervals: recording.sidecar.intervals)))
+                            score: VoiceReplayScore(decisions: decisions, intervals: recording.sidecar.intervals, readerSpans: readerSpans)))
         }
         var groups: [String: VoiceReplayScore] = [:]
         for row in rows { groups["\(row.setting) · \(row.route)", default: VoiceReplayScore()] = groups["\(row.setting) · \(row.route)", default: VoiceReplayScore()] + row.score }
@@ -319,12 +327,16 @@ func main() async -> Int32 {
             struct Report: Codable {
                 let profiles: String; let recordings: [Row]; let groups: [String: VoiceReplayScore]; let total: VoiceReplayScore; let skipped: [String]
                 let policy: VoiceFilterPolicy; let crossFloors: [String: Float]
+                let model: String; let rebuilt: Int; let dropped: [String]
                 let scores: [String: ScoreSpread]?; let sweep: [Swept]?
             }
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let swept = options.sweep ? zip(policies, sweep).map { Swept(policy: $0, total: $1) } : nil
             print(String(decoding: try encoder.encode(Report(profiles: profilesURL.path, recordings: rows, groups: groups, total: total, skipped: skipped,
-                                                             policy: policy, crossFloors: floors, scores: options.scores ? spreads : nil, sweep: swept)), as: UTF8.self))
+                                                             policy: policy, crossFloors: floors, model: VoiceIdentityService.modelRevision,
+                                                             rebuilt: rebuild.rebuilt.count,
+                                                             dropped: rebuild.dropped.map { "\($0.situationName) · \($0.route.displayName)" },
+                                                             scores: options.scores ? spreads : nil, sweep: swept)), as: UTF8.self))
         } else {
             print("\nPer recording")
             for row in rows { print("  " + line(row.recording, row.score)) }

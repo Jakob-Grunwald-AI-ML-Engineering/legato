@@ -13,6 +13,10 @@ On Mac, dictation stays in a floating draft until you insert it. See [Dictation,
 
 Licensed under Apache-2.0.
 
+## Third-party models
+
+- **Voice model** (Reduce background voices, meeting speakers): ReDimNet2-B3 multilingual from [PalabraAI/redimnet2](https://github.com/PalabraAI/redimnet2), converted to Core ML by `scripts/dev/voice-model-convert.py` and downloaded on first setup. The weights are MIT-licensed; their training data includes VoxBlink2 (CC BY-NC-SA 4.0), so treat the model as for non-commercial use.
+
 ## Validation and merging
 
 Run `scripts/ci/test.sh` locally on the final candidate before enqueueing a PR. It runs the shell checks, full Swift package tests, and unsigned iOS and macOS app builds. Record the revision, toolchain and result; revalidate affected work if the candidate changes.

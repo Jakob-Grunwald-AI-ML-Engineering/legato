@@ -175,7 +175,8 @@ public actor SonioxClient {
                     try await voiceStatus("identifying")
                 } catch {
                     voiceFilter = nil
-                    try await voiceStatus("unavailable")
+                    // A voice from an earlier model is updated in Settings; dictation goes on unfiltered meanwhile.
+                    try await voiceStatus(error as? VoiceIdentityError == .modelUpdated ? "updateVoice" : "unavailable")
                 }
             }
             if trackLearningCues {
