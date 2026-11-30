@@ -320,7 +320,8 @@ private actor DraftHistory: HistoryStore {
     }
 
     private func poll(_ condition: @MainActor () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        // Only a hang guard: a full parallel run on a cold runner stalls every test for ~17 s at start-up.
+        let deadline = ContinuousClock.now + .seconds(60)
         while ContinuousClock.now < deadline { if condition() { return }; try await Task.sleep(for: .milliseconds(2)) }
         #expect(condition(), "Timed out")
     }
