@@ -15,6 +15,10 @@ public enum VoiceSetupCopy {
     public static let setupButton = "Set up your voice"
     public static let notSetUp = "Set up your voice once: alone in a quiet room, read a few sentences aloud for about a minute."
     public static let saved = "Your voice is saved on this device."
+    /// The line under the option: nil while the saved voice waits for an update (``modelUpdated`` says so instead).
+    public static func status(hasProfile: Bool, needsUpdate: Bool) -> String? {
+        needsUpdate ? nil : hasProfile ? saved : notSetUp
+    }
     public static let setUpFirst = "Set up your voice first."
     /// Under the option; the model download is mentioned only before the first setup, which downloads it.
     public static func about(hasProfile: Bool) -> String {
@@ -115,7 +119,7 @@ public enum VoiceSetupCopy {
             : "Saved \(name) with \(route)."
     }
     /// Before saving a setting whose voice is unlike the saved one.
-    public static let differentVoice = "This sounds different from your other recordings. If someone else was reading, record again."
+    public static let differentVoice = "This sounds different from your other recordings. If someone else was reading, record again: keeping it lets their voice through too."
     public static let recordAgain = "Record again"
     public static let keepIt = "Keep it"
     public static let tryAgain = "Try again"

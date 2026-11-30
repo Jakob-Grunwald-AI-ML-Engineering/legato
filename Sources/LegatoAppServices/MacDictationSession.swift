@@ -23,6 +23,8 @@ import LegatoKeyboardCore
     /// The last thing that kept dictation from starting or working; `noticeID` changes with every new one.
     public private(set) var notice: String?
     public private(set) var noticeID = 0
+    /// The voice notice posted during the current take's start (the saved voice needs updating), if any.
+    private var voiceNotice: String?
     /// The live line (Soniox partials not yet final).
     public var tail: String { engine.tail }
     public var voiceIsolationStatus: String? { phase == .listening ? engine.voiceIsolationStatus : nil }
@@ -121,7 +123,7 @@ import LegatoKeyboardCore
         }
         pipeline.onChange = { [weak self] in self?.drain() }
         speechRoute.afterDictationSettled = { [weak self] in await self?.drainNow() }
-        engine.onNotice = { [weak self] text in self?.post(text) }
+        engine.onNotice = { [weak self] text in self?.voiceNotice = text; self?.post(text) }
     }
 
     /// Holds the Soniox connection and the Claude connection while the app runs and keys exist. Cheap to call
@@ -152,7 +154,7 @@ import LegatoKeyboardCore
         guard composer?.isInserting != true, !discardingDraft else { return false }
         guard !VoiceEnrollmentController.shared.isBusy else { post("Finish or cancel voice profile setup first."); return false }
         guard phase == .idle else { return phase == .listening }
-        phase = .starting; pendingStop = false
+        phase = .starting; pendingStop = false; voiceNotice = nil
         guard !sonioxKey().isEmpty else {
             phase = .idle
             post("Add your Soniox key in Legato Settings to dictate.")
@@ -178,7 +180,8 @@ import LegatoKeyboardCore
             return false
         }
         phase = .listening
-        if !claudeKey() { post(composer == nil ? "No Claude key: lines are typed as heard. Add it in Legato Settings." : "Add a Claude key in Settings to use Magic.") }
+        // One notice shows at a time: a voice notice from this take's start outranks the Claude key hint.
+        if !claudeKey(), voiceNotice == nil { post(composer == nil ? "No Claude key: lines are typed as heard. Add it in Legato Settings." : "Add a Claude key in Settings to use Magic.") }
         let engine = self.engine
         audioTask = Task {
             var converter = PCM16Converter()
