@@ -187,7 +187,7 @@ import LegatoKeyboardCore
                 base = result
             } catch {
                 guard revision == generation else { return }
-                message = "Magic couldn't finish. Try again."
+                message = "Magic failed. Try again."
             }
             isCorrecting = false
             correction = nil

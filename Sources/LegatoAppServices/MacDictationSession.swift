@@ -372,7 +372,7 @@ import LegatoKeyboardCore
     }
 
     /// Insert found no writable field: the draft is kept.
-    public static let noFieldMessage = "Click into a text field, then Insert."
+    public static let noFieldMessage = "Click a text field, then Insert."
 
     public func discardDraft() async {
         guard let composer, isActivityInteractive, !composer.isInserting, phase != .starting else { return }

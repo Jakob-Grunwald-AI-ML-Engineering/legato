@@ -425,8 +425,9 @@ private struct DictationPillView: View {
         HStack(spacing: 6) {
             action(.discard, actions.discard)
             if let message = model.message {
+                // Two caption lines fit the toolbar's height, so a message wraps instead of losing its end.
                 Text(message).font(NotchIslandTokens.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.tail)
+                    .lineLimit(2).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .help(message).accessibilityIdentifier("composer.message")
             } else {
