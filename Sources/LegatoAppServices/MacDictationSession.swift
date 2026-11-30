@@ -339,7 +339,7 @@ import LegatoKeyboardCore
         // An insert that had a field and could not confirm it still closes the draft (its words may be in the field).
         guard insertion.hasTarget else {
             Self.log.info("mac.dictation.insert.noField")
-            composer.message = Self.noFieldMessage
+            composer.showHint(Self.noFieldMessage)
             return nil
         }
         draftActionGeneration += 1

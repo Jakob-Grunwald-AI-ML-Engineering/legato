@@ -224,6 +224,20 @@ import LegatoKeyboardCore
         discardedOriginal = ""
     }
     func settleCorrection() async { await correction?.value }
+
+    /// A hint that clears itself after `hintSeconds` unless another message replaced it: the app does not watch which
+    /// field has focus, so a "click a field" hint must not outlive the click.
+    func showHint(_ hint: String) {
+        message = hint
+        hintExpiry?.cancel()
+        hintExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(Self.hintSeconds)) } catch { return }
+            guard let self, message == hint else { return }
+            message = nil
+        }
+    }
+    static let hintSeconds: Double = 4
+    @ObservationIgnored private var hintExpiry: Task<Void, Never>?
     private var discardedOriginal = ""
     func discard() {
         let saved = text
