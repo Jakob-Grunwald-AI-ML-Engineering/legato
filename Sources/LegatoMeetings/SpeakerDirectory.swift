@@ -93,6 +93,17 @@ public struct SpeakerDirectory: Sendable, Equatable {
         return name != Self.defaultName(Self.number(id) ?? 0)
     }
 
+    /// Keeps the user's name, or the earlier speaker's ID and color when neither speaker is named.
+    /// Two separately named speakers require a manual merge.
+    func automaticMerge(_ first: PersonID, _ second: PersonID) -> Merge? {
+        guard first != second, speakers[first] != nil, speakers[second] != nil else { return nil }
+        let firstNamed = isRenamed(first)
+        let secondNamed = isRenamed(second)
+        guard !firstNamed || !secondNamed else { return nil }
+        let keepFirst = firstNamed || (!secondNamed && (Self.number(first) ?? 0, first) < (Self.number(second) ?? 0, second))
+        return keepFirst ? Merge(from: second, into: first) : Merge(from: first, into: second)
+    }
+
     /// Gives `id` a new name. A blank name goes back to "Speaker N". If another person already has that name
     /// the two are merged into that other person, and the merge is returned.
     @discardableResult

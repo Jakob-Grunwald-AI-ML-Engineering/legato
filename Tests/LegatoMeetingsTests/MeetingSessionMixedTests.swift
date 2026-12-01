@@ -16,13 +16,13 @@ import LegatoCore
         let meeting = Meeting(title: "Mixed", date: Date(timeIntervalSince1970: 1))
         let session: MeetingSession
 
-        init(sources: Int = 2, locale: Locale? = nil, feedCapacity: Int = 1_500) {
+        init(sources: Int = 2, locale: Locale? = nil, feedCapacity: Int = 1_500, liveSpeakers: LiveMeetingSpeakers? = nil) {
             store = MeetingStore(root: root)
             var inputs = [MeetingSource(stream: .mic, source: micSource)]
             if sources > 1 { inputs.append(MeetingSource(stream: .system, source: systemSource)) }
             session = MeetingSession(
                 meeting: meeting, sources: inputs, engine: engine, locale: locale,
-                store: store, sink: sink, clock: { [clock] in clock.now }, feedCapacity: feedCapacity)
+                store: store, sink: sink, clock: { [clock] in clock.now }, feedCapacity: feedCapacity, liveSpeakers: liveSpeakers)
         }
 
         func cleanup() { try? FileManager.default.removeItem(at: root) }
@@ -383,6 +383,30 @@ import LegatoCore
         #expect(saved.speakers["P1"]?.colorIndex == 0 && saved.speakers["P2"]?.colorIndex == 1)
         let finished = await rig.session.stop()
         #expect(finished.speakers.keys.sorted() == ["P1", "P2"])
+    }
+
+    @Test func aReconnectedLabelWithMatchingSpeechKeepsTheNamedSpeakerAndSavedSegments() async throws {
+        let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { _ in [1, 0] })
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(4.1, mic: 0.2)
+        rig.clock.now = 4.3
+        #expect(await eventually { rig.engineSamples.count >= 65_600 })
+        rig.engine.emit(finalEvent("A speaker before the reconnect.", 0.05..<4.05, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1"] })
+        await rig.session.renameSpeaker("P1", to: "Anna")
+
+        await rig.hear(4.1, mic: 0.2)
+        rig.clock.now = 8.6
+        #expect(await eventually { rig.engineSamples.count >= 131_200 })
+        rig.engine.emit(finalEvent("The same speaker after the reconnect.", 4.15..<8.15, speaker: "1.2"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1"] })
+        rig.engine.emit(finalEvent("Another turn with the new label.", 8.2..<8.3, speaker: "1.2"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1", "P1"] })
+
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P1"] == SpeakerInfo(name: "Anna", colorIndex: 0))
+        #expect(finished.mergedSpeakers == ["P2": "P1"])
     }
 
     @Test func snapshotsComeAtMostFourTimesASecond() async throws {

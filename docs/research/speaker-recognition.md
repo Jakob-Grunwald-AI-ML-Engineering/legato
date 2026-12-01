@@ -140,6 +140,20 @@ The first version split words too eagerly. A tester saw the user's sentences spl
 - iPhone run time is unmeasured.
 - The only voice profile on this Mac comes from a UAT build, and it scored 0.22–0.29 against the microphone voice. The Mac rule therefore trusts the tracks when exactly one voice is on the microphone. The 0.45 threshold still decides on the iPhone and between people in the room; calibrate it once a real guided-setup profile exists.
 
+### ReDimNet meeting calibration (#368, 2026-12-01)
+
+The offline replay used the first 320 seconds of AMI ES2004a (single room microphone), IS1009a, and TS3003a (headset mixes), with manual word boundaries and speaker labels. Each participant received a fresh label halfway through the excerpt to model a reconnect. The score counts words whose final label maps to the annotated speaker under a one-to-one mapping. These three excerpts were used to choose the settings. [AMI audio and manual annotations](https://groups.inf.ed.ac.uk/ami/download/)
+
+| Replay result | Previous settings | Calibrated settings |
+|---|---:|---:|
+| Correctly attributed words | 1,256 / 1,457 (86.2%) | 1,347 / 1,457 (92.4%) |
+| Cross-speaker label merges | 11 | 0 |
+| Recovered duplicate-label pairs | 3 | 3 |
+
+Keep clusters with at least three seconds of solo speech eligible to remain distinct. Require 0.55 cosine for minor-cluster folding, 0.40 for weak-window placement, and 0.65 for folding an unheld cluster into a held one. A source label needs at least 12 clear words and 75% of its clear votes on the shared voice before its person record is merged. The 0.50 weak-window candidate lost the track-based **Me** label on one of two saved Mac replay samples. The 0.40 setting kept the baseline result on both.
+
+For live matching, 65 annotated two-second excerpts yielded 291 within-speaker pairs (median cosine 0.588) and 523 different-speaker pairs (median 0.136, maximum 0.585). The Mac uses 0.65 with two consistent excerpts per person and a 0.10 lead over the next candidate. The lead is a conservative estimate. The sample measures speaker similarity on offline audio and leaves physical iPhone timing and single-track **Me** accuracy to device validation.
+
 ## How to measure
 
 - **Meetings:** the separate Mac tracks label each saved meeting for free (system track = them, mic track = me or room). Replay saved meetings through items 1–4 and compare against Soniox's live labels before changing the UI.

@@ -92,8 +92,24 @@ final class MeetingController {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private let reloads = SerialReload()
+    #if LEGATO_INTERNAL
+    @ObservationIgnored private let speakerFixture: MeetingSpeakerFixture?
+    var replaysFixtureAudio: Bool { speakerFixture != nil }
+    #endif
 
     init(root: URL, vocabularyURL: URL?, defaults: UserDefaults = .standard) {
+        let configuredServices: MeetingServices?
+        #if LEGATO_INTERNAL
+        speakerFixture = MeetingSpeakerFixture.fromArguments()
+        configuredServices = speakerFixture?.services()
+        #else
+        configuredServices = nil
+        #endif
+        services = configuredServices ?? Self.makeServices(root: root, vocabularyURL: vocabularyURL, defaults: defaults)
+        services.onMeetingChanged = { [weak self] _ in Task { await self?.refresh() } }
+    }
+
+    private static func makeServices(root: URL, vocabularyURL: URL?, defaults: UserDefaults) -> MeetingServices {
         var sonioxKey: @Sendable () -> String = { SonioxKey.current() }
         var claudeKeys: any APIKeyStore = KeychainKeyStore()
         var makeSocket: @Sendable () -> any SonioxSocket = { URLSessionSonioxSocket() }
@@ -105,11 +121,10 @@ final class MeetingController {
             makeSocket = { MeetingsFaults.DroppingSocket(plan: plan) }
         }
         #endif
-        services = MeetingServices(
+        return MeetingServices(
             store: MeetingStore(root: root), settings: MeetingSettings(defaults: defaults),
             sonioxKey: sonioxKey, claudeKeys: claudeKeys, vocabularyURL: vocabularyURL, makeSocket: makeSocket,
-            speakerCleanup: MeetingServices.onDeviceSpeakerCleanup)
-        services.onMeetingChanged = { [weak self] _ in Task { await self?.refresh() } }
+            speakerCleanup: MeetingServices.onDeviceSpeakerCleanup, liveSpeakers: MeetingServices.onDeviceLiveSpeakers)
     }
 
     var isRecording: Bool { phase != .idle || services.isRecording }
@@ -135,9 +150,16 @@ final class MeetingController {
         phase = .starting
         notice = nil
         startTask = Task {
-            let system = SystemAudioSource()
+            var mic: any AudioSource = AutomaticInputSource()
+            var system: SystemAudioSource? = SystemAudioSource()
+            #if LEGATO_INTERNAL
+            if let speakerFixture {
+                mic = speakerFixture.microphone()
+                system = nil
+            }
+            #endif
             do {
-                let session = try await services.startMeeting(mic: AutomaticInputSource(), system: system, dictationActive: dictationActive)
+                let session = try await services.startMeeting(mic: mic, system: system, dictationActive: dictationActive)
                 observe(session, system: system)
                 phase = .recording
                 startedAutomatically = automatically
@@ -195,7 +217,7 @@ final class MeetingController {
         }
     }
 
-    private func observe(_ session: MeetingSession, system: SystemAudioSource) {
+    private func observe(_ session: MeetingSession, system: SystemAudioSource?) {
         live = nil
         elapsed = 0
         snapshotTask = Task { for await snapshot in session.snapshots { live = Live(snapshot) } }
@@ -205,7 +227,7 @@ final class MeetingController {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        tapTask = Task { for await status in system.statuses { tapStatus = status } }
+        if let system { tapTask = Task { for await status in system.statuses { tapStatus = status } } }
     }
 
     private func stopObserving() {

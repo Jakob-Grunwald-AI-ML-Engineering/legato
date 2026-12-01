@@ -80,6 +80,7 @@ public actor MeetingSession {
     private let sink: any MeetingAudioSink
     private let clock: @Sendable () -> TimeInterval
     private let feedCapacity: Int
+    private let liveSpeakers: LiveMeetingSpeakers?
     /// The clock value at the meeting's beginning; nil until the first source has started.
     private nonisolated let origin = Mutex<TimeInterval?>(nil)
 
@@ -95,6 +96,9 @@ public actor MeetingSession {
     private var directory: SpeakerDirectory
     /// The engine's speaker label → person id.
     private var labelPerson: [String: PersonID] = [:]
+    private var voiceTracker: LiveMeetingSpeakers.Tracker?
+    private var voiceExcerpts: AsyncStream<LiveMeetingSpeakers.Excerpt>.Continuation?
+    private var voiceTask: Task<Void, Never>?
 
     // Segments
     private var segments: [MeetingSegment] = []
@@ -133,7 +137,8 @@ public actor MeetingSession {
     public init(
         meeting: Meeting, sources: [MeetingSource], engine: any DictationEngine, locale: Locale? = nil,
         store: MeetingStore, sink: any MeetingAudioSink,
-        clock: @escaping @Sendable () -> TimeInterval, feedCapacity: Int = 1_500
+        clock: @escaping @Sendable () -> TimeInterval, feedCapacity: Int = 1_500,
+        liveSpeakers: LiveMeetingSpeakers? = nil
     ) {
         self.meeting = meeting
         meetingID = meeting.id
@@ -145,6 +150,7 @@ public actor MeetingSession {
         self.sink = sink
         self.clock = clock
         self.feedCapacity = max(1, feedCapacity)
+        self.liveSpeakers = liveSpeakers
         (snapshots, snapshotSink) = AsyncStream.makeStream(of: MeetingSnapshot.self, bufferingPolicy: .bufferingNewest(1))
     }
 
@@ -184,6 +190,7 @@ public actor MeetingSession {
             origin.withLock { if $0 == nil { $0 = clock() } }
             meeting.state = .recording
             try await store.create(meeting)
+            beginLiveSpeakers(format)
             beginEngine(format)
             startTicker()
         } catch {
@@ -291,10 +298,15 @@ public actor MeetingSession {
     public func renameSpeaker(_ person: PersonID, to name: String) {
         guard !stopped, !discarded, directory.speakers[person] != nil else { return }
         let merge = directory.rename(person, to: name)
+        saveSpeakerChange(merge)
+    }
+
+    private func saveSpeakerChange(_ merge: SpeakerDirectory.Merge?) {
         directory.save(into: &meeting)
         if let merge {
             // The engine's label for the merged person is the other person's from now on.
             for (label, owner) in labelPerson where owner == merge.from { labelPerson[label] = merge.into }
+            voiceTracker?.forget(merge.from)
             segments = merge.apply(to: segments)
             let all = segments
             save { [store, id = meeting.id] in try await store.replaceSegments(all, for: id) }
@@ -349,6 +361,7 @@ public actor MeetingSession {
     /// engine deliver what is left, then ends it.
     private func teardown(flushMix: Bool) async {
         tearingDown = true
+        endLiveSpeakers()
         tickerTask?.cancel()
         await tickerTask?.value
         tickerTask = nil
@@ -450,7 +463,12 @@ public actor MeetingSession {
         }
         for samples in frames {
             let chunk = AudioChunk(samples: samples, format: format)
-            engineFeed?.yield(chunk)
+            if case .dropped? = engineFeed?.yield(chunk) {
+                // The engine clocks what it receives by sample count. A feed drop can shift its timestamps.
+                endLiveSpeakers()
+            } else {
+                voiceTracker?.append(samples)
+            }
             // With one source, its own track is the mix.
             guard sources.count > 1 else { continue }
             do { try await sink.write(chunk, stream: .mixed) } catch {
@@ -472,6 +490,46 @@ public actor MeetingSession {
             saveMeeting()
         }
         return id
+    }
+
+    private func beginLiveSpeakers(_ format: AudioFormatSpec) {
+        guard let liveSpeakers, format.sampleRate == Double(LiveMeetingSpeakers.sampleRate), format.channelCount == 1 else { return }
+        voiceTracker = LiveMeetingSpeakers.Tracker(settings: liveSpeakers)
+        let (excerpts, continuation) = AsyncStream.makeStream(
+            of: LiveMeetingSpeakers.Excerpt.self, bufferingPolicy: .bufferingNewest(LiveMeetingSpeakers.queuedExcerpts))
+        voiceExcerpts = continuation
+        voiceTask = Task.detached(priority: .utility) { [weak self] in
+            for await excerpt in excerpts {
+                let samples = excerpt.samples()
+                let power = samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)
+                // Conference speech can be quiet, but digital silence or nonfinite samples are never evidence.
+                guard power.isFinite, power > 0 else { continue }
+                do {
+                    let vector = try await liveSpeakers.embed(samples)
+                    guard !Task.isCancelled else { return }
+                    guard !vector.isEmpty, vector.allSatisfy(\.isFinite) else { continue }
+                    let evidence = LiveMeetingSpeakers.Evidence(range: excerpt.range, vector: vector)
+                    await self?.recordVoice(evidence, for: excerpt.person)
+                } catch {
+                    // A missing model must not hold up the meeting. The after-stop check handles model setup.
+                    await self?.endLiveSpeakers()
+                    return
+                }
+            }
+        }
+    }
+
+    private func endLiveSpeakers() {
+        voiceTask?.cancel()
+        voiceTask = nil
+        voiceExcerpts?.finish()
+        voiceExcerpts = nil
+        voiceTracker = nil
+    }
+
+    private func recordVoice(_ evidence: LiveMeetingSpeakers.Evidence, for person: PersonID) {
+        guard !stopped, !tearingDown, let merge = voiceTracker?.record(evidence, for: person, directory: directory) else { return }
+        saveSpeakerChange(directory.merge(merge.from, into: merge.into))
     }
 
     // MARK: Events
@@ -509,6 +567,10 @@ public actor MeetingSession {
         segment.speaker = event.speaker.map(person(for:))
         segments.append(segment)
         save { [store, id = meeting.id, segment] in try await store.appendSegment(segment, to: id) }
+        if let speaker = segment.speaker, let range = event.range,
+           let excerpts = voiceTracker?.excerpts(for: speaker, in: range) {
+            for excerpt in excerpts { voiceExcerpts?.yield(excerpt) }
+        }
         publish()
     }
 

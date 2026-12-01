@@ -92,17 +92,29 @@ import LegatoCore
         // P3 is P1's voice under a new label after a reconnect; the user named P3.
         var directory = people(3)
         directory.rename("P3", to: "Anna")
+        let reconnectWords = Array(repeating: "word", count: SpeakerReassignment.minimumDecisiveMergeWords)
         let segments = [
-            segment(["a", "b"], from: 0, speaker: "P1"),
-            segment(["c", "d"], from: 2, speaker: "P2"),
-            segment(["e", "f"], from: 4, speaker: "P3"),
+            segment(reconnectWords, from: 0, speaker: "P1"),
+            segment(["c", "d"], from: 5, speaker: "P2"),
+            segment(["e", "f"], from: 7, speaker: "P3"),
         ]
-        let voices = timeline(duration: 6, [(0, 0, 0.8), (1, 2, 2.8), (0, 4, 4.8)], voices: 2)
+        let voices = timeline(duration: 9, [(0, 0, segments[0].end), (1, 5, 5.8), (0, 7, 7.8)], voices: 2)
         let result = SpeakerReassignment.apply(voices, user: nil, to: segments, directory: directory)
         #expect(result.merges == [SpeakerDirectory.Merge(from: "P1", into: "P3")])
         #expect(result.segments.map(\.speaker) == ["P3", "P2", "P3"])
         #expect(result.directory.speakers["P3"]?.name == "Anna")
         #expect(result.directory.speakers["P1"] == nil && result.directory.merged["P1"] == "P3")
+    }
+
+    @Test func aShortLabelStaysSeparateEvenWhenItSharesTheOwnersCluster() {
+        let owner = segment(Array(repeating: "word", count: 15), from: 0, speaker: "P1")
+        let interruption = segment(["yes", "exactly"], from: 7, speaker: "P2")
+        let voices = timeline(duration: 9, [(0, 0, owner.end), (0, 7, interruption.end)], voices: 1)
+        let result = SpeakerReassignment.apply(voices, user: 0, to: [owner, interruption], directory: people(2))
+        #expect(result.merges.isEmpty)
+        #expect(result.segments.map(\.speaker) == ["P1", "P2"])
+        #expect(result.user == "P1")
+        #expect(result.directory.speakers["P1"]?.name == "Me")
     }
 
     @Test func twoPeopleNamedDifferentlyAreNeverMerged() {

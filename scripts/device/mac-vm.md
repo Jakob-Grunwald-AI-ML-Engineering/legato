@@ -91,6 +91,8 @@ Copy the verified app and its provenance record into the host `incoming` directo
 
 A fresh acceptance agent receives the running guest's SSH/control access, the app identity and plain-language user changes, limits and evidence destination. It explores one or two actions at a time and returns real field state plus guest screenshots and friction. A scripted replay is an integration check. This guide and the historical guest result do not replace current candidate acceptance.
 
+For offline meeting speaker acceptance, launch an internal build with `--meetings-speaker-fixture <guest-directory>`. The directory holds `audio.wav` (16 kHz mono PCM16) and `turns.json` with a `turns` array of `start`, `end`, `speaker`, and `text` fields. Times are seconds on the WAV timeline. An optional `reconnectAt` on a 100 ms boundary restarts the fixture transcription stream and allows the speaker labels to start over. The Meetings window starts the fixture through its usual recording control. Stage the pinned voice model in the guest first. Fixture recordings are saved under that directory's `Meetings` folder.
+
 After testing, end guest takes/probes, release input, and close only test-owned guest windows. Record the tested revision, environment, observations and limits in the bundle's report under `docs/uat/`. Include only redacted excerpts or images needed to understand or reproduce a finding. Keep staged apps, raw logs and captures in the VM shares for the nightly sweep. Once all guest users have released it, stop this owned VM with the same `TART_HOME` and runner:
 
 ```bash
