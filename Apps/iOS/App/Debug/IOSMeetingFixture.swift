@@ -98,6 +98,8 @@ private actor FixtureMeetingSocket: SonioxSocket {
     private var closed = false
     private var bytes = 0
     private var delivered = 0
+    // Keep emitting distinct lines long enough to overflow the transcript viewport during offline UAT.
+    private let longTranscript = ProcessInfo.processInfo.arguments.contains("--meetings-long-transcript")
     func connect(request: URLRequest) async throws {}
     func send(_ frame: SonioxFrame) async throws {
         guard !closed else { throw SonioxError.cancelled }
@@ -106,8 +108,10 @@ private actor FixtureMeetingSocket: SonioxSocket {
         if case .binary(let data) = frame {
             bytes += data.count
             let script = [" Let's discuss the launch plan.", " We should prepare a prototype before Friday.", " I will prepare it and you can review it.", " Agreed. Let's meet again next week."]
-            if delivered < script.count, bytes >= (delivered + 1) * 64000 {
-                let json: [String: Any] = ["tokens": [["text": script[delivered], "is_final": true,
+            if (longTranscript || delivered < script.count), bytes >= (delivered + 1) * 64000 {
+                let line = script[delivered % script.count]
+                let text = longTranscript ? " Line \(delivered + 1):" + line : line
+                let json: [String: Any] = ["tokens": [["text": text, "is_final": true,
                     "start_ms": delivered * 2000, "end_ms": (delivered + 1) * 2000, "speaker": String(delivered % 2 + 1)]]]
                 let data = try JSONSerialization.data(withJSONObject: json)
                 feed(String(decoding: data, as: UTF8.self)); delivered += 1

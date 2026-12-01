@@ -27,7 +27,7 @@ targets:
     type: application
     platform: macOS
     # Shared/LocalCleanup: the local cleanup pilot, shared with the iPhone app (compiles out without the llama opt-in).
-    sources: [App, ../Shared/LocalCleanup]
+    sources: [App, ../Shared/LocalCleanup, ../Shared/Meetings]
     dependencies:
       - package: LegatoKit
         product: LegatoDevHarness

@@ -80,8 +80,6 @@ struct MeetingTranscriptView: View {
     let seek: ((TimeInterval) -> Void)?
     let rename: (PersonID, String) -> Void
 
-    @State private var follow = TranscriptFollow()
-
     private enum Item: Identifiable {
         case turn(MeetingTurn)
         case gap(TranscriptGap)
@@ -99,45 +97,28 @@ struct MeetingTranscriptView: View {
         }
     }
 
-    private struct Metrics: Equatable { var offset: Double; var content: Double; var container: Double }
-
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(items) { item in
-                        switch item {
-                        case .turn(let turn): row(turn)
-                        case .gap(let gap): gapRow(gap)
-                        }
+        LiveTranscriptScrollView(isLive: live) {
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(items) { item in
+                    switch item {
+                    case .turn(let turn): row(turn)
+                    case .gap(let gap): gapRow(gap)
                     }
-                    if !volatile.isEmpty {
-                        // What is still being recognised: lighter and italic until it settles into a turn.
-                        Text(volatile).font(.body.italic()).lineSpacing(4).foregroundStyle(.tertiary)
-                    } else if segments.isEmpty {
-                        Text(live ? "Listening…" : "Nothing was transcribed.").foregroundStyle(.secondary)
-                    }
-                    Color.clear.frame(height: 1).id("end")
                 }
-                .frame(maxWidth: 680, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-                .textSelection(.enabled)
-            }
-            // Starts at the top, so a short transcript is not pushed down; a live one follows its newest line once it
-            // is longer than the pane.
-            .task { if live { try? await Task.sleep(for: .milliseconds(150)); proxy.scrollTo("end", anchor: .bottom) } }
-            .onScrollGeometryChange(for: Metrics.self) { geometry in
-                Metrics(offset: geometry.contentOffset.y, content: geometry.contentSize.height, container: geometry.containerSize.height)
-            } action: { old, new in
-                if new.content != old.content || new.container != old.container {
-                    // After the layout that grew the content, or the end it scrolls to is the old one.
-                    if live && follow.follows { Task { @MainActor in proxy.scrollTo("end", anchor: .bottom) } }
-                } else if new.offset != old.offset && new.container > 0 {
-                    follow.scrollSettled(distanceFromBottom: new.content - new.offset - new.container)
+                if !volatile.isEmpty {
+                    // What is still being recognised: lighter and italic until it settles into a turn.
+                    Text(volatile).font(.body.italic()).lineSpacing(4).foregroundStyle(.tertiary)
+                } else if segments.isEmpty {
+                    Text(live ? "Listening…" : "Nothing was transcribed.").foregroundStyle(.secondary)
                 }
             }
+            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .textSelection(.enabled)
         }
+        .id(meeting.id)
     }
 
     /// The calendar attendees nobody in the meeting is named after yet (naming one twice would merge two people).
