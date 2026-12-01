@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// Groups voice embeddings (unit-length vectors, e.g. `VoiceIdentityService`'s) into speakers: agglomerative clustering
@@ -16,9 +17,11 @@ public enum SpeakerClustering {
         guard n > 1 else { return [Int](repeating: 0, count: n) }
         // Similarity matrix, row-major; the diagonal is never a candidate.
         var similarity = [Float](repeating: -.infinity, count: n * n)
+        var allScoresFinite = true
         for i in 0..<n {
             for j in (i + 1)..<n {
                 let s = dot(embeddings[i], embeddings[j])
+                if !s.isFinite { allScoresFinite = false }
                 similarity[i * n + j] = s
                 similarity[j * n + i] = s
             }
@@ -29,6 +32,13 @@ public enum SpeakerClustering {
         var best = [Int](repeating: -1, count: n)
 
         func refreshBest(_ i: Int) {
+            // Preserve scalar comparison semantics if a caller supplies non-finite scores.
+            if allScoresFinite {
+                best[i] = similarity.withUnsafeBufferPointer {
+                    firstMaximum(in: $0.baseAddress! + i * n, count: n)
+                }
+                return
+            }
             var bestIndex = -1
             var bestValue = -Float.infinity
             let row = i * n
@@ -53,9 +63,13 @@ public enum SpeakerClustering {
             let (sa, sb) = (Float(size[a]), Float(size[b]))
             for k in 0..<n where active[k] && k != a && k != b {
                 let merged = (sa * similarity[a * n + k] + sb * similarity[b * n + k]) / (sa + sb)
+                if !merged.isFinite { allScoresFinite = false }
                 similarity[a * n + k] = merged
                 similarity[k * n + a] = merged
+                // Mask the retired column so vector scans only select active clusters.
+                similarity[k * n + b] = -.infinity
             }
+            similarity[a * n + b] = -.infinity
             active[b] = false
             parent[b] = a
             size[a] += size[b]
@@ -84,6 +98,14 @@ public enum SpeakerClustering {
         }
     }
 
+    /// vDSP_maxvi returns the least index with the maximum value, like the scalar scan.
+    private static func firstMaximum(in row: UnsafePointer<Float>, count: Int) -> Int {
+        var maximum: Float = -.infinity
+        var position: vDSP_Length = 0
+        vDSP_maxvi(row, 1, &maximum, &position, vDSP_Length(count))
+        return maximum > -.infinity ? Int(position) : -1
+    }
+
     /// The unit-length mean of each cluster's embeddings, indexed by label.
     public static func centroids(_ embeddings: [[Float]], labels: [Int]) -> [[Float]] {
         let count = (labels.max() ?? -1) + 1
@@ -107,7 +129,12 @@ public enum SpeakerClustering {
 
     public static func dot(_ a: [Float], _ b: [Float]) -> Float {
         var sum: Float = 0
-        for i in 0..<min(a.count, b.count) { sum += a[i] * b[i] }
+        let count = min(a.count, b.count)
+        var i = 0
+        while i < count {
+            sum += a[i] * b[i]
+            i += 1
+        }
         return sum
     }
 

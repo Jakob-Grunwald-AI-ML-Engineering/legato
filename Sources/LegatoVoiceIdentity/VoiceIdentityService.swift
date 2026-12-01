@@ -77,10 +77,26 @@ public actor VoiceIdentityService {
         VoiceRecordingStore(root: root.appendingPathComponent("Recordings", isDirectory: true))
     }
 
+    private static func modelManifestURL() throws -> URL {
+        #if os(macOS)
+        // The signed meeting helper is under Contents/Helpers. Its resources are in the containing app.
+        if let helpers = Bundle.main.executableURL?.deletingLastPathComponent(), helpers.lastPathComponent == "Helpers",
+           let app = Bundle(url: helpers.deletingLastPathComponent().deletingLastPathComponent()),
+           let bundleURL = app.url(forResource: "LegatoKit_LegatoVoiceIdentity", withExtension: "bundle"),
+           let resource = Bundle(url: bundleURL)?.url(forResource: "ModelAssets", withExtension: "json") {
+            return resource
+        }
+        #endif
+        guard let resource = Bundle.module.url(forResource: "ModelAssets", withExtension: "json") else {
+            throw VoiceIdentityError.setupRequired
+        }
+        return resource
+    }
+
     /// Explicit setup only (a recording, updating the voice, the after-meeting speaker check). Pinned files are hash
     /// checked before use. No download on ordinary dictation. Once the model loads, earlier models' files go.
     public func prepareModels() async throws {
-        let manifest = try JSONDecoder().decode([Asset].self, from: Data(contentsOf: Bundle.module.url(forResource: "ModelAssets", withExtension: "json")!))
+        let manifest = try JSONDecoder().decode([Asset].self, from: Data(contentsOf: Self.modelManifestURL()))
         for asset in manifest {
             try Task.checkCancellation()
             let destination = root.appendingPathComponent(asset.path)

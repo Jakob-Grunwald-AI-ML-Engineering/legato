@@ -49,9 +49,9 @@ struct MeetingDiarizer {
         var segmentationTime: Duration = .zero, embeddingTime: Duration = .zero
     }
 
-    private enum Kind { case reliable, weak, tiny }
+    fileprivate enum Kind { case reliable, weak, tiny }
 
-    private struct Local {
+    fileprivate struct Local {
         var window: Int
         var speaker: Int
         var kind: Kind
@@ -70,50 +70,81 @@ struct MeetingDiarizer {
     /// The 270 samples around the centre of frame `f` (its receptive field is 991 samples): `hop * f + offset`.
     private static let chunkOffset = 360
 
-    func run(mix url: URL) async throws -> Output {
-        let reader = try MeetingTrackReader(url: url)
-        let total = Int(reader.duration * Self.rate)
-        let windowSamples = SpeakerSegmentationModel.windowSamples
-        let step = max(1, Int(options.windowStep * Self.rate))
-        let lastStart = max(0, total - windowSamples)
+    /// Reusable window evidence. Raw samples are kept only for the current batch.
+    struct Evidence {
+        fileprivate var starts: [Int] = []
+        fileprivate var classes: [[UInt8]] = []
+        fileprivate var locals: [Local] = []
+        fileprivate var nextStart = 0
+        fileprivate var segmentationTime: Duration = .zero
+        fileprivate var embeddingTime: Duration = .zero
 
-        var buffer: [Float] = []
-        var bufferStart = 0
-        var ended = false
-        var starts: [Int] = []
-        var windowClasses: [[UInt8]] = []
-        var locals: [Local] = []
-        var windowStart = 0
-        var segmentationTime: Duration = .zero, embeddingTime: Duration = .zero
+        var windowCount: Int { starts.count }
+    }
+
+    private var step: Int { max(1, Int(options.windowStep * Self.rate)) }
+    private static let batchWindows = 8
+
+    func run(mix url: URL) async throws -> Output {
+        var evidence = Evidence()
+        return try await complete(try MeetingTrackReader(url: url), evidence: &evidence)
+    }
+
+    /// During recording, only windows that fit entirely in the current snapshot are eligible.
+    func advance(_ reader: MeetingTrackReader, evidence: inout Evidence) async throws {
+        let lastStart = reader.frameCount - SpeakerSegmentationModel.windowSamples
+        try await processBatch(reader, through: lastStart, evidence: &evidence)
+    }
+
+    /// After close, keep the same window grid and process the final partial window if necessary.
+    func complete(_ reader: MeetingTrackReader, evidence: inout Evidence) async throws -> Output {
+        let total = reader.frameCount
+        let lastFullStart = max(0, total - SpeakerSegmentationModel.windowSamples)
+        let lastStart = ((lastFullStart + step - 1) / step) * step
+        while evidence.nextStart <= lastStart {
+            try await processBatch(reader, through: lastStart, closed: true, evidence: &evidence)
+        }
+        try Task.checkCancellation()
+        return finish(evidence, total: total)
+    }
+
+    private func processBatch(
+        _ reader: MeetingTrackReader, through lastStart: Int, closed: Bool = false, evidence: inout Evidence
+    ) async throws {
+        guard evidence.nextStart <= lastStart else { return }
+        let windowSamples = SpeakerSegmentationModel.windowSamples
+        let first = evidence.nextStart
+        let last = min(lastStart, first + (Self.batchWindows - 1) * step)
+        let samples = try reader.samples(inFrames: first..<(last + windowSamples))
         let clock = ContinuousClock()
-        while true {
+        for start in stride(from: first, through: last, by: step) {
             try Task.checkCancellation()
-            while buffer.count < windowStart - bufferStart + windowSamples, !ended {
-                let block = try reader.next()
-                if block.isEmpty { ended = true } else { buffer.append(contentsOf: block) }
-            }
-            let offset = windowStart - bufferStart
-            let window = offset < buffer.count ? Array(buffer[offset..<min(buffer.count, offset + windowSamples)]) : []
+            let offset = min(start - first, samples.count)
+            let end = min(offset + windowSamples, samples.count)
+            guard closed || end - offset == windowSamples else { break }
+            let window = Array(samples[offset..<end])
             let segmented = clock.now
             let classes = try await segmentation.classes(of: window)
-            segmentationTime += clock.now - segmented
-            starts.append(windowStart)
-            windowClasses.append(classes)
+            evidence.segmentationTime += clock.now - segmented
             let embedded = clock.now
-            locals += try await localSpeakers(window: starts.count - 1, start: windowStart, samples: window, classes: classes)
-            embeddingTime += clock.now - embedded
-            if windowStart >= lastStart { break }
-            windowStart += step
-            buffer.removeFirst(min(buffer.count, windowStart - bufferStart))
-            bufferStart = windowStart
+            let locals = try await localSpeakers(window: evidence.starts.count, start: start, samples: window, classes: classes)
+            evidence.embeddingTime += clock.now - embedded
+            evidence.starts.append(start)
+            evidence.classes.append(classes)
+            evidence.locals += locals
+            evidence.nextStart = start + step
         }
-        buffer = []
+    }
 
+    private func finish(_ evidence: Evidence, total: Int) -> Output {
+        let starts = evidence.starts
+        let windowClasses = evidence.classes
+        var locals = evidence.locals
         let duration = Double(total) / Self.rate
         var output = Output(timeline: SpeakerTimeline(clusters: 0, duration: duration), soloSpeech: [], audioSeconds: duration)
         output.windows = starts.count
-        output.segmentationTime = segmentationTime
-        output.embeddingTime = embeddingTime
+        output.segmentationTime = evidence.segmentationTime
+        output.embeddingTime = evidence.embeddingTime
         let (voices, centroids) = cluster(&locals)
         guard voices > 0 else { return output }
         output.voiceSimilarity = centroids.map { a in centroids.map { SpeakerClustering.dot(a, $0) } }

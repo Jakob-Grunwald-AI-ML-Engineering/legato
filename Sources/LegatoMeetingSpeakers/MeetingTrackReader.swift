@@ -28,7 +28,7 @@ final class MeetingTrackReader {
         self.buffer = buffer
     }
 
-    var duration: TimeInterval { Double(file.length) / Self.sampleRate }
+    var frameCount: Int { Int(file.length) }
 
     /// The next block; empty at the end.
     func next() throws -> [Float] {
@@ -40,10 +40,16 @@ final class MeetingTrackReader {
 
     /// The samples from `range` (seconds), clipped to the track. Moves the read position.
     func samples(in range: Range<TimeInterval>) throws -> [Float] {
-        let start = min(max(AVAudioFramePosition((range.lowerBound * Self.sampleRate).rounded()), 0), file.length)
-        let end = min(max(AVAudioFramePosition((range.upperBound * Self.sampleRate).rounded()), start), file.length)
-        var remaining = Int(end - start)
-        file.framePosition = start
+        let start = Int((range.lowerBound * Self.sampleRate).rounded())
+        let end = Int((range.upperBound * Self.sampleRate).rounded())
+        return try samples(inFrames: start..<end)
+    }
+
+    func samples(inFrames range: Range<Int>) throws -> [Float] {
+        let start = min(max(range.lowerBound, 0), frameCount)
+        let end = min(max(range.upperBound, start), frameCount)
+        var remaining = end - start
+        file.framePosition = AVAudioFramePosition(start)
         var samples: [Float] = []
         samples.reserveCapacity(remaining)
         while remaining > 0 {

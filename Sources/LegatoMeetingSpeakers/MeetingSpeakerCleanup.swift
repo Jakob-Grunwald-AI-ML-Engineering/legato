@@ -6,8 +6,15 @@ import LegatoVoiceIdentity
 
 /// The after-meeting speaker cleanup, as the after-stop chain and the replay command call it.
 public protocol MeetingSpeakerCleaning: Sendable {
+    func beginRecording(id: UUID, folder: URL) async
+    func discardRecording(id: UUID) async
     /// Finds the meeting's voices and the user among them from its recordings in `folder`. Saves nothing.
     func analyze(meeting: Meeting, segments: [MeetingSegment], folder: URL) async throws -> SpeakerAnalysis
+}
+
+public extension MeetingSpeakerCleaning {
+    func beginRecording(id: UUID, folder: URL) async {}
+    func discardRecording(id: UUID) async {}
 }
 
 public enum MeetingSpeakerCleanupError: LocalizedError, Sendable, Equatable {
@@ -21,7 +28,14 @@ public enum MeetingSpeakerCleanupError: LocalizedError, Sendable, Equatable {
 
 /// What the cleanup found in a meeting's recordings. Only in memory: no embedding is kept in it, only who speaks when,
 /// the tracks' loudness and how much each voice resembles the user's profile.
-public struct SpeakerAnalysis: Sendable {
+public struct SpeakerAnalysis: Sendable, Codable {
+    public struct EmbeddingCounts: Sendable, Codable {
+        public let reliable: Int
+        public let weak: Int
+        public let guessed: Int
+        public let unplaced: Int
+    }
+
     public var timeline: SpeakerTimeline
     /// The voice that is the user, if one was found.
     public var user: Int?
@@ -38,7 +52,7 @@ public struct SpeakerAnalysis: Sendable {
     public var embeddingSeconds: TimeInterval
     public var windows: Int
     /// Local speakers embedded reliably, from little speech, placed by their surroundings, left out.
-    public var embedded: (reliable: Int, weak: Int, guessed: Int, unplaced: Int)
+    public var embedded: EmbeddingCounts
     /// Loudness of the microphone and the system audio, when the meeting recorded both.
     public var micEnergy: TrackEnergy?
     public var systemEnergy: TrackEnergy?
@@ -60,7 +74,8 @@ public struct SpeakerAnalysis: Sendable {
         self.segmentationSeconds = segmentationSeconds
         self.embeddingSeconds = embeddingSeconds
         self.windows = windows
-        self.embedded = embedded
+        self.embedded = EmbeddingCounts(
+            reliable: embedded.reliable, weak: embedded.weak, guessed: embedded.guessed, unplaced: embedded.unplaced)
         self.micEnergy = micEnergy
         self.systemEnergy = systemEnergy
     }
@@ -121,14 +136,27 @@ public struct MeetingSpeakerCleanup: MeetingSpeakerCleaning {
     public func analyze(meeting: Meeting, segments: [MeetingSegment], folder: URL) async throws -> SpeakerAnalysis {
         let tracks = MeetingAudioWriter(folder: folder)
         guard let mixURL = tracks.recordingURL(of: .mixed) else { throw MeetingSpeakerCleanupError.noRecording }
-        try await segmentation.prepare()
-        try await voice.prepareModels()
-        // The run time leaves out the one-time download.
+        try await prepare()
         let began = ContinuousClock.now
+        let diarization = try await diarizer.run(mix: mixURL)
+        return try await analyze(diarization, segments: segments, tracks: tracks, mixURL: mixURL, began: began)
+    }
 
+    var diarizer: MeetingDiarizer {
         var options = MeetingDiarizer.Options()
         options.threshold = threshold
-        let diarization = try await MeetingDiarizer(segmentation: segmentation, voice: voice, options: options).run(mix: mixURL)
+        return MeetingDiarizer(segmentation: segmentation, voice: voice, options: options)
+    }
+
+    func prepare() async throws {
+        try await segmentation.prepare()
+        try await voice.prepareModels()
+    }
+
+    func analyze(
+        _ diarization: MeetingDiarizer.Output, segments: [MeetingSegment], tracks: MeetingAudioWriter,
+        mixURL: URL, began: ContinuousClock.Instant
+    ) async throws -> SpeakerAnalysis {
         let timeline = diarization.timeline
 
         // Mac: which track each word is loud on.

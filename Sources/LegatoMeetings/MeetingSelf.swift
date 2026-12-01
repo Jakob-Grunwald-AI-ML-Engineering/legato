@@ -2,7 +2,7 @@ import Foundation
 
 /// The loudness of one recorded track over time: mean power per 20 ms frame (the same frames as ``SpeakerTimeline``).
 /// The Mac records the microphone and the system audio apart, so comparing the two says which side a word came from.
-public struct TrackEnergy: Sendable, Equatable {
+public struct TrackEnergy: Sendable, Equatable, Codable {
     public static let frame: TimeInterval = SpeakerTimeline.frame
 
     /// Mean squared sample per frame.
