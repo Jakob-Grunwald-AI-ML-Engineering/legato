@@ -82,13 +82,12 @@ private struct IOSMeetingDetail: View {
     private var displayed: [MeetingSegment] { isLive ? controller.live?.segments ?? segments : segments }
     private var speakers: [PersonID: SpeakerInfo] { isLive ? controller.live?.meeting.speakers ?? meeting?.speakers ?? [:] : meeting?.speakers ?? [:] }
     var body: some View {
-        ScrollView {
+        LiveTranscriptScrollView(isLive: isLive && selectedTab == 1) {
             VStack(alignment: .leading, spacing: 18) {
                 if let meeting {
                     Text(meeting.title).font(.title2.bold())
                     Text(meeting.date, format: .dateTime.month().day().year().hour().minute()).font(.subheadline).foregroundStyle(.secondary)
-                    if isLive { liveHeader }
-                    else {
+                    if !isLive {
                         Label(meeting.state == .interrupted ? "Recording interrupted — captured audio and text are kept" : meeting.state.rawValue.capitalized,
                               systemImage: meeting.state == .interrupted ? "exclamationmark.circle" : "checkmark.circle")
                             .font(.callout).foregroundStyle(meeting.state == .interrupted ? .orange : .secondary)
@@ -99,8 +98,9 @@ private struct IOSMeetingDetail: View {
                     }
                     if let error { Text(error).foregroundStyle(.orange).font(.callout) }
                     Picker("Meeting content", selection: $selectedTab) { Text("Summary").tag(0); Text("Transcript").tag(1) }.pickerStyle(.segmented)
+                    if isLive, selectedTab == 1 { meetingNotes }
                     if selectedTab == 0 { summaryView(meeting) } else { transcriptView }
-                    if !notes.isEmpty { Divider(); Text("Notes").font(.headline); Text(notes).textSelection(.enabled) }
+                    if !isLive || selectedTab == 0 { meetingNotes }
                     if !isLive {
                         HStack {
                             Button { UIPasteboard.general.string = markdown; copied = true } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") }
@@ -109,6 +109,11 @@ private struct IOSMeetingDetail: View {
                     }
                 } else { ProgressView("Loading meeting…") }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if isLive {
+                liveHeader.padding(.horizontal, 20).padding(.vertical, 8).background(.bar)
+            }
         }
         .navigationTitle("Meeting").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Edit details", systemImage: "pencil") { editor = true }.disabled(meeting == nil) } }
@@ -120,6 +125,14 @@ private struct IOSMeetingDetail: View {
         .onChange(of: editor) { _, shown in if !shown { Task { await reload() } } }
         .onDisappear { player?.pause() }
     }
+    @ViewBuilder private var meetingNotes: some View {
+        if !notes.isEmpty {
+            Divider()
+            Text("Notes").font(.headline)
+            Text(notes).textSelection(.enabled)
+        }
+    }
+
     private var liveHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
