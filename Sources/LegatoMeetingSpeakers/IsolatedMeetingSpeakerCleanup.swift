@@ -21,7 +21,7 @@ public actor IsolatedMeetingSpeakerCleanup: MeetingSpeakerCleaning {
     public func beginRecording(id: UUID, folder: URL) {
         guard recording == nil else { return }
         do {
-            let worker = try Worker(executable: executable, folder: folder, voiceRoot: voiceRoot)
+            let worker = try Worker(executable: executable, folder: folder, voiceRoot: voiceRoot, recording: true)
             recording = (id, worker)
         } catch {
             Self.log.error("Could not start speaker preprocessing: \(error.localizedDescription, privacy: .private)")
@@ -80,12 +80,13 @@ public actor IsolatedMeetingSpeakerCleanup: MeetingSpeakerCleaning {
         private let control: FileHandle
         private let output: FileHandle
 
-        init(executable: URL, folder: URL, voiceRoot: URL) throws {
+        init(executable: URL, folder: URL, voiceRoot: URL, recording: Bool = false) throws {
             let inputPipe = Pipe()
             let outputPipe = Pipe()
             process = Process()
             process.executableURL = executable
-            process.arguments = [MeetingSpeakerWorker.command, folder.path, voiceRoot.path]
+            let arguments = [MeetingSpeakerWorker.command, folder.path, voiceRoot.path]
+            process.arguments = recording ? arguments + [MeetingSpeakerWorker.recordingFlag] : arguments
             process.standardInput = inputPipe
             process.standardOutput = outputPipe
             process.standardError = FileHandle.nullDevice
