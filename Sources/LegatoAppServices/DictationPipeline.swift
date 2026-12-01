@@ -132,7 +132,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             guard let self, !Task.isCancelled else { return }
             let before = self.textBeforeUnit(key: open.key, run: run)
             let pipeline = await self.current()
-            await pipeline.speculate(lineID: "\(self.sessionID)-\(open.key)", sequence: id, raw: open.text, textBefore: before)
+            await pipeline.speculate(lineID: "\(self.sessionID)-\(open.key)", sequence: id, raw: open.text, textBefore: before, streamPreview: true)
             self.diagnostics?("live2.speculate", ["run": String(run.runID.prefix(8)), "rawChars": open.text.count])
         }
     }
@@ -178,10 +178,15 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             },
             clean: { [weak self] raw, start, before, earlier in
                 let sequence = self?.liveCleanupSequence ?? 0, lineID = "\(self?.sessionID ?? "")-chunk-\(start)"
-                return { [weak self] in
+                return { [weak self] progress in
                     guard let self else { return nil }
-                    return await self.current().cleanAhead(lineID: lineID, sequence: sequence, raw: raw, textBefore: before, earlier: earlier)
+                    return await self.current().cleanAhead(lineID: lineID, sequence: sequence, raw: raw, textBefore: before,
+                                                           earlier: earlier, progress: progress)
                 }
+            },
+            progress: { [weak self] owner, start, progress in
+                guard let self, var run = self.liveRun, run.runID == owner, run.setOpenCleanupPreview(start: start, progress) else { return }
+                self.publishLive(run)
             },
             cleaning: { [weak self] owner, start, mark in
                 guard let self, var run = self.liveRun, run.runID == owner, run.openWords?.start == start,
@@ -245,11 +250,12 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
     @ObservationIgnored private var previewHoldRunID: String?
 
     func beginPreviewHold(_ hold: KeyboardRequest.PreviewHold, anchor: KeyboardRequest.PreviewAnchor?) -> Bool {
-        guard stagedLive, sendCut == nil, let run = liveRun, run.runID == hold.runID,
+        guard stagedLive, sendCut == nil, var run = liveRun, run.runID == hold.runID,
               run.runID != unfollowedRunID, !run.complete, !run.isEmpty
         else { return false }
         if let anchor, anchor.runID != run.runID || anchor.unitID <= (liveDeliveryAck?.deliveredThrough ?? -1) { return false }
         previewHoldRunID = run.runID
+        if let start = run.openWords?.start, run.setOpenCleanupPreview(start: start, nil) { publishLive(run) }
         return true
     }
 
@@ -388,7 +394,7 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
         liveRun = run
         diagnostics?("live2.send", ["run": String(run.runID.prefix(8)), "via": via, "ms": ms, "sent": open != nil, "raw": cut.raw])
         if cut.raw {
-            // What the preview shows is what lands: in chunk mode the open unit's shown text (`openShownText`, the frozen sentences,
+            // Accepted preview text lands: in chunk mode the open unit's shown text (`openShownText`, the frozen sentences,
             // the last pass and the raw words after it), as is, with no further cleanup; otherwise its raw words.
             var changed = false
             if let open, let shown, run.setCleaned(key: open.key, text: shown) { changed = true }
@@ -875,8 +881,24 @@ public typealias DictationTakePhase = LegatoKeyboardCore.DictationTakePhase
             : "none"
         liveSpeculation = nil
         liveSpecState[id] = speculated
+        let runID = run.runID
+        let progress: SentenceCleanupProgress? = if run.staged {
+            { [weak self, source = CleanupPreviewSource(unit)] update in
+                let preview = update.flatMap { source.render($0) }
+                if update == nil || preview != nil {
+                    await self?.showClosedProgress(preview, runID: runID, id: id, raw: unit)
+                }
+            }
+        } else { nil }
         await pipeline.submit(sequence: id, lineID: "\(sessionID)-\(sequence)", raw: unit, textBefore: before,
-                              allowsEmpty: true, instructions: instructions, includePreviousLines: includePreviousLines)
+                              allowsEmpty: true, instructions: instructions, includePreviousLines: includePreviousLines, progress: progress)
+    }
+
+    private func showClosedProgress(_ progress: LiveDictationRun.CleanupProgress?, runID: String, id: Int, raw: String) {
+        guard let (key, range) = liveKeys[id], !rawSent.contains(id), runID != sealedLiveRunID,
+              var run = liveRun, run.runID == runID, run.unitRange(key: key) == range,
+              run.setClosedCleanupPreview(key: key, source: raw, progress) else { return }
+        publishLive(run)
     }
 
     /// An instruction is about to read the field: a live run's held cleanup lands now, whole-take pass and the wait for

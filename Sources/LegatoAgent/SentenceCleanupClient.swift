@@ -63,10 +63,26 @@ public struct ValidatedSentence: Sendable {
     }
 }
 
+/// A cumulative preview. A section-based cleaner can name the exact number of source words it has covered.
+public struct SentenceCleanupPreview: Sendable {
+    public let text: String
+    public let sourceWords: Int?
+
+    public init(_ text: String, sourceWords: Int? = nil) {
+        self.text = text
+        self.sourceWords = sourceWords
+    }
+}
+
+/// Nil resets the provisional display when a replacement request starts.
+public typealias SentenceCleanupProgress = @Sendable (SentenceCleanupPreview?) async -> Void
+
 public protocol SentenceCleaning: Sendable {
     func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence
     /// Provisional full text while the tool reply streams. Only the returned sentence is validated.
     func clean(_ input: SentenceCleanupInput, preview: @escaping @Sendable (String) async -> Void) async throws -> ValidatedSentence
+    /// The line request's normal prompt and validation, with its intermediate text available for display.
+    func cleanLine(_ input: SentenceCleanupInput, progress: @escaping SentenceCleanupProgress) async throws -> ValidatedSentence
     /// Writes the dictation prompt of `style` into the provider's prompt cache; failures are ignored.
     func warmDictation(_ style: DictationCleanupStyle) async
     /// Cleans a whole dictation take with one call (a plain text reply); the text, not yet guarded.
@@ -87,6 +103,10 @@ public extension SentenceCleaning {
     func boundsItself(_ input: DictationTakeInput) -> Bool { false }
     func clean(_ input: SentenceCleanupInput, preview: @escaping @Sendable (String) async -> Void) async throws -> ValidatedSentence {
         try await clean(input)
+    }
+
+    func cleanLine(_ input: SentenceCleanupInput, progress: @escaping SentenceCleanupProgress) async throws -> ValidatedSentence {
+        try await clean(input, preview: { await progress(SentenceCleanupPreview($0)) })
     }
 
     /// Conformers without streaming yield the whole result once.
@@ -152,14 +172,17 @@ public struct SentenceCleanupClient: SentenceCleaning {
     }
 
     public func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
-        try await clean(input, onPreview: nil)
+        try await clean(input, wholeDraft: false, onPreview: nil)
     }
     public func clean(_ input: SentenceCleanupInput, preview: @escaping @Sendable (String) async -> Void) async throws -> ValidatedSentence {
-        try await clean(input, onPreview: preview)
+        try await clean(input, wholeDraft: input.dictation?.style == .send, onPreview: preview)
     }
-    private func clean(_ input: SentenceCleanupInput, onPreview: (@Sendable (String) async -> Void)?) async throws -> ValidatedSentence {
+    public func cleanLine(_ input: SentenceCleanupInput, progress: @escaping SentenceCleanupProgress) async throws -> ValidatedSentence {
+        try await clean(input, wholeDraft: false, onPreview: { await progress(SentenceCleanupPreview($0)) })
+    }
+
+    private func clean(_ input: SentenceCleanupInput, wholeDraft: Bool, onPreview: (@Sendable (String) async -> Void)?) async throws -> ValidatedSentence {
         try Task.checkCancellation()
-        let wholeDraft = input.dictation?.style == .send && onPreview != nil
         try DictationCleanupValidation.checkLine(input, wholeDraft: wholeDraft)
         let chosen = input.dictation == nil ? .haiku : model()
         let context = await requestContext(text: input.text, vocabulary: input.vocabulary, warming: input.sentenceID == "warm")

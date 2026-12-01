@@ -52,8 +52,9 @@ final class AppController {
             keepMicrophoneActive: ComposerMicrophonePreference.keepActive())
         #if LEGATO_INTERNAL
         if UserDefaults.standard.bool(forKey: "LegatoOfflineFixture") {
+            let chunkMilliseconds = UserDefaults.standard.integer(forKey: "LegatoOfflineCleanupChunkMilliseconds")
             dictation = DictationPipeline(recentTakes: recentTakes,
-                                          history: history, cleaner: DebugStreamingCleaner(chunkMilliseconds: 0),
+                                          history: history, cleaner: DebugStreamingCleaner(chunkMilliseconds: chunkMilliseconds),
                                           liveSend: { DictationSendSetting.liveSend(in: AppGroup.defaults) },
                                           pauseSends: { DictationSendSetting.pauseSends(in: AppGroup.defaults) },
                                           groupsLiveHistory: true, stagedLive: true)

@@ -300,6 +300,8 @@ private struct PreviewRenderer: TextRenderer {
     var reference: RewriteReference? = nil
     var capturesReference = false
     var viewport: CGRect? = nil
+    /// A settled preview shows complete lines at its top edge. A moving viewport stays continuous.
+    var hidesPartialTopLine = false
     /// Trailing glyphs not typed in yet (`PreviewReveal`): laid out, not drawn.
     var hidden = 0
     /// Room above the text for the leaving letters' lift (the scroll view clips the rest).
@@ -360,6 +362,19 @@ private struct PreviewRenderer: TextRenderer {
         }
         for line in layout {
             let bounds = line.typographicBounds.rect
+            if hidesPartialTopLine, let viewport, !viewport.isEmpty,
+               bounds.minY < viewport.minY, bounds.maxY > viewport.minY {
+                // Keep the laid-out indices even when the clipped line contributes no ink.
+                for run in line {
+                    position += run.count
+                    switch run[PreviewRole.self] {
+                    case .leaving?: glyph += run.count
+                    case .entering?: entrance += run.count
+                    default: break
+                    }
+                }
+                continue
+            }
             // The viewport only culls the effects; without one every line animates and shimmers (`PreviewScroll.effectsReach`).
             let animateLine = PreviewScroll.effectsReach(line: bounds, viewport: viewport, reach: reach)
             let shimmerLine = shimmers && PreviewScroll.shimmerReaches(line: bounds, viewport: viewport, reach: reach)
@@ -550,7 +565,7 @@ private struct PreviewRow: View {
                             original
                                 .textRenderer(PreviewRenderer(now: timeline.date, exits: [], shimmers: false, lifts: true, probe: probe,
                                                               rewrite: transition, reference: rewriteReference, capturesReference: true,
-                                                              viewport: originalViewport))
+                                                              viewport: originalViewport, hidesPartialTopLine: scrollPhase == .idle))
                                 .onGeometryChange(for: CGRect?.self) { $0.bounds(of: .scrollView(axis: .vertical)) } action: {
                                     originalViewport = $0
                                 }
@@ -561,7 +576,8 @@ private struct PreviewRow: View {
                             .textRenderer(PreviewRenderer(now: timeline.date, exits: exits, shimmers: shimmers, lifts: !reduceMotion,
                                                           probe: probe, rewrite: transition,
                                                           reference: transition == nil ? nil : rewriteReference,
-                                                          viewport: textViewport, hidden: reveal.hidden,
+                                                          viewport: textViewport, hidesPartialTopLine: scrollPhase == .idle,
+                                                          hidden: reveal.hidden,
                                                           drawProbe: Self.checksBlank ? drawProbe : nil, generation: visibleText.hashValue))
                             .onGeometryChange(for: CGRect?.self) { $0.bounds(of: .scrollView(axis: .vertical)) } action: {
                                 textViewport = $0

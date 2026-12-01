@@ -189,11 +189,12 @@ public struct StagedDictation: Sendable, Equatable {
             // has not answered a clear, the open unit and the head are hidden the same way, and so is a draft swiped away here.
             guard unit.discarded != true, !(clearing && (unit.id < 0 || unit.closed == false)),
                   !(previewDraft?.discarded == true && previewDraft?.unitID == unit.id) else { continue }
-            let piece = unit.editPreview == true ? unit.text : unit.text.trimmingCharacters(in: .whitespaces)
+            let text = unit.cleanupPreview?.text ?? unit.text
+            let piece = unit.editPreview == true ? text : text.trimmingCharacters(in: .whitespaces)
             guard !piece.isEmpty else { continue }
             if unit.editPreview == true {
-                if let first = unit.text.first, LiveSegment.spaced(layout.text.last, first) { layout.text += " " }
-                layout.text += unit.text
+                if let first = text.first, LiveSegment.spaced(layout.text.last, first) { layout.text += " " }
+                layout.text += text
             } else {
                 layout.text = LiveSegment.joined([layout.text, piece])
             }
@@ -202,9 +203,9 @@ public struct StagedDictation: Sendable, Equatable {
             if unit.id == inFlight {
                 layout.leaving = range
                 layout.exited = min(exited, piece.count)
-            } else if unit.id >= 0, unit.ready != true, let cleaning = unit.cleaning {
-                // Chunk mode: only the words being cleaned now. `piece` may be `text` without its leading spaces.
-                let lead = unit.editPreview == true ? 0 : unit.text.prefix { $0.isWhitespace }.count
+            } else if unit.id >= 0, unit.ready != true, let cleaning = unit.cleanupPreview?.waiting ?? unit.cleaning {
+                // Only words still being cleaned shimmer. `piece` may be `text` without its leading spaces.
+                let lead = unit.editPreview == true ? 0 : text.prefix { $0.isWhitespace }.count
                 let lower = max(range.lowerBound, range.lowerBound + cleaning.lowerBound - lead)
                 let upper = min(range.upperBound, range.lowerBound + cleaning.upperBound - lead)
                 if lower < upper { layout.waiting.append(lower..<upper) }

@@ -235,6 +235,10 @@ struct LocalPilotCleaner: SentenceCleaning {
     func clean(_ input: SentenceCleanupInput, preview: @escaping @Sendable (String) async -> Void) async throws -> ValidatedSentence {
         Self.local(input) ? try await cleanLocally(input) : try await remote.clean(input, preview: preview)
     }
+    func cleanLine(_ input: SentenceCleanupInput, progress: @escaping SentenceCleanupProgress) async throws -> ValidatedSentence {
+        if Self.local(input) { return try await cleanLocally(input, progress: progress) }
+        return try await remote.cleanLine(input, progress: progress)
+    }
     func warmDictation(_ style: DictationCleanupStyle) async {
         if LocalPilotSetting.isSelected { await LocalPilot.shared.preload(reason: "warm") } else { await remote.warmDictation(style) }
     }
@@ -270,11 +274,22 @@ struct LocalPilotCleaner: SentenceCleaning {
 
     /// A unit or line (any length): its sections cleaned in order and joined. Throws only when no section was cleaned, so
     /// the pipeline's raw fallback and its reason apply as before.
-    private func cleanLocally(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+    private func cleanLocally(_ input: SentenceCleanupInput, progress: SentenceCleanupProgress? = nil) async throws -> ValidatedSentence {
         guard !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw SentenceCleanupError.invalidInput }
         let context = input.dictation.flatMap { LocalPilotSetting.context ? DictationSections.Context(previous: $0.previousLines, before: $0.textBeforeCursor) : nil }
+        let preview = Mutex((joiner: DictationSections.Joiner(), sourceWords: 0))
+        let landed: (@Sendable (DictationSections.Piece) async -> Void)? = if let progress {
+            { piece in
+                let update = preview.withLock { state in
+                    _ = state.joiner.append(piece)
+                    state.sourceWords += piece.section.text.split(whereSeparator: \.isWhitespace).count
+                    return SentenceCleanupPreview(state.joiner.text, sourceWords: state.sourceWords)
+                }
+                await progress(update)
+            }
+        } else { nil }
         let (pieces, timings) = try await sectioned(input.text, warming: input.sentenceID == "warm", vocabulary: input.vocabulary,
-                                                    context: context, kind: "line", turn: input.sequence, landed: nil)
+                                                    context: context, kind: "line", turn: input.sequence, landed: landed)
         guard pieces.contains(where: { $0.fallback == nil }) else { throw SectionsFailed(reasons: pieces.compactMap(\.fallback)) }
         return .init(sentenceID: input.sentenceID, sequence: input.sequence, text: DictationSections.join(pieces),
                      metrics: Self.metrics(timings))

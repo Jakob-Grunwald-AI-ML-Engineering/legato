@@ -20,17 +20,6 @@ public enum CleanupFieldStatus: String, Sendable, Equatable, Codable {
     }
 }
 
-/// One confirmed field-cleanup outcome, shared by History and the keyboard's presentation.
-public struct CleanupFieldOutcome: Sendable, Equatable, Codable {
-    public var runID: String
-    public var revision: Int
-    public var status: CleanupFieldStatus
-    public var at: Date
-    public init(runID: String, revision: Int, status: CleanupFieldStatus, at: Date = Date()) {
-        self.runID = runID; self.revision = revision; self.status = status; self.at = at
-    }
-}
-
 /// A rewrite is saved before its first host mutation, so an uncertain field never loses either version.
 public enum InstructionHistoryStatus: String, Sendable, Equatable, Codable {
     case saved, applied, notApplied, uncertain

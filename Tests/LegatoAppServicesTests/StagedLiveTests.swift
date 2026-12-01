@@ -61,6 +61,20 @@ private final class Stepped: SentenceCleaning {
     var calls: Int { arrived.withLock { $0 } }
     var count: Int { punct.count }
 }
+private final class PreviewThenFail: SentenceCleaning {
+    let release = Mutex(false)
+
+    func clean(_ input: SentenceCleanupInput) async throws -> ValidatedSentence {
+        while !release.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(2)) }
+        throw SentenceCleanupError.providerError
+    }
+
+    func cleanLine(_ input: SentenceCleanupInput, progress: @escaping SentenceCleanupProgress) async throws -> ValidatedSentence {
+        await progress(SentenceCleanupPreview("We leave "))
+        return try await clean(input)
+    }
+}
+
 private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
     .init(sequence: sequence, text: text, words: text.split(separator: " ").map { Word(text: String($0)) }, reason: "endpoint")
 }
@@ -532,6 +546,37 @@ private func line(_ sequence: Int, _ text: String) -> DictationRouteLine {
         for text in ["and leave on monday", "early in the morning"] { try await speakAndPause(text) }
         try await until { pipeline.liveRun?.snapshot.segments.last?.text
             == "No wait we stay one more night and leave on monday early in the morning." }
+        await pipeline.reset()
+    }
+
+    @Test(arguments: [false, true]) func cleanupProgressStaysInThePreview(chunkMode: Bool) async throws {
+        let cleaner = PreviewThenFail()
+        let pipeline = chunkMode ? chunked(cleaner) : DictationPipeline(cleaner: cleaner, liveSend: { .manual },
+                                                                       liveTimeout: .seconds(30), stagedLive: true)
+        pipeline.cutRecognizer = { false }
+        let raw = "um we leave at five. bring the charts"
+        await pipeline.receive(line(0, raw))
+        if chunkMode {
+            pipeline.boundary("endpoint")
+        } else {
+            await pipeline.sendNow()
+        }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.cleanupPreview != nil }
+        if chunkMode { await pipeline.receive(line(1, "and fuel")) }
+        let snapshot = try #require(pipeline.liveRun?.snapshot)
+        var take = StagedDictation()
+        take.receive(snapshot)
+        let layout = take.previewLayout
+        let waiting = try #require(layout.waiting.first)
+        #expect(layout.text == "We leave at five. bring the charts" + (chunkMode ? " and fuel" : ""))
+        #expect(String(Array(layout.text)[waiting]) == "at five. bring the charts")
+        #expect(snapshot.segments.first?.text == raw + (chunkMode ? " and fuel" : ""))
+        #expect(snapshot.segments.first?.ready == false)
+        if chunkMode { await pipeline.sendRawNow() }
+        cleaner.release.withLock { $0 = true }
+        try await until { pipeline.liveRun?.snapshot.segments.first?.ready == true }
+        #expect(pipeline.liveRun?.snapshot.segments.first?.cleanupPreview == nil)
+        #expect(pipeline.liveRun?.snapshot.segments.first?.text == raw + (chunkMode ? " and fuel" : ""))
         await pipeline.reset()
     }
 

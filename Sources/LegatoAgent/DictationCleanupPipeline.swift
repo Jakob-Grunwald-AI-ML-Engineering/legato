@@ -185,11 +185,13 @@ public actor DictationCleanupPipeline {
         let instructions: String?
         let includePreviousLines: Bool
         let enqueued: ContinuousClock.Instant
+        var progress: SentenceCleanupProgress? = nil
     }
     /// A speculative request (`speculate`): the text it cleans, what stood before it, and its running task.
     private struct Speculation {
         let id: UUID; let raw: String; let textBefore: String
         let task: Task<ValidatedSentence, any Error>
+        let progress: AsyncStream<SentenceCleanupPreview>?
         var settled = false
     }
     private var speculation: Speculation?
@@ -229,14 +231,15 @@ public actor DictationCleanupPipeline {
     /// can drop the line, so an empty result the guard accepts is delivered as cleaned empty text; otherwise an empty
     /// result is a failure (`invalidText`) and the raw line goes on.
     public func submit(sequence: Int, lineID: String, raw: String, textBefore: String, allowsEmpty: Bool = false,
-                       instructions: String? = nil, includePreviousLines: Bool = true) async {
+                       instructions: String? = nil, includePreviousLines: Bool = true, progress: SentenceCleanupProgress? = nil) async {
         // Lines that never came here (another send mode took them) leave a gap: with nothing waiting, start at this one.
         if firstSequence == nil || (queue.isEmpty && inFlight.isEmpty && finished.isEmpty && sequence != nextDelivery) {
             firstSequence = firstSequence ?? sequence; nextDelivery = sequence
         }
         known[sequence] = raw
         queue.append(Pending(sequence: sequence, lineID: lineID, raw: raw, textBefore: String(textBefore.suffix(600)),
-                             allowsEmpty: allowsEmpty, instructions: instructions, includePreviousLines: includePreviousLines, enqueued: .now))
+                             allowsEmpty: allowsEmpty, instructions: instructions, includePreviousLines: includePreviousLines, enqueued: .now,
+                             progress: progress))
         queue.sort { $0.sequence < $1.sequence }
         pump()
     }
@@ -246,21 +249,28 @@ public actor DictationCleanupPipeline {
     /// any other line, or `cancelSpeculation()`, drops it. One speculative request at a time: a newer one cancels the older.
     /// Returns false when this exact text is already being cleaned speculatively.
     @discardableResult
-    public func speculate(lineID: String, sequence: Int, raw: String, textBefore: String) -> Bool {
+    public func speculate(lineID: String, sequence: Int, raw: String, textBefore: String, streamPreview: Bool = false) -> Bool {
         let before = String(textBefore.suffix(600))
         if let current = speculation, current.raw == raw, current.textBefore == before { return false }
         speculation?.task.cancel()
         let input = SentenceCleanupInput(sentenceID: lineID, sequence: sequence, text: raw, vocabulary: vocabulary,
                                          dictation: .init(previousLines: previousLines(before: sequence), textBeforeCursor: before, style: style))
         let id = UUID()
+        let stream = streamPreview ? AsyncStream<SentenceCleanupPreview>.makeStream(bufferingPolicy: .bufferingNewest(1)) : nil
         let task = Task<ValidatedSentence, any Error> { [weak self, cleaner] in
+            defer { stream?.continuation.finish() }
             do {
-                let sentence = try await cleaner.clean(input)
+                let progress: SentenceCleanupProgress? = if let stream {
+                    { update in
+                        if let update { _ = stream.continuation.yield(update) }
+                    }
+                } else { nil }
+                let sentence = try await Self.clean(cleaner, input: input, progress: progress)
                 await self?.settle(speculation: id)
                 return sentence
             } catch { await self?.settle(speculation: id); throw error }
         }
-        speculation = Speculation(id: id, raw: raw, textBefore: before, task: task)
+        speculation = Speculation(id: id, raw: raw, textBefore: before, task: task, progress: stream?.stream)
         return true
     }
     private func settle(speculation id: UUID) { if speculation?.id == id { speculation?.settled = true } }
@@ -309,7 +319,7 @@ public actor DictationCleanupPipeline {
             }
             let input = SentenceCleanupInput(sentenceID: line.lineID, sequence: line.sequence, text: line.raw, vocabulary: vocabulary, dictation: context)
             tasks[line.sequence] = Task { [cleaner, timeout, spec] in
-                let outcome = await Self.race(cleaner: cleaner, timeout: timeout, input: input, speculative: spec?.task)
+                let outcome = await Self.race(cleaner: cleaner, timeout: timeout, input: input, speculative: spec, progress: line.progress)
                 await self.complete(line, outcome: outcome, generation: token, queueWaitMs: queueWaitMs,
                                     speculation: spec.map { $0.settled ? "landed" : "inflight" })
             }
@@ -321,18 +331,45 @@ public actor DictationCleanupPipeline {
         if let known = error as? SentenceCleanupError { return "\(known)" }
         return String(describing: type(of: error)) + ((error as NSError).code != 0 ? "#\((error as NSError).code)" : "")
     }
+    private static func clean(_ cleaner: any SentenceCleaning, input: SentenceCleanupInput,
+                              progress: SentenceCleanupProgress?) async throws -> ValidatedSentence {
+        if let progress {
+            return try await cleaner.cleanLine(input) { update in
+                guard !Task.isCancelled else { return }
+                await progress(update)
+            }
+        }
+        return try await cleaner.clean(input)
+    }
+
     private static func race(cleaner: any SentenceCleaning, timeout: Duration, input: SentenceCleanupInput,
-                             speculative: Task<ValidatedSentence, any Error>? = nil) async -> Outcome {
+                             speculative: Speculation? = nil, progress: SentenceCleanupProgress? = nil) async -> Outcome {
         await withTaskGroup(of: Outcome.self) { group in
             group.addTask {
                 do {
                     if let speculative {
                         // The speculative request is awaited, not restarted; if it failed the line is cleaned afresh.
-                        let result = await withTaskCancellationHandler { await speculative.result } onCancel: { speculative.cancel() }
+                        let observer: Task<Void, Never>? = if let stream = speculative.progress, let progress, !speculative.settled {
+                            Task {
+                                for await update in stream {
+                                    guard !Task.isCancelled else { break }
+                                    await progress(update)
+                                }
+                            }
+                        } else { nil }
+                        let result = await withTaskCancellationHandler {
+                            await speculative.task.result
+                        } onCancel: {
+                            speculative.task.cancel()
+                            observer?.cancel()
+                        }
+                        observer?.cancel()
+                        await observer?.value
                         if case .success(let sentence) = result { return .cleaned(sentence.text, sentence.metrics) }
                         try Task.checkCancellation()
+                        await progress?(nil)
                     }
-                    let sentence = try await cleaner.clean(input)
+                    let sentence = try await clean(cleaner, input: input, progress: progress)
                     return .cleaned(sentence.text, sentence.metrics)
                 } catch { return .failed(Self.describe(error)) }
             }
@@ -370,13 +407,14 @@ public actor DictationCleanupPipeline {
     /// as a line with this `sequence` would be (the guard, the timeout, and the same continuous context: the lines before it,
     /// then `earlier`, its unit's sentences already cleaned and frozen, and `textBefore`) and returns the result: its raw words
     /// when the call failed, was rejected or ran out of time. A speculative request is left alone.
-    public func cleanAhead(lineID: String, sequence: Int, raw: String, textBefore: String, earlier: [String] = []) async -> DictationCleanedLine {
+    public func cleanAhead(lineID: String, sequence: Int, raw: String, textBefore: String, earlier: [String] = [],
+                           progress: SentenceCleanupProgress? = nil) async -> DictationCleanedLine {
         let line = Pending(sequence: sequence, lineID: lineID, raw: raw, textBefore: String(textBefore.suffix(600)), allowsEmpty: true,
                            instructions: nil, includePreviousLines: true, enqueued: .now)
         let input = SentenceCleanupInput(sentenceID: lineID, sequence: sequence, text: raw, vocabulary: vocabulary,
                                          dictation: .init(previousLines: previousLines(before: sequence, earlier: earlier),
                                                           textBeforeCursor: line.textBefore, style: style))
-        return cleanedLine(line, outcome: await Self.race(cleaner: cleaner, timeout: timeout, input: input))
+        return cleanedLine(line, outcome: await Self.race(cleaner: cleaner, timeout: timeout, input: input, progress: progress))
     }
 
     private func complete(_ line: Pending, outcome: Outcome, generation token: UUID, queueWaitMs: Int? = nil, speculation: String? = nil) async {
