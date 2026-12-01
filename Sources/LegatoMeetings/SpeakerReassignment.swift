@@ -16,8 +16,8 @@ import LegatoCore
 ///   ``minimumRunWords`` words or ``minimumRunSeconds`` joins its neighbours, unless the tracks confirm it (a barge-in
 ///   from the other side, ``bargeInSeconds``) or, without tracks, the neighbours' voices are silent through it.
 /// - **People.** Each person goes to the voice holding most of their words and keeps id, name and colour. Several people
-///   on one voice are merged (reconnect duplicates, over-splits) into the one the user named, else the one with most
-///   words; two people the user named differently are never merged. A voice nobody holds becomes a new person
+///   with enough clear words on one voice are merged (reconnect duplicates, over-splits) into the one the user named, else the one with most
+///   words; two people the user named differently stay separate. A voice nobody holds becomes a new person
 ///   (``SpeakerDirectory/split(from:)``) once it has enough words, unless it sounds like a voice someone holds
 ///   (``duplicateSimilarity``, on the same track): then it is that voice split in two by the diarization.
 /// - **Me.** The user's voice is named "Me" unless the user already named that person.
@@ -41,10 +41,11 @@ public enum SpeakerReassignment {
     public static let cleanShare: Float = 0.1
     /// A voice nobody holds becomes a new person only with at least this many words. An estimate.
     public static let minimumWordsForNewPerson = 20
-    /// A voice nobody holds that is at least this similar (cosine of the centroids) to a voice someone holds is that
-    /// voice split by the diarization, not a new person. An estimate: on real Mac meetings distinct people scored up to
-    /// 0.59, the fragment the replay found 0.62.
-    public static let duplicateSimilarity: Float = 0.6
+    /// ReDimNet centroid similarity required to fold an otherwise unheld voice into a held one on the same track.
+    public static let duplicateSimilarity: Float = 0.65
+    /// Minimum clear support before a live label is folded into another label on the same inferred voice.
+    static let minimumDecisiveMergeWords = 12
+    static let decisiveMergeShare = 0.75
     public static let userName = "Me"
 
     public struct Result: Sendable, Equatable {
@@ -217,7 +218,20 @@ public enum SpeakerReassignment {
                     continue
                 }
                 let target = named.first ?? heaviest(owners, weights, cluster)!
-                for other in owners where other != target { merges.append(directory.merge(other, into: target)) }
+                var separate = [target]
+                for other in owners where other != target {
+                    let votes = prior[other] ?? [:]
+                    let support = votes[cluster, default: 0]
+                    let decisiveWords = votes.values.reduce(0, +)
+                    if support >= minimumDecisiveMergeWords, Double(support) >= decisiveMergeShare * Double(decisiveWords) {
+                        merges.append(directory.merge(other, into: target))
+                    } else {
+                        separate.append(other)
+                    }
+                }
+                if separate.count > 1 {
+                    shared[cluster] = separate
+                }
                 owner[cluster] = target
             }
         }
@@ -239,11 +253,11 @@ public enum SpeakerReassignment {
         // 6. Each word's person.
         var assigned: [PersonID?] = units.map { unit in
             guard let cluster = unit.cluster else { return unit.original }
-            if let person = owner[cluster] { return person }
             if let people = shared[cluster] {
                 if let original = unit.original, people.contains(original) { return original }
-                return heaviest(people, weights, cluster)
+                return owner[cluster] ?? heaviest(people, weights, cluster)
             }
+            if let person = owner[cluster] { return person }
             return unit.original
         }
 

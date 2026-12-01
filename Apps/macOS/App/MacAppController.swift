@@ -440,7 +440,11 @@ import OSLog
     /// never opens the microphone permission dialog by itself.
     func beginMeeting(automatically: Bool) {
         guard meetings.phase == .idle else { return }
-        switch permissions.mic {
+        var permission = permissions.mic
+        #if LEGATO_INTERNAL
+        if meetings.replaysFixtureAudio { permission = .granted }
+        #endif
+        switch permission {
         case .granted: meetings.start(dictationActive: dictation.isActive, automatically: automatically)
         case .undetermined:
             if !automatically { Task { await permissions.requestMicrophone() } }

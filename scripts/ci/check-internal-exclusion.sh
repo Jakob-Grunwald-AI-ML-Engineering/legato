@@ -48,6 +48,9 @@ if [ "$platform" = mac ]; then
   needles+=(LEGATO_MAC_ROOT LegatoMeetingsDropSonioxAfter LegatoMeetingsNoSonioxKey LegatoMeetingsNoClaudeKey)
   controls+=(LEGATO_MAC_ROOT LegatoMeetingsDropSonioxAfter LegatoMeetingsNoSonioxKey LegatoMeetingsNoClaudeKey)
   files+=(Debug/DebugBridge.swift Debug/MeetingsFaults.swift Debug/MeetingsFaults.swift Debug/MeetingsFaults.swift)
+  needles+=(meetings-speaker-fixture MeetingSpeakerFixture)
+  controls+=(meetings-speaker-fixture 'class MeetingSpeakerFixture')
+  files+=(Debug/MeetingSpeakerFixture.swift Debug/MeetingSpeakerFixture.swift)
 fi
 fail=0
 for ((i=0; i<${#needles[@]}; i++)); do

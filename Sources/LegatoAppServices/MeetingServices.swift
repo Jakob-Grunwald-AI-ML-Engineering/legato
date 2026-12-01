@@ -11,6 +11,7 @@ import LegatoMeetingSpeakers
 import LegatoRoom
 import LegatoSoniox
 import LegatoVocabulary
+import LegatoVoiceIdentity
 
 /// Why ``MeetingServices`` refused to do something.
 public enum MeetingServicesError: Error, Equatable, LocalizedError {
@@ -76,6 +77,7 @@ public final class MeetingServices {
     @ObservationIgnored private let personalPrompt: @Sendable () -> String
     @ObservationIgnored private let timing: SonioxMeetingEngine.Timing
     @ObservationIgnored private let speakerCleanup: (any MeetingSpeakerCleaning)?
+    @ObservationIgnored private let liveSpeakers: LiveMeetingSpeakers?
     @ObservationIgnored private var starting = false
     @ObservationIgnored private var chains: [UUID: Task<Void, Never>] = [:]
 
@@ -91,7 +93,7 @@ public final class MeetingServices {
         personalPrompt: @escaping @Sendable () -> String = { ComposerWritingSettings().personalPrompt },
         makeSocket: @escaping @Sendable () -> any SonioxSocket = { URLSessionSonioxSocket() },
         timing: SonioxMeetingEngine.Timing = SonioxMeetingEngine.Timing(),
-        speakerCleanup: (any MeetingSpeakerCleaning)? = nil
+        speakerCleanup: (any MeetingSpeakerCleaning)? = nil, liveSpeakers: LiveMeetingSpeakers? = nil
     ) {
         self.store = store
         self.settings = settings
@@ -102,10 +104,20 @@ public final class MeetingServices {
         self.makeSocket = makeSocket
         self.timing = timing
         self.speakerCleanup = speakerCleanup
+        self.liveSpeakers = liveSpeakers
     }
 
     /// The speaker check of the apps: pyannote segmentation and speaker embeddings on the device, and the user's voice profile.
     public static var onDeviceSpeakerCleanup: any MeetingSpeakerCleaning { MeetingSpeakerCleanup() }
+
+    /// Live matching is opt-in per app. It uses the installed model when available.
+    public static var onDeviceLiveSpeakers: LiveMeetingSpeakers {
+        // On 65 labeled two-second AMI excerpts the largest different-speaker score was 0.585.
+        // The extra margin between candidates is a conservative estimate.
+        LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { samples in
+            try await VoiceIdentityService.shared.embedding(samples: samples)
+        }
+    }
 
     private static let log = Logger(subsystem: "de.gruenwald.legato", category: "meetings")
 
@@ -144,7 +156,8 @@ public final class MeetingServices {
         var sources = [MeetingSource(stream: .mic, source: mic)]
         if let system { sources.append(MeetingSource(stream: .system, source: system)) }
         return MeetingSession(
-            meeting: meeting, sources: sources, engine: engine, store: store, sink: MeetingAudioWriter(folder: folder), clock: clock)
+            meeting: meeting, sources: sources, engine: engine, store: store, sink: MeetingAudioWriter(folder: folder),
+            clock: clock, liveSpeakers: liveSpeakers)
     }
 
     /// Starts a meeting and returns its live session.

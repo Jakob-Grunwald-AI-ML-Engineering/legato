@@ -15,6 +15,7 @@ for platform in iOS macOS; do
   printf '%s\n' 'enum SessionProbe' 'Session probe:' > "$work/sources/Apps/$platform/App/Internal/SessionProbe.swift"
 done
 printf '%s\n' LegatoDataRoot LegatoOfflineFixture > "$work/sources/Apps/macOS/App/MacAppController.swift"
+printf '%s\n' meetings-speaker-fixture 'class MeetingSpeakerFixture' > "$work/sources/Apps/macOS/App/Debug/MeetingSpeakerFixture.swift"
 printf '%s\n' MeetingFixtures offline-fixture meetings-real-microphone > "$work/sources/Apps/iOS/App/Debug/IOSMeetingFixture.swift"
 printf '%s\n' history-entry 'enum DebugHistory' > "$work/sources/Apps/iOS/App/Debug/DebugHistory.swift"
 printf '%s\n' clipboard-status clipboard-preserve clipboard-fixture clipboard-restore 'enum DebugClipboard' > "$work/sources/Apps/iOS/App/Debug/DebugClipboard.swift"
@@ -62,9 +63,11 @@ if ! "$BASH" "$scanner" mac "$work/clean app" "$work/sources" > "$work/output" 2
   cat "$work/output"; echo 'FAIL clean Mac bundle'; exit 1
 fi
 echo 'PASS clean Mac bundle'
-make_object "$work/mac-leak/Legato" 'LEGATO_MAC_ROOT'
-if "$BASH" "$scanner" mac "$work/mac-leak" "$work/sources" > "$work/output" 2>&1; then
-  echo 'FAIL Mac endpoint leak'; exit 1
-fi
-grep -Fq 'Release contains: LEGATO_MAC_ROOT' "$work/output"
-echo 'PASS Mac endpoint leak'
+for needle in LEGATO_MAC_ROOT meetings-speaker-fixture MeetingSpeakerFixture; do
+  make_object "$work/mac-leak/Legato" "$needle"
+  if "$BASH" "$scanner" mac "$work/mac-leak" "$work/sources" > "$work/output" 2>&1; then
+    echo "FAIL Mac endpoint leak $needle"; exit 1
+  fi
+  grep -Fq "Release contains: $needle" "$work/output"
+  echo "PASS Mac endpoint leak $needle"
+done

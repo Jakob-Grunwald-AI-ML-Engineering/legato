@@ -21,14 +21,14 @@ struct MeetingDiarizer {
         /// The most audio embedded per local speaker, seconds: bounds the run time.
         var embeddingSeconds: TimeInterval = 3
         var threshold: Float = SpeakerClustering.defaultThreshold
-        /// A voice with less solo speech than this joins the nearest larger voice, seconds. An estimate.
-        var minimumVoiceSeconds: TimeInterval = 8
-        /// A voice with less solo speech than this joins the nearest larger voice when their similarity reaches
-        /// ``minorVoiceSimilarity``: fragments of one voice, not a quiet participant. Estimates.
+        /// Smaller clusters first fold into the nearest larger voice. AMI replays favored keeping clusters
+        /// with as little as three seconds of solo speech eligible to remain separate.
+        var minimumVoiceSeconds: TimeInterval = 3
+        /// A short cluster folds into a larger one when the ReDimNet centroids are this close.
         var minorVoiceSeconds: TimeInterval = 60
-        var minorVoiceSimilarity: Float = 0.3
-        /// An embedding from little speech joins a voice only this similar; else it is placed like a too-short one. An estimate.
-        var weakSimilarity: Float = 0.3
+        var minorVoiceSimilarity: Float = 0.55
+        /// An embedding from little speech needs this much evidence before it can join a voice.
+        var weakSimilarity: Float = 0.40
         /// Around a too-short local speaker, how far the voices' speech is weighed, seconds.
         var neighbourhood: TimeInterval = 15
         /// The most embeddings clustered together (the rest join the nearest voice): bounds memory and time.

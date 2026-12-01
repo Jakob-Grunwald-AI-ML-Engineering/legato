@@ -161,6 +161,10 @@ final class TitlingClaude: LLMBackend {
         let rig = ServicesRig(speakerCleanup: FixedSpeakerCleanup(result: .success(SpeakerAnalysis(timeline: voices, user: 0))))
         defer { rig.cleanup() }
         let meeting = try await rig.saved(state: .processing)
+        try await rig.store.replaceSegments([
+            MeetingSegment(text: "I would like to give everyone a quick update on the schedule before we start.", start: 1, end: 3, speaker: "P1"),
+            MeetingSegment(text: "The next review is already on the calendar for the whole team.", start: 4, end: 6, speaker: "P2"),
+        ], for: meeting.id)
         await rig.services.process(meeting.id)
         let saved = try #require(try await rig.store.meeting(id: meeting.id))
         #expect(saved.state == .finished && saved.completedSteps.contains(.speakers))
