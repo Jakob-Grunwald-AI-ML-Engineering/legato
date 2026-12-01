@@ -770,7 +770,10 @@ def main() -> int:
             sim.ctl("terminate")
         except RuntimeError:
             pass  # not running
-        sim.ctl("launch", "-LegatoOfflineFixture", "YES", "-LegatoKeyboardHarness", "YES", timeout=90)
+        sim.ctl(
+            "launch", "-LegatoOfflineFixture", "YES", "-LegatoKeyboardHarness", "YES",
+            "-LegatoOfflineCleanupChunkMilliseconds", str(args.chunk_ms), timeout=90,
+        )
     # The stream cleaner is read when the keyboard session opens: set it before the keyboard comes up.
     sim.command("dictation-debug-stop-sends", "true", wait=20)
     sim.command("dictation-debug-stream", str(args.chunk_ms), wait=20)
