@@ -298,7 +298,7 @@ import LegatoKeyboardCore
             before: { [weak self] in self?.base ?? "" },
             clean: { [weak self] raw, start, before, earlier in
                 let clean = self?.cleanChunk, lineID = "\(self?.chunkOwner ?? "")-chunk-\(start)"
-                return { await clean?(lineID, raw, before, earlier) ?? nil }
+                return { _ in await clean?(lineID, raw, before, earlier) ?? nil }
             },
             cleaning: { [weak self] owner, _, mark in
                 guard let self, owner == self.chunkOwner else { return }

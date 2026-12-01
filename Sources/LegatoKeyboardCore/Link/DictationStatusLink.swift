@@ -16,7 +16,6 @@ public struct DictationStatus: Codable, Equatable, Sendable {
         }
     }
 
-    public var fieldCleanupOutcome: CleanupFieldOutcome?
     /// Acoustic/semantic activity belongs to this run; absent from older hosts.
     public var speechRunID: String?
     public var speechActivity: Bool?

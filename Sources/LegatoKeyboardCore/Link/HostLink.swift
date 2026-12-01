@@ -43,8 +43,9 @@ public final class HostLink {
         store.remove(forKey: LinkChannel.Key.applied)
         store.remove(forKey: LinkChannel.Key.refine)
         store.remove(forKey: LinkChannel.Key.refined)
-        // An earlier process's instruction (its strip, a read or an edit carrying field text) is stale too.
-        InstructionLink(store: store).clearAll()
+        // Older builds could leave field text in the retired instruction channel.
+        for key in ["link.read", "link.read.ack"] { store.remove(forKey: key) }
+        for key in store.keys(withPrefix: "link.instruction") { store.remove(forKey: key) }
         post(LinkChannel.Note.host)
         // So is a run it left open (a take held for the keyboard when iOS ended the app, #343): this process holds no run, and its
         // words are in History. A keyboard showing it lets it go (`KeyboardController.retireStagedTake`).

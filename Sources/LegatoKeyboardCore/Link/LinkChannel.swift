@@ -34,18 +34,6 @@ public enum LinkChannel {
         public static let dictationLiveAck = "link.dictation.live.ack"
         /// keyboard -> app: `[LiveDictationNote]`, internal builds' diagnostics (no note follows; the app polls).
         public static let dictationLiveNotes = "link.dictation.live.notes"
-        /// app -> keyboard: `InstructionStrip` (instruction mode's strip).
-        public static let instruction = "link.instruction"
-        /// keyboard -> app: one `InstructionIntent` per tap, `link.instruction.intent.<uuid>` (the app removes each once read).
-        public static let instructionIntentPrefix = "link.instruction.intent."
-        /// app -> keyboard: `FieldReadRequest` (the keyboard removes it once read).
-        public static let read = "link.read"
-        /// keyboard -> app: `FieldReadReply` (the app removes a finished one once read).
-        public static let readAck = "link.read.ack"
-        /// app -> keyboard: `ScopedEdit` (an instruction's result or its undo; the keyboard removes it once read).
-        public static let instructionEdit = "link.instruction.edit"
-        /// keyboard -> app: `ScopedEditAck`.
-        public static let instructionEditAck = "link.instruction.edit.ack"
     }
 
     /// Darwin notification names, one per key.
@@ -57,10 +45,6 @@ public enum LinkChannel {
         public static let presence = "\(RuntimeIdentity.current.notificationNamespace).link.presence"
         public static let choice = "\(RuntimeIdentity.current.notificationNamespace).link.choice"
         public static let dictationLive = "\(RuntimeIdentity.current.notificationNamespace).link.dictation.live"
-        public static let instruction = "\(RuntimeIdentity.current.notificationNamespace).link.instruction"
-        public static let instructionIntent = "\(RuntimeIdentity.current.notificationNamespace).link.instruction.intent"
-        public static let read = "\(RuntimeIdentity.current.notificationNamespace).link.read"
-        public static let instructionEdit = "\(RuntimeIdentity.current.notificationNamespace).link.instruction.edit"
     }
 
     /// The host refreshes `beatAt` this often, only while a run or a lease exists.
@@ -79,13 +63,4 @@ public enum LinkChannel {
     public static let requestMaxAge: TimeInterval = 10
     /// A choice record older than this is dropped unread (the app was away for a week).
     public static let choiceMaxAge: TimeInterval = 7 * 24 * 3600
-    /// How long the app waits for the keyboard's first answer to a field read (`reading` or the result).
-    public static let readAckTimeout: TimeInterval = 1.5
-    /// How long a field read that walks may take (a long field costs about 1.5 ms per character).
-    public static let readTimeout: TimeInterval = 15
-    /// How long the app waits for the keyboard to take an instruction's edit.
-    public static let editTimeout: TimeInterval = 4
-    /// How long the app waits for the ack of an edit the keyboard took: its ops land one confirmed op at a time
-    /// (`FieldQueue.budgetMs`, queued behind the user's input).
-    public static let editLandTimeout: TimeInterval = 30
 }

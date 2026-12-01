@@ -3,7 +3,6 @@ import LegatoCore
 import LegatoKeyboardCore
 import Observation
 import UIKit
-import os
 
 /// The keyboard's brain, shared by the extension and the DEBUG harness in the app: shows the link's
 /// state, turns the host's dictation text into edits of the document, reports what landed (`link.applied`),
@@ -49,10 +48,7 @@ final class KeyboardController {
     /// A line above the keys: the Full Access explainer, or the "tap again to open" fallback.
     private(set) var hint: String?
     /// Recovery guidance survives Safari's accessory-field keyboard disappearance/appearance and transient hints.
-    private(set) var liveRecoveryNotice: String? {
-        didSet { liveRecoveryNoticeAt = Date() }
-    }
-    @ObservationIgnored private var liveRecoveryNoticeAt = Date.distantPast
+    private(set) var liveRecoveryNotice: String?
     /// Up to three suggestions, best first; the word row shows them as "2 | 1 | 3" (``SuggestionSlots``).
     /// `SuggestionController` fills them.
     var suggestions: [String] = []
@@ -171,7 +167,9 @@ final class KeyboardController {
         link.observeHost { [weak self] in self?.hostDidChange() }
         link.observeDictationStatus { [weak self] in self?.dictationStatusArrived() }
         link.observeLiveDictation { [weak self] in self?.receiveLiveDictation() }
-        link.observeInstruction { [weak self] in self?.receiveInstruction() }
+        #if DEBUG || LEGATO_INTERNAL
+        link.observeFieldProbe { [weak self] in self?.receiveFieldProbe() }
+        #endif
     }
 
     /// Work the process must not be ended under (`KeyboardRecyclePolicy`): a take this keyboard is following, a field edit,
@@ -181,7 +179,7 @@ final class KeyboardController {
     /// run, which any keyboard shows again when it appears, one in a fresh process included
     /// (`LiveDictationSnapshot.isHeldForKeyboard`). A stopped take's preview is shown again only by this controller: owed.
     var holdsWork: Bool {
-        if !queue.isIdle || !editCompletions.isEmpty || activeInstructionID != nil || isFieldBusy || pendingRemoteStartID != nil
+        if !queue.isIdle || !editCompletions.isEmpty || isFieldBusy || pendingRemoteStartID != nil
             || cleanup.isActive || wordRow.isWriting { return true }
         guard let snapshot = liveSnapshot else { return false }
         let ownStaged = snapshot.staged == true && stagedTake.runID == snapshot.runID
@@ -622,7 +620,6 @@ final class KeyboardController {
     /// The host is sending audio somewhere (`dictation` or `agent`): the mic key stops it.
     var routeOpen: Bool { dictationPresentation.audioRoute != .idle }
     @ObservationIgnored private var statusPoll: Task<Void, Never>?
-    @ObservationIgnored private var seenFieldCleanupOutcome: CleanupFieldOutcome?
     private let statusLink = UserDefaultsLinkStore().map { DictationStatusLink(store: LinkStore($0)) }
     func sendDictationControl(_ action: DictationControl.Action) {
         guard fullAccess else { show("Allow Full Access to connect to Legato."); return }
@@ -637,17 +634,6 @@ final class KeyboardController {
         if let runID = value.speechRunID, let active = value.speechActivity {
             queue.setSpeaking(active, runID: runID)
             pump()
-        }
-        if let outcome = value.fieldCleanupOutcome, outcome != seenFieldCleanupOutcome {
-            seenFieldCleanupOutcome = outcome
-            if outcome.runID == liveSnapshot?.runID, document.documentID == liveDocumentID,
-               outcome.at >= liveRecoveryNoticeAt {
-                // A scoped field result supersedes the earlier transcript region's refusal.
-                // Never clear a different take's or a different field's recovery notice.
-                liveRecoveryNotice = outcome.status.notice
-                liveRecoveryDismissed = outcome.status.notice == nil
-                updateCleanup { $0.clear() }
-            }
         }
         if wasOpen, !routeOpen { noteStop() }
         syncRowTakeover()
@@ -681,7 +667,9 @@ final class KeyboardController {
                 self.pollDictationStatus()
                 self.receiveLiveDictation()
                 self.driveStaged()
-                self.receiveInstruction()
+                #if DEBUG || LEGATO_INTERNAL
+                self.receiveFieldProbe()
+                #endif
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }
@@ -736,7 +724,6 @@ final class KeyboardController {
             blockLiveRun(snapshot, reason: .hidden)
         }
         fieldOperationCancelled = true
-        if let id = activeInstructionID { link.cancelInstruction(id) }
         // Nothing is left on its way to a field the keyboard no longer sees: pending edits report as dropped.
         resetQueue(reason: "hidden")
         statusPoll?.cancel(); statusPoll = nil
@@ -744,7 +731,6 @@ final class KeyboardController {
         pendingRemoteStartID = nil
         stopTicker()
         isVisible = false
-        sessionSpan.broken()
         wordRow.interruptTyping()
         typing.disappeared()
         heartbeat?.cancel()
@@ -857,20 +843,12 @@ final class KeyboardController {
             queue.history.cursorMoved()
             wordRow.interruptTyping()
         }
-        // Text typed, pasted or moved past by anything but this keyboard (a hardware keyboard, a tap): the session text no
-        // longer ends at the cursor, and an instruction must read the field again rather than trust it.
-        if !sessionSpan.text.isEmpty, queue.isIdle,
-           !OwnEditEcho.isSame(expected: sessionSpan.text, reported: document.contextBefore) {
-            sessionSpan.broken()
-            trace?("session ended by a change outside the keyboard")
-        }
     }
 
     /// Bind before writing the first key: its UIKit echo belongs to this field too.
     private func bindSuggestionField() {
         let id = document.documentID
         if id != lastDocumentID {
-            sessionSpan.broken()
             typing.closeEmojiPanel()
             lastDocumentID = id
             queue.history.clear()
@@ -1091,14 +1069,10 @@ final class KeyboardController {
         endingDraft = true
         defer { endingDraft = false }
         fieldOperationCancelled = true
-        if let id = activeInstructionID { link.cancelInstruction(id) }
-        for instructionID in magicEditIDs.values { link.cancelInstruction(instructionID) }
         // Let the reset deliver each outstanding edit's drop and its committed recovery text.
         forgetLiveRun(reason: reason)
         resetQueue(reason: reason.rawValue)
         draftID = UUID().uuidString
-        fieldRead = nil
-        sessionSpan.broken()
         for input in directInput { enqueue(input) }
         trace?("field draft ended reason=\(reason.rawValue)")
     }
@@ -1194,14 +1168,6 @@ final class KeyboardController {
         journal.write(entry)
     }
 
-    private func markRead(_ id: String) {
-        syncQueueField()
-        queue.markRead(id)
-        var entry = EditJournal.Entry(t: Self.uptimeMs, kind: .read, field: queueDocumentID)
-        entry.id = id
-        journal.write(entry)
-    }
-
     private static var uptimeMs: Double { ProcessInfo.processInfo.systemUptime * 1000 }
 
     /// What keeps the queue from stepping, journaled when it changes: a take that types nothing is otherwise silent.
@@ -1227,7 +1193,7 @@ final class KeyboardController {
     private func pump(callback: Bool = false) {
         guard !pumping else { return }
         guard !isTornDown, isVisible, !isFieldBusy, !queue.ownsRead, document.documentID != nil, !document.isSecureTextEntry else {
-            noteHold(isTornDown ? "tornDown" : !isVisible ? "hidden" : isReadingField ? "reading" : isNudging ? "nudging"
+            noteHold(isTornDown ? "tornDown" : !isVisible ? "hidden" : isReadingField ? "reading"
                      : queue.ownsRead ? "ownsRead" : document.documentID == nil ? "noDocument" : "secure")
             return
         }
@@ -1273,7 +1239,6 @@ final class KeyboardController {
             queue.operationDispatched()
             lastStepAt = ContinuousClock.now
         }
-        if let open = queue.openRegion { sessionSpan.track(runID: open.runID, anchor: open.anchor, region: open.text) }
         startTickerIfNeeded()
         // A recovery request may replace the one a running task captured while homing.
         // Schedule from pending state as well as its one-shot event.
@@ -1329,10 +1294,6 @@ final class KeyboardController {
             case .confirmed(let waited):
                 if waited > 0 { liveStats.waits += 1 }
             case .resync(let kind):
-                if kind == .reseeded || kind == .cursorMoved {
-                    // The user moved on (or the host changed the field): the typed line stops where it is.
-                    sessionSpan.broken()
-                }
                 if kind == .reseeded { liveStats.drifts += 1; liveStats.lastDrift = kind.rawValue }
                 trace?("queue resync=\(kind.rawValue)")
                 if kind == .recoveryRequested { beginQueueRecovery() }
@@ -1374,7 +1335,6 @@ final class KeyboardController {
                 writeLiveAck(version: nil, complete: false)
             case .regionClosed(_, let cause):
                 liveStats.freezes += 1; liveStats.lastFreeze = cause.rawValue
-                if cause != .edit { sessionSpan.broken() }
                 trace?("live region closed cause=\(cause.rawValue)")
             }
         }
@@ -1400,7 +1360,6 @@ final class KeyboardController {
     }
 
     private func tick(elapsedMs: Double) {
-        cancelRevokedInstructionEdits()
         pump()
         if queue.isIdle { stopTicker() }
     }
@@ -2003,22 +1962,22 @@ final class KeyboardController {
         let clock = ContinuousClock(), start = clock.now, fieldID = document.documentID
         // Magic and mismatch recovery may both need the cursor. A failed waiter never releases the current owner's lease.
         while cursorReadID != nil || queue.paused || isFieldBusy {
-            guard !Task.isCancelled, !(activeInstructionID != nil && shouldCancelFieldOperation), !isTornDown, isVisible, document.documentID == fieldID,
+            guard !Task.isCancelled, !isTornDown, isVisible, document.documentID == fieldID,
                   clock.now - start < limit else { return nil }
             try? await Task.sleep(for: Self.tickInterval)
         }
-        guard !Task.isCancelled, !(activeInstructionID != nil && shouldCancelFieldOperation), !isTornDown, isVisible, document.documentID == fieldID else { return nil }
+        guard !Task.isCancelled, !isTornDown, isVisible, document.documentID == fieldID else { return nil }
         let id = UUID()
         cursorReadID = id
         queue.paused = true
         pump()
         while !queue.isHome, !isTornDown, isVisible, !Task.isCancelled,
-              !(activeInstructionID != nil && shouldCancelFieldOperation), document.documentID == fieldID, clock.now - start < limit {
+              document.documentID == fieldID, clock.now - start < limit {
             try? await Task.sleep(for: Self.tickInterval)
             pump()
         }
         guard cursorReadID == id, document.documentID == fieldID, !Task.isCancelled, isVisible,
-              !(activeInstructionID != nil && shouldCancelFieldOperation), queue.acquireRead() else {
+              queue.acquireRead() else {
             resumeQueue(id)
             trace?("queue pause timed out or cancelled")
             return nil
@@ -2028,37 +1987,6 @@ final class KeyboardController {
 
     /// Before a read for an instruction: the keyboard's own writes on their way (a cleanup landing) go in first, so the
     /// read shows them (bounded; the edit is placed through anything later, `FieldQueue.markRead`).
-    private func landOwnWork(limit: Duration = .seconds(3)) async {
-        let clock = ContinuousClock(), start = clock.now, fieldID = document.documentID
-        pump()
-        while queue.hasOwnWork, !isTornDown, isVisible, !Task.isCancelled,
-              !shouldCancelFieldOperation, document.documentID == fieldID, clock.now - start < limit {
-            try? await Task.sleep(for: Self.tickInterval)
-            pump()
-        }
-        if queue.hasOwnWork { trace?("own work before read timed out") }
-    }
-
-    /// Live snapshots and field reads arrive on separate notifications. A final revision may
-    /// arrive while homing yields, so never keep its writer paused behind the reader's lease.
-    private func pauseQueueAfterOwnWork(limit: Duration = .seconds(3)) async -> UUID? {
-        let start = ContinuousClock.now, fieldID = document.documentID
-        while ContinuousClock.now - start < limit {
-            receiveLiveDictation()
-            guard !Task.isCancelled, !shouldCancelFieldOperation, isVisible, !isTornDown,
-                  document.documentID == fieldID, !queue.hasUnverifiedInput else { return nil }
-            await landOwnWork(limit: max(.zero, limit - (ContinuousClock.now - start)))
-            guard !queue.hasOwnWork, !Task.isCancelled, !shouldCancelFieldOperation,
-                  document.documentID == fieldID, !queue.hasUnverifiedInput else { return nil }
-            let remaining = max(.zero, limit - (ContinuousClock.now - start))
-            guard let lease = await pauseQueue(limit: min(remaining, .milliseconds(FieldEditCoordinator.inputResponseTargetMs))) else { return nil }
-            receiveLiveDictation()
-            if !queue.hasOwnWork { return lease }
-            resumeQueue(lease)
-        }
-        return nil
-    }
-
     private func resumeQueue(_ id: UUID) {
         guard cursorReadID == id else { return }
         cursorReadID = nil
@@ -2204,20 +2132,13 @@ final class KeyboardController {
         }
     }
 
-    // MARK: Field reads and edits for the app's instructions
+    // MARK: Cursor reads and recovery
 
-    /// The keyboard walks the field for an instruction: the cursor moves visibly. A key cancels the walk; it lands
-    /// once the walk put the cursor back.
+    /// A cursor read (queue recovery or a development probe) temporarily owns the host cursor.
     private(set) var isReadingField = false
-    /// The queue is paused and something else moves the cursor (a walk, the read's nudge): no reaction to change notes.
-    private var isFieldBusy: Bool { isReadingField || isNudging || blankProbeLease != nil }
-    @ObservationIgnored private var activeInstructionID: String?
+    private var isFieldBusy: Bool { isReadingField || blankProbeLease != nil }
     @ObservationIgnored private var fieldOperationCancelled = false
-    private var shouldCancelFieldOperation: Bool {
-        fieldOperationCancelled || draftEvidence.isPending || (activeInstructionID.map { link.instructionCancelled($0) } ?? false)
-    }
-    private func completeFieldOperation() { activeInstructionID = nil }
-    @ObservationIgnored private var isNudging = false
+
     /// The field (document) that shows each paragraph break as "\n\n" but counts it as one unit (`FieldReader`).
     @ObservationIgnored private var collapsingField: String?
 
@@ -2235,94 +2156,25 @@ final class KeyboardController {
         if let characters = read.movesByCharacters { if characters { charactersField = field } else if charactersField == field { charactersField = nil } }
     }
 
-    /// The host's window as instructions count it: one line break per paragraph break in a `<p>` field.
+    /// The host's window for queue recovery: one line break per paragraph break in a `<p>` field.
     private func shown(_ window: String) -> String {
         collapsingField != nil && collapsingField == document.documentID ? FieldReader.collapsed(window) : window
     }
 
-    /// Makes the host report the field as it is now, before a read (the queue is paused). Safari keeps the context it
-    /// last reported to the keyboard when text comes in another way (a hardware keyboard, a paste): the windows then
-    /// show text that is no longer there. A move of one character and back makes it report afresh; each move is given
-    /// the settle gap (the proxy shows a move before the host applied it). Not with a selection (a move would collapse it).
-    @discardableResult private func refreshContext() async -> Bool {
-        guard queue.ownsRead, isVisible, !isTornDown, !queue.hasUnverifiedInput,
-              !shouldCancelFieldOperation, !Task.isCancelled else { return false }
-        guard document.selectedText?.isEmpty != false else { return true }
-        let id = document.documentID
-        let origin = (before: shown(document.contextBefore), after: shown(document.contextAfter))
-        guard id != nil else { return false }
-        // An empty report offers no safe position to probe. In particular, never perform a blind back/forward pair.
-        guard let character = origin.before.last ?? origin.after.first else { return true }
-        isNudging = true
-        defer { isNudging = false }
-        let backward = !origin.before.isEmpty
-        let units = charactersField == id ? 1 : String(character).utf16.count
-        let step = backward ? -units : units
-        let moved = (before: backward ? String(origin.before.dropLast()) : origin.before + String(character),
-                     after: backward ? String(character) + origin.after : String(origin.after.dropFirst()))
-        func settle() async { await Task.detached { try? await Task.sleep(for: .milliseconds(FieldReader.walkSettleMs)) }.value }
-        func shows(_ window: (before: String, after: String)) -> Bool {
-            FieldMatch.confirms(expectedBefore: window.before, expectedAfter: window.after,
-                                reportedBefore: shown(document.contextBefore), reportedAfter: shown(document.contextAfter))
-        }
-        dispatch(.move(step), reading: true)
-        var landed = false
-        for _ in 0..<6 {
-            await settle()
-            guard isVisible, !isTornDown, document.documentID == id else { return false }
-            if shows(moved) { landed = true; break }
-        }
-        guard landed else { return false }
-        dispatch(.move(-step), reading: true)
-        for _ in 0..<6 {
-            await settle()
-            guard isVisible, !isTornDown, document.documentID == id else { return false }
-            if shows(origin) { return true }
-        }
-        return false
-    }
-    /// The text Legato typed in this appearance that still ends at the cursor: the instruction scope `session`.
-    @ObservationIgnored private var sessionSpan = SessionSpan()
-    /// What the last read showed for an instruction, so `read_more` continues from it.
-    @ObservationIgnored private var fieldRead: (instructionID: String, documentID: String?, reply: FieldReadReply)?
-    @ObservationIgnored private var serving = false
-
-    /// The app's notes and the poll: a read to serve, an edit to land.
-    private func receiveInstruction() {
-        guard !isTornDown else { return }
-        guard isVisible, !serving, !draftEvidence.isPending else { return }
-        #if DEBUG || LEGATO_INTERNAL
-        if let request = link.takeFieldProbe() {
-            serving = true
-            Task { [weak self] in
-                await self?.serveFieldProbe(request)
-                self?.serving = false
-                self?.receiveInstruction()
-            }
-            return
-        }
-        // The explicit development lease suspends every normal reader and writer.
-        if probeLease != nil { return }
-        #endif
-        // One at a time: a read never walks while an edit's ops are still landing, and the other way round.
-        if let request = link.takeReadRequest() {
-            serving = true
-            Task { [weak self] in
-                await self?.serveRead(request)
-                self?.serving = false
-                self?.receiveInstruction()
-            }
-        } else if let edit = link.takeInstructionEdit() {
-            serving = true
-            Task { [weak self] in
-                await self?.landInstructionEdit(edit)
-                self?.serving = false
-                self?.receiveInstruction()
-            }
-        }
-    }
-
     #if DEBUG || LEGATO_INTERNAL
+    @ObservationIgnored private var servingFieldProbe = false
+
+    private func receiveFieldProbe() {
+        guard isVisible, !isTornDown, !servingFieldProbe, !draftEvidence.isPending,
+              let request = link.takeFieldProbe() else { return }
+        servingFieldProbe = true
+        Task { [weak self] in
+            await self?.serveFieldProbe(request)
+            self?.servingFieldProbe = false
+            self?.receiveFieldProbe()
+        }
+    }
+
     @ObservationIgnored private var probeLease: UUID?
     @ObservationIgnored private var probeSessionID: String?
     @ObservationIgnored private var probeFieldID: String?
@@ -2369,7 +2221,6 @@ final class KeyboardController {
         forgetLiveRun(reason: .probeEnded)
         resetQueue(reason: "probe-ended")
         queue.observe(currentReport, callback: .selection)
-        sessionSpan.broken(); fieldRead = nil
         if isVisible { documentDidChange() }
     }
 
@@ -2467,249 +2318,15 @@ final class KeyboardController {
     }
     #endif
 
-    /// Reads the field for the app (`link.read`). The context comes from what is known without moving the cursor (the
-    /// windows around it, the session's text) and walks up only when no session text exists and the field shows more.
-    /// `toCap` walks up and then down (below the cursor only the host's window is known until then), to the cap in all.
-    private func serveRead(_ request: FieldReadRequest) async {
-        activeInstructionID = request.instructionID; fieldOperationCancelled = false
-        defer { completeFieldOperation() }
-        guard Date().timeIntervalSince(request.at) <= LinkChannel.requestMaxAge, let documentID = document.documentID, !document.isSecureTextEntry else {
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .failed, error: "No text field to read."))
-        }
-        guard !queue.hasUnverifiedInput else {
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .failed,
-                error: "This app did not confirm the cursor or text context. Nothing was moved or edited."))
-        }
-        // The keyboard's own writes on their way land first; then the queue lands the op in flight and brings the caret
-        // home, and the read has the cursor to itself until it ends. That can take longer than the app waits for a first
-        // answer: it hears that the read is under way.
-        if !queue.isHome || queue.hasOwnWork { link.writeReadReply(FieldReadReply(id: request.id, state: .reading)) }
-        let needsOwnWork = request.kind == .context || request.kind == .contextInPlace || request.kind == .cleanup
-        let lease = needsOwnWork ? await pauseQueueAfterOwnWork() : await pauseQueue()
-        guard let readLease = lease else {
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .failed, error: "The field is busy. Try again in a moment."))
-        }
-        defer { resumeQueue(readLease) }
-        if request.kind == .cleanup {
-            // The queue owns the known document and all pending words. Never walk or nudge a
-            // host during automatic cleanup; a busy/unconfirmed field stays as typed.
-            guard !queue.hasOwnWork, queue.seeded, queue.isHome,
-                  FieldMatch.confirms(expectedBefore: queue.expectedBefore, expectedAfter: queue.expectedAfter,
-                                      reportedBefore: shown(document.contextBefore), reportedAfter: shown(document.contextAfter)),
-                  document.selectedText?.isEmpty != false else {
-                return link.writeReadReply(FieldReadReply(id: request.id, state: .failed, error: "The field is not ready for cleanup."))
-            }
-            markRead(request.instructionID)
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .done,
-                above: queue.expectedBefore, below: queue.expectedAfter, documentID: documentID, draftID: draftID))
-        }
-        guard await refreshContext() else {
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .failed,
-                error: "This app did not confirm the cursor position. Nothing was edited."))
-        }
-        guard document.documentID == documentID else {
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .failed, error: "No text field to read."))
-        }
-        guard !link.instructionCancelled(request.instructionID) else {
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .failed, error: "This instruction was cancelled."))
-        }
-        // The edit that comes back finds its scope through the changes made from now on (`FieldQueue.markRead`).
-        if request.kind == .context || request.kind == .contextInPlace { markRead(request.instructionID) }
-        let before = shown(document.contextBefore), after = shown(document.contextAfter)
-        let selection = document.selectedText.flatMap { $0.isEmpty ? nil : $0 }
-        #if DEBUG
-        WindowProbe.log("read kind=\(request.kind.rawValue) selected=\(WindowProbe.show(document.selectedText)) before=\(WindowProbe.show(before)) after=\(WindowProbe.show(after))")
-        #endif
-        // Below the cursor: the host's window, unverified (whether the field ends there is known only after a walk down).
-        let below = String(after.prefix(FieldReader.defaultCap))
-        var reply = FieldReadReply(id: request.id, state: .done, below: below, selection: selection,
-                                   stopBelow: after.isEmpty ? .start : .unread, moreBelow: !after.isEmpty, documentID: documentID)
-        switch request.kind {
-        case .cleanup: return // handled from the confirmed queue snapshot above
-        case .context, .contextInPlace:
-            if selection != nil {
-                // A walk would collapse the selection: only the windows around it, and only the selection is edited.
-                reply.above = before; reply.stop = .unread; reply.moreAbove = !before.isEmpty
-            } else if !sessionSpan.text.isEmpty, OwnEditEcho.isSame(expected: sessionSpan.text, reported: before) {
-                let session = sessionSpan.text
-                reply.above = before.count > session.count ? before : session
-                reply.sessionLength = session.count
-                let atStart = sessionSpan.startsField && reply.above == session
-                reply.stop = atStart ? .start : .unread; reply.moreAbove = !atStart
-            } else if before.isEmpty {
-                reply.stop = .start
-            } else if request.kind == .contextInPlace {
-                // No walk: a selection the host does not report would be lost. Only the window, trusted from its start.
-                reply.above = String(FieldReader.trusted(before: before)); reply.stop = .unread; reply.moreAbove = true
-            } else {
-                guard let read = await walk(request, run: { reader, proxy in await reader.readUp(proxy, known: "", limit: .cap) }) else { return }
-                reply.above = read.text; reply.stop = read.stop; reply.moreAbove = read.moreRemains
-            }
-        case .more, .toCap:
-            guard let last = fieldRead, last.instructionID == request.instructionID, last.documentID == documentID else {
-                return link.writeReadReply(FieldReadReply(id: request.id, state: .failed, error: "The text changed while it was read."))
-            }
-            reply = last.reply; reply.id = request.id
-            guard selection == nil else { return link.writeReadReply(reply) }
-            // A stop that is not the cap's or a block's ends the text the user is working on: nothing more there to read.
-            let openAbove = reply.moreAbove && [.unread, .block].contains(reply.stop)
-            let openBelow = request.kind == .toCap && reply.moreBelow && [.unread, .block].contains(reply.stopBelow ?? .unread)
-            if openAbove {
-                let known = reply.above
-                guard let read = await walk(request, run: { reader, proxy in
-                    await reader.readUp(proxy, known: known, limit: request.kind == .more ? .block : .cap)
-                }) else { return }
-                reply.above = read.text; reply.stop = read.stop; reply.moreAbove = read.moreRemains
-            }
-            let room = FieldReader.defaultCap - reply.above.count
-            if openBelow, room > reply.below.count {
-                let known = reply.below
-                guard let read = await walk(request, run: { reader, proxy in await reader.readDown(proxy, known: known, room: room) }) else { return }
-                reply.below = read.text; reply.stopBelow = read.stop; reply.moreBelow = read.moreRemains
-            }
-        }
-        guard !link.instructionCancelled(request.instructionID), document.documentID == documentID else {
-            return link.writeReadReply(FieldReadReply(id: request.id, state: .failed, error: "This instruction was cancelled or the field changed."))
-        }
-        fieldRead = (request.instructionID, documentID, reply)
-        trace?("instruction read kind=\(request.kind.rawValue) above=\(reply.above.count) stop=\(reply.stop.rawValue) below=\(reply.below.count) stopBelow=\(reply.stopBelow?.rawValue ?? "unread") session=\(reply.sessionLength)")
-        link.writeReadReply(reply)
-    }
-
-    /// The self-verifying walk (`FieldReader`), with the strip's "reading" state; a failure is answered (no partial text).
-    private func walk(_ request: FieldReadRequest,
-                      run: (FieldReader, any FieldWindowProxy) async -> Result<FieldReader.Result, FieldReader.Failure>) async -> FieldReader.Result? {
-        link.writeReadReply(FieldReadReply(id: request.id, state: .reading))
-        isReadingField = true
-        syncRowTakeover()
-        let started = Date()
-        #if DEBUG
-        let windows: any FieldWindowProxy = WindowProbe.enabled ? WindowProbe(DocumentWindows(document, cancelled: { [weak self] in self?.shouldCancelFieldOperation == true }, canMove: { [weak self] in self?.isVisible == true && self?.isTornDown == false && self?.queue.ownsRead == true }, move: { [weak self] units in self?.dispatch(.move(units), reading: true) })) : DocumentWindows(document, cancelled: { [weak self] in self?.shouldCancelFieldOperation == true }, canMove: { [weak self] in self?.isVisible == true && self?.isTornDown == false && self?.queue.ownsRead == true }, move: { [weak self] units in self?.dispatch(.move(units), reading: true) })
-        #else
-        let windows: any FieldWindowProxy = DocumentWindows(document, cancelled: { [weak self] in self?.shouldCancelFieldOperation == true }, canMove: { [weak self] in self?.isVisible == true && self?.isTornDown == false && self?.queue.ownsRead == true }, move: { [weak self] units in self?.dispatch(.move(units), reading: true) })
-        #endif
-        let field = document.documentID
-        let result = await run(reader(for: field), windows)
-        if case .success(let read) = result { learn(read, field: field) }
-        isReadingField = false
-        // The cursor is back where it was: the keyboard catches up with the field once.
-        documentDidChange()
-        syncRowTakeover()
-        switch result {
-        case .success(let read):
-            trace?("instruction walk ok added=\(read.added) steps=\(read.steps) rereads=\(read.rereads) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
-            return read
-        case .failure(let failure):
-            trace?("instruction walk failed reason=\(String(describing: failure)) ms=\(Int(Date().timeIntervalSince(started) * 1000))")
-            var reply = FieldReadReply(id: request.id, state: .failed, error: failure.message)
-            reply.lasting = failure.isLasting
-            link.writeReadReply(reply)
-            return nil
-        }
-    }
-
-    /// Lands an instruction's result (or its undo) through the queue as minimal character edits of exactly the scope,
-    /// wherever that text is now (the user may have typed or moved meanwhile; the queue finds it again). Text that is
-    /// gone or changed is not edited: the ack says why, and the app keeps the original and the rewrite in History.
-    private func landInstructionEdit(_ edit: ScopedEdit) async {
-        activeInstructionID = edit.instructionID; fieldOperationCancelled = false
-        defer { completeFieldOperation() }
-        guard let documentID = document.documentID, edit.documentID == nil || edit.documentID == documentID, !document.isSecureTextEntry else {
-            return link.writeInstructionEditAck(ScopedEditAck(id: edit.id, applied: false, reason: "The text field changed, so nothing was edited."))
-        }
-        observeDraftBoundary()
-        guard !queue.hasUnverifiedInput else {
-            return link.writeInstructionEditAck(ScopedEditAck(id: edit.id, applied: false,
-                reason: "This app did not confirm the cursor or text context. Nothing was moved or edited."))
-        }
-        guard edit.draftID == nil || edit.draftID == draftID else {
-            return link.writeInstructionEditAck(ScopedEditAck(id: edit.id, applied: false, reason: "The draft was sent or cleared, so nothing was edited."))
-        }
-        guard !link.instructionCancelled(edit.instructionID) else {
-            return link.writeInstructionEditAck(ScopedEditAck(id: edit.id, applied: false, reason: "The instruction was cancelled before editing."))
-        }
-        let queued = FieldQueue.Edit(id: edit.id, kind: .magic, before: edit.before, after: edit.after, selected: edit.selected,
-                                     target: edit.target, cursorAtEnd: edit.cursorAtEnd, readID: edit.instructionID,
-                                     requiresShadowRead: edit.requiresShadowRead)
-        let started = Date()
-        let outcome: FieldQueue.Event? = await withCheckedContinuation { continuation in
-            magicEditIDs[edit.id] = edit.instructionID
-            enqueue(queued, completion: { continuation.resume(returning: $0) })
-            pump()
-            // A queue that never answers (the keyboard went away mid-edit answers with a drop) is bounded by the
-            // app's own wait; a later answer is ignored.
-        }
-        magicEditIDs[edit.id] = nil
-        queue.forgetRead(edit.instructionID)
-        let ms = Int(Date().timeIntervalSince(started) * 1000)
-        typing.hostEdited()
-        fieldRead = nil
-        switch outcome {
-        case .applied(_, let cursor, let text)?:
-            let newBefore = String(decoding: Array(text.result.utf16.prefix(cursor)), as: UTF16.self)
-            if edit.selected == nil { sessionSpan.edited(before: edit.before, newBefore: newBefore) } else { sessionSpan.broken() }
-            var forward = queued
-            forward.readID = nil
-            forward.requiresShadowRead = nil
-            forward.target = text.result
-            if edit.selected != nil {
-                forward.before = edit.scopeText; forward.after = ""; forward.selected = nil
-            }
-            let inverse = FieldQueue.Edit(kind: .undo, before: newBefore,
-                after: String(decoding: Array(text.result.utf16.dropFirst(cursor)), as: UTF16.self),
-                target: text.original, cursorAtEnd: false)
-            queue.history.recordScoped(forward: forward, inverse: inverse)
-            syncHistory()
-
-            trace?("instruction edit applied ms=\(ms) chars=\(edit.scopeText.count)->\(edit.target.count)")
-            link.writeInstructionEditAck(ScopedEditAck(id: edit.id, applied: true, cursor: cursor, confirmedText: text.result))
-        case .dropped(let drop)?:
-            sessionSpan.broken()
-            trace?("instruction edit dropped reason=\(drop.reason.rawValue) ms=\(ms)")
-            let unplaceable: Bool? = drop.reason == .unplaceable ? true : nil
-            let reason = switch drop.reason {
-            case .changed, .userEdited: "The text changed, so the edit was not made. The original and rewrite are available in History."
-            case .selectionChanged: "The selection changed, so nothing was edited."
-            case .unplaceable: "The text could not be found again, so the edit was not made. The original and rewrite are available in History."
-            case .reset: "The text field went away. The original and rewrite are available in History. Check the text."
-            }
-            // Preserve both the observed partial and the resolved cleanup target for recovery.
-            let partial = drop.partial == edit.scopeText ? nil : drop.partial
-            let recoveryTarget = drop.shadowCommitted ? drop.text : nil
-            link.writeInstructionEditAck(ScopedEditAck(id: edit.id, applied: false, reason: reason, partial: partial,
-                                                       stopped: partial != nil || recoveryTarget != nil ? true : nil,
-                                                       unplaceable: unplaceable, recoveryTarget: recoveryTarget))
-        default:
-            link.writeInstructionEditAck(ScopedEditAck(id: edit.id, applied: false, reason: "The instruction was cancelled. The original and rewrite are available in History."))
-        }
-        documentDidChange()
-    }
-
-    /// Instruction edits on their way, by edit id (their instruction ids): a cancelled instruction's edit leaves the queue.
-    @ObservationIgnored private var magicEditIDs: [String: String] = [:]
-
-    private func cancelRevokedInstructionEdits() {
-        for (editID, instructionID) in magicEditIDs where link.instructionCancelled(instructionID) {
-            magicEditIDs[editID] = nil
-            queue.cancelEdit(editID)
-            handle(queue.drainEvents())
-            if let completion = editCompletions.removeValue(forKey: editID) {
-                completion(nil)
-            }
-        }
-    }
-
     // MARK: Cursor control
 
-    /// A key, a pan or a word-row tap while a walk reads the field: the walk stops (and puts the cursor back), the
-    /// instruction is cancelled, and the input lands after it. Nothing waits for more than that.
+    /// User input takes priority over a cursor read.
     private func userPreemptsFieldRead() {
         #if DEBUG || LEGATO_INTERNAL
         endFieldProbe()
         #endif
-        guard isReadingField || isNudging || cursorReadID != nil else { return }
+        guard isReadingField || cursorReadID != nil else { return }
         fieldOperationCancelled = true
-        if let id = activeInstructionID { link.cancelInstruction(id) }
     }
 
     func cursorPanBegan() {
@@ -3076,57 +2693,7 @@ final class KeyboardController {
     }
 }
 
-/// The field's windows for `FieldReader`, over the keyboard's document.
-#if DEBUG
-/// Debug: logs every window the walk reads and every move (`defaults write <keyboard bundle> LegatoWindowProbe -bool YES`;
-/// synthetic text only, on a simulator).
-@MainActor private final class WindowProbe: FieldWindowProxy {
-    static var enabled: Bool { UserDefaults.standard.bool(forKey: "LegatoWindowProbe") }
-    private static let logger = Logger(subsystem: "de.gruenwald.legato", category: "probe")
-    static func log(_ message: String) { guard enabled else { return }; logger.debug("\(message, privacy: .public)") }
-    static func show(_ text: String?) -> String {
-        guard let text else { return "nil" }
-        let escaped = text.unicodeScalars.map { s -> String in
-            switch s { case "\n": "<NL>"; case "\u{2029}": "<PS>"; case "\u{2028}": "<LS>"; case "\u{FFFC}": "<OBJ>"; case "\u{A0}": "<NBSP>"
-            default: s.value < 32 ? String(format: "<%02X>", s.value) : String(s) }
-        }.joined()
-        return "\(text.utf16.count)|\(escaped)|"
-    }
-    private let base: any FieldWindowProxy
-    init(_ base: any FieldWindowProxy) { self.base = base }
-    var windowBefore: String { let w = base.windowBefore; Self.log("  before=\(Self.show(w))"); return w }
-    var windowAfter: String { let w = base.windowAfter; Self.log("  after=\(Self.show(w))"); return w }
-    var isCancelled: Bool { base.isCancelled }
-    func move(by units: Int) { Self.log("  move \(units)"); base.move(by: units) }
-    func pause(milliseconds: Int) async { await base.pause(milliseconds: milliseconds) }
-}
-#endif
-
-/// The field's windows as instructions count them (`KeyboardController.shown`).
-@MainActor private final class ShownWindows: FieldWindowProxy {
-    private let document: any TextDocument
-    private let documentID: String?
-    private let shown: (String) -> String
-    private let cancelled: () -> Bool
-    private let canMove: () -> Bool
-    private let dispatchMove: (Int) -> Void
-    var isCancelled: Bool { cancelled() }
-    init(_ document: any TextDocument, shown: @escaping (String) -> String, cancelled: @escaping () -> Bool, canMove: @escaping () -> Bool, move: @escaping (Int) -> Void) {
-        self.document = document; self.documentID = document.documentID; self.shown = shown
-        self.cancelled = cancelled; self.canMove = canMove; self.dispatchMove = move
-    }
-    var windowBefore: String { document.documentID == documentID ? shown(document.contextBefore) : "" }
-    var windowAfter: String { document.documentID == documentID ? shown(document.contextAfter) : "" }
-    func move(by units: Int) {
-        guard canMove(), document.documentID == documentID else { return }
-        dispatchMove(units)
-    }
-    func pause(milliseconds: Int) async {
-        // Restoration still needs real host turns when the requesting task was cancelled.
-        await Task.detached { try? await Task.sleep(for: .milliseconds(max(milliseconds, FieldReader.walkSettleMs))) }.value
-    }
-}
-
+/// The field's windows for FieldReader, over the keyboard's document.
 @MainActor private final class DocumentWindows: FieldWindowProxy {
     private let document: any TextDocument
     private let documentID: String?

@@ -26,7 +26,9 @@ import LegatoKeyboardCore
         var before: @MainActor () -> String
         /// One cleanup of `raw` (the raw words from run word `start`) after `before`, with `earlier` (the unit's frozen
         /// sentences) as context: prepared when the pass starts, awaited in its task. Nil: no result (the host is gone).
-        var clean: @MainActor (_ raw: String, _ start: Int, _ before: String, _ earlier: [String]) -> @MainActor () async -> DictationCleanedLine?
+        var clean: @MainActor (_ raw: String, _ start: Int, _ before: String, _ earlier: [String]) -> @MainActor (SentenceCleanupProgress?) async -> DictationCleanedLine?
+        /// Optional display of the running pass, independent of the text that lands and can be sent.
+        var progress: (@MainActor (_ owner: String, _ start: Int, _ progress: LiveDictationRun.CleanupProgress) -> Void)? = nil
         /// The open unit starting at `start` of `owner` shimmers `mark` (nil: nothing is being cleaned).
         var cleaning: @MainActor (_ owner: String, _ start: Int, _ mark: LiveDictationRun.Cleaning?) -> Void
         /// A pass landed and shows: the open unit starting at `start` shows `shown.text` in place of its raw words up to
@@ -42,7 +44,7 @@ import LegatoKeyboardCore
     private struct State {
         let owner: String
         var unit: LiveChunking.Unit
-        var running: (start: Int, end: Int, task: Task<LiveChunking.Pass?, Never>)?
+        var running: (id: UUID, start: Int, end: Int, task: Task<LiveChunking.Pass?, Never>)?
         var again = false
     }
     private var state: State?
@@ -126,22 +128,35 @@ import LegatoKeyboardCore
         // The same continuous context as a line: the text before the unit, then its frozen sentences.
         let before = [host.before(), next.unit.frozenText].filter { !$0.isEmpty }.joined(separator: " ")
         let clean = host.clean(raw, windowStart, before, next.unit.frozen.map(\.text))
+        let id = UUID()
+        let preview: SentenceCleanupProgress? = if host.progress != nil {
+            { [weak self, source = CleanupPreviewSource(raw), frozen = next.unit.frozenText] update in
+                guard let update, let progress = source.render(update, frozen: frozen, precedingWords: windowStart - open.start) else { return }
+                await self?.showProgress(progress, id: id, owner: owner, open: open)
+            }
+        } else { nil }
         let task = Task { [weak self] () -> LiveChunking.Pass? in
             let started = ContinuousClock.now
-            guard let line = await clean() else { return nil }
+            guard let line = await clean(preview) else { return nil }
             var pass = LiveChunking.pass(start: windowStart, raw: raw, cleaned: line.text)
             pass.cleaned = line.status == .cleaned
             self?.log("live2.chunk.pass", owner, ["words": end - windowStart, "sentences": pass.sentences.count, "landed": pass.cleaned,
                                                   "reason": line.reason ?? "", "ms": Self.milliseconds(since: started)])
             return pass
         }
-        next.running = (windowStart, end, task)
+        next.running = (id, windowStart, end, task)
         // The words in the pass shimmer (not the frozen sentences, not words said after it) until it lands.
         host.cleaning(owner, open.start, .init(skip: Self.wordCount(next.unit.frozenText), end: end))
         Task { [weak self] in
             let pass = await task.value
             self?.landed(pass, owner: owner, task: task)
         }
+    }
+
+    private func showProgress(_ progress: LiveDictationRun.CleanupProgress, id: UUID, owner: String, open: Open) {
+        guard state?.running?.id == id, host.blocked() == nil, host.holdsLanding() == nil,
+              let current = host.current(), current.owner == owner, current.open?.start == open.start else { return }
+        host.progress?(owner, open.start, progress)
     }
 
     /// A pass landed: the sentences it settled (`LiveChunking.settled`, against the pass before) are frozen, and the host shows
@@ -195,7 +210,7 @@ import LegatoKeyboardCore
         let raw = LiveChunking.words(from: frozenEnd - start, of: unit)
         let context = [before, current.unit.frozenText].filter { !$0.isEmpty }.joined(separator: " ")
         let started = ContinuousClock.now
-        guard let line = await host.clean(raw, frozenEnd, context, current.unit.frozen.map(\.text))() else { return nil }
+        guard let line = await host.clean(raw, frozenEnd, context, current.unit.frozen.map(\.text))(nil) else { return nil }
         log("live2.chunk.rest", owner, ["words": end - frozenEnd, "landed": line.status == .cleaned, "ms": Self.milliseconds(since: started)])
         guard line.status == .cleaned else { return nil }
         return LiveSegment.joined([current.unit.frozenText, line.text])

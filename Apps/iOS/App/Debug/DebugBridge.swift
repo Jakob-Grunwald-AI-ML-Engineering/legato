@@ -106,6 +106,11 @@ import UIKit
             AppGroup.defaults.set(send.rawValue, forKey: DictationSendSetting.liveSendKey)
             return AppController.shared.dictation.takeState
         }
+        harness.register("dictation-debug-stop-sends") { command in
+            guard command.args.count == 1, let enabled = Bool(command.args[0]) else { throw Usage.invalid }
+            AppGroup.defaults.set(enabled, forKey: DictationSendSetting.pauseSendsKey)
+            return ["enabled": enabled]
+        }
         // The preview's tap, as the keyboard sends it: a staged take sends its words so far (no keyboard needed).
         harness.register("dictation-debug-send") { _ in
             await AppController.shared.keyboardSession.sendNow()

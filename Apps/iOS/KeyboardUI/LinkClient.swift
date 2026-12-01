@@ -39,17 +39,13 @@ final class LinkClient {
         })
     }
 
-    /// Calls `handler` on the main actor for every note of instruction mode the app posts: the strip changed
-    /// (`link.instruction`), a field read is asked for (`link.read`), an edit is to land (`link.instruction.edit`).
-    func observeInstruction(_ handler: @escaping @MainActor () -> Void) {
-        var notes = [LinkChannel.Note.instruction, LinkChannel.Note.read, LinkChannel.Note.instructionEdit]
-        #if DEBUG || LEGATO_INTERNAL
-        notes.append(FieldProbeLink.note)
-        #endif
-        for name in notes {
-            observers.append(DarwinObserver(name: name) { Task { @MainActor in handler() } })
-        }
+    #if DEBUG || LEGATO_INTERNAL
+    func observeFieldProbe(_ handler: @escaping @MainActor () -> Void) {
+        observers.append(DarwinObserver(name: FieldProbeLink.note) {
+            Task { @MainActor in handler() }
+        })
     }
+    #endif
 
     /// Stops every observation; the handlers never run again until observed anew.
     func stopObserving() { observers.removeAll() }
@@ -92,25 +88,6 @@ final class LinkClient {
     func takeFieldProbe() -> FieldProbeRequest? { store.map { FieldProbeLink(store: $0).takeRequest() } ?? nil }
     func writeFieldProbe(_ reply: FieldProbeReply) { if let store { FieldProbeLink(store: store).reply(reply) } }
     #endif
-
-    // MARK: Field reads and edits for the app's instructions
-
-    private var instruction: InstructionLink? { store.map(InstructionLink.init) }
-    /// The app's pending field read, removed as it is taken.
-    func cancelInstruction(_ id: String) {
-        instruction?.cancelInstruction(id: id)
-        DarwinObserver.post(LinkChannel.Note.instruction)
-    }
-    func instructionCancelled(_ id: String) -> Bool { instruction?.cancelledInstruction(id: id) == true }
-    func takeReadRequest() -> FieldReadRequest? { instruction?.takeRequest() }
-    func writeReadReply(_ reply: FieldReadReply) {
-        instruction?.reply(reply)
-    }
-    /// The app's pending scoped edit, removed as it is taken.
-    func takeInstructionEdit() -> ScopedEdit? { instruction?.takeEdit() }
-    func writeInstructionEditAck(_ ack: ScopedEditAck) {
-        instruction?.acknowledge(ack)
-    }
 
     func send(_ command: RequestCommand, id: String, preview: KeyboardRequest.PreviewAnchor? = nil,
               previewHold: KeyboardRequest.PreviewHold? = nil) {

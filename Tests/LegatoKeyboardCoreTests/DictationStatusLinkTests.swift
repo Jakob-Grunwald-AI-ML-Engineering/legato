@@ -8,10 +8,7 @@ import Testing
     status.audioRoute = .dictation
     status.dictationTail = "Keep these words"
     status.dictationTakePhase = .cleaning
-    // Binary-exact in both Date's reference epoch and the link's seconds-since-1970 encoding.
-    // This checks the complete wire value without depending on wall-clock conversion rounding.
-    status.fieldCleanupOutcome = .init(runID: "confirmed-take", revision: 2, status: .cleaned,
-                                      at: Date(timeIntervalSince1970: 1_700_000_000.25))
+    status.previewInstruction = .init(holdID: "hold", text: "Tidy punctuation")
     channel.publish(status)
     #expect(channel.read() == status)
 }

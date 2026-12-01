@@ -36,6 +36,13 @@ public struct LiveSegment: Codable, Equatable, Sendable {
     /// or the stop still cleans of a closed one). The preview shimmers only these: on the open unit, and on a closed unit that
     /// is not ready instead of all of it (empty: none). Nil: the open unit is still, a closed unit that is not ready waits whole.
     public var cleaning: Range<Int>?
+    /// Progress rendered only in the keyboard preview. The accepted text above continues to own delivery and history.
+    public struct CleanupPreview: Codable, Equatable, Sendable {
+        public let text: String
+        public let waiting: Range<Int>
+    }
+    public var cleanupPreview: CleanupPreview?
+
     public init(id: Int, text: String, cleaned: Bool = false, final: Bool, unit: Int? = nil, raw: String? = nil, ready: Bool? = nil,
                 closed: Bool? = nil, discarded: Bool? = nil, editPreview: Bool? = nil,
                 previewSource: String? = nil, previewReleased: Bool? = nil, previewOperationID: UUID? = nil, cleaning: Range<Int>? = nil) {
@@ -406,6 +413,12 @@ public struct LiveDictationRun: Sendable, Equatable {
                                                            tail: start + Self.wordCount(raw) - mark.end)
             }
         }
+        for index in units.indices where !ready.contains(index) && !discarded.contains(index) {
+            let isOpen = openUnit && index == units.count - 1
+            segments[index].cleanupPreview = isOpen
+                ? openCleanupPreview?.render(over: rawText(index))
+                : closedCleanupPreviews[units[index]]
+        }
         let speaking = LiveSegment.joined(open + [head])
         if !speaking.isEmpty { segments.append(.init(id: finals.count, text: speaking, final: false)) }
         return .init(runID: runID, version: version, segments: segments, complete: complete, stopped: stopped && !complete ? true : nil,
@@ -450,6 +463,7 @@ public struct LiveDictationRun: Sendable, Equatable {
     public mutating func flush() -> (key: Int, text: String)? {
         guard openUnit else { return nil }
         if let start = openWords?.start { cleaning[start] = nil }
+        openCleanupPreview = nil
         openUnit = false
         openPreview = nil
         return peekOpenUnit()
@@ -488,6 +502,8 @@ public struct LiveDictationRun: Sendable, Equatable {
         let end = units[last].upperBound
         units.replaceSubrange(first...last, with: [id..<end])
         openUnit = false
+        openCleanupPreview = nil
+        closedCleanupPreviews = closedCleanupPreviews.filter { $0.key.lowerBound < id }
         cleaned = cleaned.filter { $0.key < first }
         cleaned[first] = source
         ready = ready.filter { $0 < first }
@@ -507,6 +523,7 @@ public struct LiveDictationRun: Sendable, Equatable {
     @discardableResult
     public mutating func discard(key: Int) -> Bool {
         guard staged, let unit = unitIndex(ofKey: key), !ready.contains(unit), !discarded.contains(unit) else { return false }
+        closedCleanupPreviews[units[unit]] = nil
         discarded.insert(unit); version += 1
         return true
     }
@@ -526,6 +543,8 @@ public struct LiveDictationRun: Sendable, Equatable {
         let start = units[first].lowerBound
         units.replaceSubrange(first..., with: [start..<finals.count])
         openUnit = true
+        openCleanupPreview = nil
+        closedCleanupPreviews = closedCleanupPreviews.filter { $0.key.lowerBound < start }
         cleaned = cleaned.filter { $0.key < first }
         ready = ready.filter { $0 < first }
         discarded = []
@@ -574,6 +593,7 @@ public struct LiveDictationRun: Sendable, Equatable {
         guard index < finals.count, let unit = units.firstIndex(where: { $0.lowerBound < index && index < $0.upperBound }) else { return true }
         if openUnit, unit == units.count - 1 { closeOpenUnit(before: index); return true }
         let range = units[unit]
+        closedCleanupPreviews[range] = nil
         units[unit] = range.lowerBound..<index
         units.insert(index..<range.upperBound, at: unit + 1)
         // Cleaned text by unit index: the later units move up one; the cut unit's cleanup fits neither part. Nothing is
@@ -620,10 +640,57 @@ public struct LiveDictationRun: Sendable, Equatable {
     public mutating func setCleaning(start: Int, _ mark: Cleaning?) -> Bool {
         guard staged, cleaning[start] != mark else { return false }
         cleaning[start] = mark
+        if mark == nil, openWords?.start == start { openCleanupPreview = nil }
         version += 1
         return true
     }
     public func cleaningMark(start: Int) -> Cleaning? { cleaning[start] }
+
+    /// A preview prefix covers some of the unit's source words. The remaining words in the pass shimmer.
+    public struct CleanupProgress: Sendable, Equatable {
+        let prefix: String
+        let consumed: Int
+        let end: Int
+
+        public init(prefix: String, consumed: Int, end: Int) {
+            self.prefix = prefix
+            self.consumed = consumed
+            self.end = end
+        }
+
+        fileprivate func render(over raw: String) -> LiveSegment.CleanupPreview {
+            let waitingAndTail = LiveDictationRun.dropWords(consumed, from: raw)
+            let (waiting, tail) = LiveDictationRun.splitWords(waitingAndTail, after: end - consumed)
+            let beforeTail = LiveSegment.joined([prefix, waiting])
+            let text = LiveSegment.joined([beforeTail, tail])
+            let waitingStart = beforeTail.count - waiting.count
+            return .init(text: text, waiting: waitingStart..<beforeTail.count)
+        }
+    }
+
+    private var openCleanupPreview: CleanupProgress?
+    private var closedCleanupPreviews: [Range<Int>: LiveSegment.CleanupPreview] = [:]
+
+    /// The open chunk can grow while its pass streams. Closing or splitting the unit clears this overlay.
+    public mutating func setOpenCleanupPreview(start: Int, _ progress: CleanupProgress?) -> Bool {
+        guard staged, let open = openWords, open.start == start, openCleanupPreview != progress,
+              progress.map({ $0.end <= Self.wordCount(open.text) }) ?? true else { return false }
+        openCleanupPreview = progress
+        version += 1
+        return true
+    }
+
+    /// The closed unit shows progress while it waits. Its accepted text and ready state are unaffected.
+    public mutating func setClosedCleanupPreview(key: Int, source: String, _ progress: CleanupProgress?) -> Bool {
+        guard staged, let index = unitIndex(ofKey: key), !ready.contains(index), !discarded.contains(index),
+              !openUnit || index != units.count - 1 else { return false }
+        let range = units[index]
+        let preview = progress?.render(over: source)
+        guard closedCleanupPreviews[range] != preview else { return false }
+        closedCleanupPreviews[range] = preview
+        version += 1
+        return true
+    }
 
     /// The characters of `text` from its word `skip` through its last word but `tail` (the raw words said after a pass's end
     /// close the shown text verbatim). Empty when no word is left.
@@ -701,6 +768,7 @@ public struct LiveDictationRun: Sendable, Equatable {
 
     private mutating func closeOpenUnit(before index: Int) {
         guard openUnit, let range = units.last, range.lowerBound < index, index <= range.upperBound else { return }
+        openCleanupPreview = nil
         units[units.count - 1] = range.lowerBound..<index
         if index < range.upperBound { units.append(index..<range.upperBound) } else { openUnit = false }
         guard let key = keys.filter({ $0.value == index - 1 }).map(\.key).max() else { return }
@@ -755,6 +823,7 @@ public struct LiveDictationRun: Sendable, Equatable {
         if staged, ready.contains(unit) { return false }
         cleaned[unit] = text
         if staged {
+            closedCleanupPreviews[units[unit]] = nil
             ready.insert(unit); version += 1
             return true
         }
@@ -769,6 +838,7 @@ public struct LiveDictationRun: Sendable, Equatable {
     @discardableResult
     public mutating func setRaw(key: Int) -> Bool {
         guard staged, let unit = unitIndex(ofKey: key), !ready.contains(unit) else { return false }
+        closedCleanupPreviews[units[unit]] = nil
         ready.insert(unit); version += 1
         return true
     }
