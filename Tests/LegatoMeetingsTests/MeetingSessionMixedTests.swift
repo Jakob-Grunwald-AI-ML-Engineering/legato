@@ -385,7 +385,7 @@ import LegatoCore
         #expect(finished.speakers.keys.sorted() == ["P1", "P2"])
     }
 
-    @Test func aReconnectedLabelWithMatchingSpeechKeepsTheNamedSpeakerAndSavedSegments() async throws {
+    @Test func stoppingDrainsTheFinalReconnectedLabelAndKeepsTheNamedSpeaker() async throws {
         let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { _ in [1, 0] })
         defer { rig.cleanup() }
         try await rig.session.start()
@@ -397,16 +397,43 @@ import LegatoCore
         await rig.session.renameSpeaker("P1", to: "Anna")
 
         await rig.hear(4.1, mic: 0.2)
-        rig.clock.now = 8.6
-        #expect(await eventually { rig.engineSamples.count >= 131_200 })
-        rig.engine.emit(finalEvent("The same speaker after the reconnect.", 4.15..<8.15, speaker: "1.2"))
-        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1"] })
-        rig.engine.emit(finalEvent("Another turn with the new label.", 8.2..<8.3, speaker: "1.2"))
-        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1", "P1"] })
+        rig.clock.now = 8.45
+        rig.engine.emitOnEnd(finalEvent("The same speaker after the reconnect.", 4.45..<8.45, speaker: "1.2"))
 
         let finished = await rig.session.stop()
         #expect(finished.speakers["P1"] == SpeakerInfo(name: "Anna", colorIndex: 0))
         #expect(finished.mergedSpeakers == ["P2": "P1"])
+        #expect(await rig.stored().map(\.speaker) == ["P1", "P1"])
+    }
+
+    @Test func stoppingDoesNotWaitForAnUnresponsiveEmbedder() async throws {
+        let held = HeldOperation(held: true)
+        let started = Mutex(false)
+        let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { _ in
+            started.withLock { $0 = true }
+            await held.wait()
+            return [1, 0]
+        })
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(2.1, mic: 0.2)
+        rig.clock.now = 2.3
+        #expect(await eventually { rig.engineSamples.count >= 33_600 })
+        rig.engine.emit(finalEvent("A turn whose embedding never returns.", 0.05..<2.05, speaker: "1"))
+        #expect(await eventually { started.withLock { $0 } })
+
+        let stopped = Mutex(false)
+        let stopping = Task {
+            let finished = await rig.session.stop()
+            stopped.withLock { $0 = true }
+            return finished
+        }
+        #expect(await eventually { rig.micSource.stopCount == 1 })
+        #expect(await eventually(timeout: .seconds(3)) { stopped.withLock { $0 } })
+        held.hold(false)
+        let finished = await stopping.value
+        #expect(finished.state == .processing)
+        #expect(await rig.stored().map(\.speaker) == ["P1"])
     }
 
     @Test func snapshotsComeAtMostFourTimesASecond() async throws {

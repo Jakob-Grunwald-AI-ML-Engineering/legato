@@ -71,6 +71,8 @@ public actor MeetingSession {
     private static let mixTick: Duration = .milliseconds(50)
     /// The least time between two snapshots.
     private static let snapshotInterval: Duration = .milliseconds(250)
+    /// Bounds the extra wait after capture and transcription finish, even if the embedder cannot be cancelled.
+    private static let voiceDrainLimit: Duration = .milliseconds(500)
 
     private var meeting: Meeting
     private let sources: [MeetingSource]
@@ -98,6 +100,7 @@ public actor MeetingSession {
     private var labelPerson: [String: PersonID] = [:]
     private var voiceTracker: LiveMeetingSpeakers.Tracker?
     private var voiceExcerpts: AsyncStream<LiveMeetingSpeakers.Excerpt>.Continuation?
+    private var voiceCompletion: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)?
     private var voiceTask: Task<Void, Never>?
 
     // Segments
@@ -257,7 +260,11 @@ public actor MeetingSession {
         stopped = true
         let now = elapsed
         mixEnd = now
-        await teardown(flushMix: true)
+        await withTaskCancellationHandler {
+            await teardown(flushMix: true)
+        } onCancel: {
+            Task { await self.endLiveSpeakers() }
+        }
 
         for (stream, since) in mutedSince.sorted(by: { $0.value < $1.value }) {
             meeting.mutedRanges.append(MutedRange(stream: stream, start: since, end: now))
@@ -326,6 +333,7 @@ public actor MeetingSession {
     public func discard() async {
         guard !discarded else { return }
         discarded = true
+        endLiveSpeakers()
         publishTask?.cancel()
         if !stopped {
             stopped = true
@@ -361,7 +369,7 @@ public actor MeetingSession {
     /// engine deliver what is left, then ends it.
     private func teardown(flushMix: Bool) async {
         tearingDown = true
-        endLiveSpeakers()
+        if !flushMix || Task.isCancelled { endLiveSpeakers() }
         tickerTask?.cancel()
         await tickerTask?.value
         tickerTask = nil
@@ -373,6 +381,7 @@ public actor MeetingSession {
         engineFeed = nil
         try? await engine.finish()
         await engineTask?.value
+        if flushMix { await drainLiveSpeakers() }
         sourceTasks = []
         resumeTasks = []
         engineTask = nil
@@ -497,8 +506,11 @@ public actor MeetingSession {
         voiceTracker = LiveMeetingSpeakers.Tracker(settings: liveSpeakers)
         let (excerpts, continuation) = AsyncStream.makeStream(
             of: LiveMeetingSpeakers.Excerpt.self, bufferingPolicy: .bufferingNewest(LiveMeetingSpeakers.queuedExcerpts))
+        let completion = AsyncStream.makeStream(of: Void.self)
         voiceExcerpts = continuation
+        voiceCompletion = completion
         voiceTask = Task.detached(priority: .utility) { [weak self] in
+            defer { completion.continuation.finish() }
             for await excerpt in excerpts {
                 let samples = excerpt.samples()
                 let power = samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)
@@ -524,11 +536,27 @@ public actor MeetingSession {
         voiceTask = nil
         voiceExcerpts?.finish()
         voiceExcerpts = nil
+        voiceCompletion?.continuation.finish()
+        voiceCompletion = nil
         voiceTracker = nil
     }
 
+    private func drainLiveSpeakers() async {
+        voiceExcerpts?.finish()
+        if let completion = voiceCompletion?.stream, !Task.isCancelled {
+            // Waiting on the stream is cancellable even when the detached embedder is not.
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { for await _ in completion {} }
+                group.addTask { try? await Task.sleep(for: Self.voiceDrainLimit) }
+                await group.next()
+                group.cancelAll()
+            }
+        }
+        endLiveSpeakers()
+    }
+
     private func recordVoice(_ evidence: LiveMeetingSpeakers.Evidence, for person: PersonID) {
-        guard !stopped, !tearingDown, let merge = voiceTracker?.record(evidence, for: person, directory: directory) else { return }
+        guard !discarded, let merge = voiceTracker?.record(evidence, for: person, directory: directory) else { return }
         saveSpeakerChange(directory.merge(merge.from, into: merge.into))
     }
 

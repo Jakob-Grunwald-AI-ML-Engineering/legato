@@ -75,6 +75,7 @@ final class RecordingEngine: DictationEngine {
     let id: String
     private let received = Mutex<[AudioChunk]>([])
     private let results = Mutex<AsyncThrowingStream<TranscriptEvent, Error>.Continuation?>(nil)
+    private let finalEvents = Mutex<[TranscriptEvent]>([])
     private let finishes = Mutex(0)
     private let locales = Mutex<[Locale?]>([])
 
@@ -86,6 +87,7 @@ final class RecordingEngine: DictationEngine {
     var chunks: [AudioChunk] { received.withLock { $0 } }
     var finishCount: Int { finishes.withLock { $0 } }
     func emit(_ event: TranscriptEvent) { results.withLock { _ = $0?.yield(event) } }
+    func emitOnEnd(_ event: TranscriptEvent) { finalEvents.withLock { $0.append(event) } }
 
     func installAssets(locale: Locale?) -> AsyncStream<Double> { AsyncStream { $0.finish() } }
     func prepare(locale: Locale?) async throws -> AudioFormatSpec {
@@ -97,6 +99,7 @@ final class RecordingEngine: DictationEngine {
         results.withLock { $0 = cont }
         let task = Task {
             for await chunk in input { received.withLock { $0.append(chunk) } }
+            for event in finalEvents.withLock({ $0 }) { cont.yield(event) }
             cont.finish()
         }
         cont.onTermination = { _ in task.cancel() }

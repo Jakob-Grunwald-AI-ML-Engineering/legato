@@ -146,7 +146,7 @@ The offline replay used the first 320 seconds of AMI ES2004a (single room microp
 
 | Replay result | Previous settings | Calibrated settings |
 |---|---:|---:|
-| Correctly attributed words | 1,256 / 1,457 (86.2%) | 1,347 / 1,457 (92.4%) |
+| Correctly attributed words | 1,256 / 1,457 (86.2%) | 1,347 / 1,457 (92.5%) |
 | Cross-speaker label merges | 11 | 0 |
 | Recovered duplicate-label pairs | 3 | 3 |
 

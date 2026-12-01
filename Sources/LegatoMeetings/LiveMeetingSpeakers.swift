@@ -2,7 +2,7 @@ import Foundation
 import LegatoCore
 
 /// Optional local matching of a meeting engine's speaker labels. The embedder takes 16 kHz mono samples.
-/// A session keeps voice evidence only while recording.
+/// A session keeps voice evidence until the final transcript drains.
 public struct LiveMeetingSpeakers: Sendable {
     public typealias Embedder = @Sendable ([Float]) async throws -> [Float]
 
@@ -71,16 +71,18 @@ public struct LiveMeetingSpeakers: Sendable {
     struct History {
         private var frames = [[Float]](repeating: [], count: historyFrames)
         private var end = 0
+        private var delivered = 0
 
         mutating func append(_ samples: [Float]) {
             frames[end % frames.count] = samples
+            // The mix is uniform except that its final flush may deliver a shorter frame.
+            delivered = end * frameSamples + samples.count
             end += 1
         }
 
         /// Only complete excerpts contained by the provider's range and still in the ring.
         func excerpts(for person: PersonID, in range: Range<TimeInterval>, after scheduledThrough: Int) -> [Excerpt] {
             let retained = max(max(0, end - frames.count) * frameSamples, scheduledThrough)
-            let delivered = end * frameSamples
             let rate = Double(sampleRate)
             let startTime = max(range.lowerBound, Double(retained) / rate)
             let endTime = min(range.upperBound, Double(delivered) / rate)
