@@ -3,7 +3,7 @@ import Foundation
 /// Who speaks when over a whole meeting, as the after-meeting diarization found it: for each voice (a cluster, `0..<n`)
 /// how much of each 20 ms frame it speaks (0...1; two voices can speak in the same frame). Built in memory for the
 /// speaker cleanup and never saved.
-public struct SpeakerTimeline: Sendable, Equatable {
+public struct SpeakerTimeline: Sendable, Equatable, Codable {
     /// Seconds per frame.
     public static let frame: TimeInterval = 0.02
 

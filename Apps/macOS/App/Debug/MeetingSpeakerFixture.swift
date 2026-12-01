@@ -63,7 +63,8 @@ final class MeetingSpeakerFixture: Sendable {
         return MeetingServices(
             store: MeetingStore(root: folder.appending(path: "Meetings")), settings: MeetingSettings(defaults: defaults),
             sonioxKey: { "offline-meeting-speaker-fixture" }, claudeKeys: InMemoryAPIKeyStore(),
-            personalPrompt: { "" }, makeSocket: { [self] in socket() }, timing: timing,
+            claudeBackend: ReplaySummary(), personalPrompt: { "" }, makeSocket: { [self] in socket() }, timing: timing,
+            speakerCleanup: MeetingServices.isolatedSpeakerCleanup(executable: MeetingTools.helper),
             liveSpeakers: MeetingServices.onDeviceLiveSpeakers)
     }
 
@@ -83,6 +84,19 @@ final class MeetingSpeakerFixture: Sendable {
             return first ? turn.end <= reconnect : turn.start >= reconnect
         }.sorted { $0.end < $1.end }
         return ReplaySocket(origin: origin, disconnectAt: first ? script.reconnectAt : nil, turns: turns)
+    }
+
+    /// Exercises summary scheduling and persistence without sending fixture text to a provider.
+    private struct ReplaySummary: LLMBackend {
+        let id = "offline-meeting-speaker-fixture"
+        let availability = LLMAvailability.available
+        let maxPromptCharacters: Int? = nil
+
+        func respond(instructions: String, prompt: String) async throws -> String {
+            guard instructions.contains("##") else { return "Meeting replay" }
+            let excerpt = prompt.split(separator: "\n").first { $0.contains("]:") }
+            return "## Summary\n\nOffline replay summary.\n\n" + (excerpt.map(String.init) ?? "")
+        }
     }
 
     private actor ReplayMicrophone: AudioSource {

@@ -80,6 +80,7 @@ public final class MeetingServices {
     @ObservationIgnored private let liveSpeakers: LiveMeetingSpeakers?
     @ObservationIgnored private var starting = false
     @ObservationIgnored private var chains: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var speakerEdits: [UUID: [CheckedContinuation<Void, Never>]] = [:]
 
     /// - Parameters:
     ///   - sonioxKey: read when a meeting starts and whenever a stream connects.
@@ -109,6 +110,12 @@ public final class MeetingServices {
 
     /// The speaker check of the apps: pyannote segmentation and speaker embeddings on the device, and the user's voice profile.
     public static var onDeviceSpeakerCleanup: any MeetingSpeakerCleaning { MeetingSpeakerCleanup() }
+
+    #if os(macOS)
+    public static func isolatedSpeakerCleanup(executable: URL) -> any MeetingSpeakerCleaning {
+        IsolatedMeetingSpeakerCleanup(executable: executable, voiceRoot: VoiceIdentityService.defaultRoot)
+    }
+    #endif
 
     /// Live matching is opt-in per app. It uses the installed model when available.
     public static var onDeviceLiveSpeakers: LiveMeetingSpeakers {
@@ -180,6 +187,7 @@ public final class MeetingServices {
             try await session.start()
             self.session = session
             activeMeetingID = meeting.id
+            await speakerCleanup?.beginRecording(id: meeting.id, folder: store.folder(for: meeting.id))
             return session
         } catch {
             try? await store.deleteMeeting(id: meeting.id)
@@ -201,6 +209,7 @@ public final class MeetingServices {
     /// Stops the recording and deletes everything of the meeting.
     public func discardMeeting() async {
         guard let session else { return }
+        if let id = activeMeetingID { await speakerCleanup?.discardRecording(id: id) }
         await session.discard()
         self.session = nil
         activeMeetingID = nil
@@ -226,9 +235,8 @@ public final class MeetingServices {
 
     // MARK: After stop
 
-    /// The after-stop chain of a meeting that is `processing` (or `interrupted`): the recordings become m4a and the
-    /// lossless CAFs go, the speakers are checked against the recording, then the summary when it is automatic and there
-    /// is something to summarize. A `processing` meeting ends `finished`; an `interrupted` one stays so. A step that fails
+    /// The after-stop chain finalizes the speaker check and summarizes the corrected transcript when requested.
+    /// On Mac the worker checks lossless tracks first so M4A conversion can overlap the summary. A `processing` meeting ends `finished`; an `interrupted` one stays so. A step that fails
     /// is tried again by ``recover()`` (the audio; the speakers while the meeting is unfinished) or by the user
     /// (``summarize(meetingID:)``).
     public func process(_ id: UUID) async {
@@ -238,15 +246,8 @@ public final class MeetingServices {
             runningSteps[id] = nil
             onMeetingChanged?(id)
         }
-        if !meeting.completedSteps.contains(.audio) {
-            runningSteps[id] = .audio
-            let folder = await store.folder(for: id)
-            let report = await Task.detached { MeetingAudioWriter.recover(folder: folder) }.value
-            if report.failed.isEmpty {
-                MeetingAudioWriter.discardLossless(in: folder)
-                meeting = (try? await store.update(id: id) { $0.completedSteps.insert(.audio) }) ?? meeting
-                onMeetingChanged?(id)
-            }
+        if !usesLosslessSpeakers, !meeting.completedSteps.contains(.audio) {
+            meeting = await convertAudio(id, showStep: true) ?? meeting
         }
         if speakerCleanup != nil, !meeting.completedSteps.contains(.speakers) {
             runningSteps[id] = .speakers
@@ -255,6 +256,9 @@ public final class MeetingServices {
                 onMeetingChanged?(id)
             }
         }
+        // A Mac worker reads the lossless tracks. Once it returns, conversion and summary can overlap.
+        let shouldConvert = usesLosslessSpeakers && !meeting.completedSteps.contains(.audio)
+        let conversion = shouldConvert ? Task { await self.convertAudio(id, showStep: false) } : nil
         if settings.summarizeAutomatically, !meeting.completedSteps.contains(.summary),
             !((try? await store.segments(for: id)) ?? []).isEmpty
         {
@@ -262,10 +266,39 @@ public final class MeetingServices {
             _ = try? await summarize(meetingID: id)
             onMeetingChanged?(id)
         }
+        if let conversion {
+            if (try? await store.meeting(id: id))?.completedSteps.contains(.audio) == false {
+                runningSteps[id] = .audio
+            }
+            _ = await conversion.value
+        }
         _ = try? await store.update(id: id) {
             // A failed conversion must remain recoverable at next launch, even if its summary succeeded.
             if $0.state == .processing, $0.completedSteps.contains(.audio) { $0.state = .finished }
         }
+    }
+
+    private var usesLosslessSpeakers: Bool {
+        #if os(macOS)
+        speakerCleanup is IsolatedMeetingSpeakerCleanup
+        #else
+        false
+        #endif
+    }
+
+    private func convertAudio(_ id: UUID, showStep: Bool) async -> Meeting? {
+        if showStep { runningSteps[id] = .audio }
+        let folder = await store.folder(for: id)
+        let converted = await Task.detached(priority: .utility) {
+            let report = MeetingAudioWriter.recover(folder: folder)
+            guard report.failed.isEmpty else { return false }
+            MeetingAudioWriter.discardLossless(in: folder)
+            return true
+        }.value
+        guard converted else { return nil }
+        let saved = try? await store.update(id: id) { $0.completedSteps.insert(.audio) }
+        onMeetingChanged?(id)
+        return saved
     }
 
     /// Checks the speakers against the recording and saves the result; the step is marked done only when it succeeded. A
@@ -274,16 +307,34 @@ public final class MeetingServices {
         guard let speakerCleanup, let meeting = try? await store.meeting(id: id) else { return nil }
         do {
             let folder = await store.folder(for: id)
-            var segments = try await store.segments(for: id)
-            guard !segments.isEmpty else { return try await store.update(id: id) { $0.completedSteps.insert(.speakers) } }
-            // Segments without word times (a meeting recorded before they were kept) take them from the meeting's log.
-            RoomLogWords.fill(&segments, folder: folder)
-            let analysis = try await speakerCleanup.analyze(meeting: meeting, segments: segments, folder: folder)
-            // Renames and merges made meanwhile count: the voices are applied to the meeting as it is now.
+            guard await store.hasSegments(for: id) else {
+                await speakerCleanup.discardRecording(id: id)
+                return try await store.update(id: id) { $0.completedSteps.insert(.speakers) }
+            }
+            // The helper reads the final transcript itself. In-process cleaners use this snapshot.
+            let timed: [MeetingSegment]
+            if usesLosslessSpeakers {
+                timed = []
+            } else {
+                let segments = try await store.segments(for: id)
+                timed = await Task.detached(priority: .utility) {
+                    var timed = segments
+                    RoomLogWords.fill(&timed, folder: folder)
+                    return timed
+                }.value
+            }
+            let analysis = try await speakerCleanup.analyze(meeting: meeting, segments: timed, folder: folder)
+
+            // A rename or merge made while inference ran must be included in the replacement.
+            await lockSpeakerEdits(for: id)
+            defer { unlockSpeakerEdits(for: id) }
             guard let current = try await store.meeting(id: id) else { return nil }
-            var latest = try await store.segments(for: id)
-            RoomLogWords.fill(&latest, folder: folder)
-            let result = analysis.apply(to: latest, directory: SpeakerDirectory(meeting: current))
+            let latest = try await store.segments(for: id)
+            let result = await Task.detached(priority: .utility) {
+                var latest = latest
+                RoomLogWords.fill(&latest, folder: folder)
+                return analysis.apply(to: latest, directory: SpeakerDirectory(meeting: current))
+            }.value
             try await store.replaceSegments(result.segments, for: id)
             let directory = result.directory
             let saved = try await store.update(id: id) { m in
@@ -298,6 +349,22 @@ public final class MeetingServices {
         } catch {
             Self.log.error("Speaker check failed, the meeting keeps the live speakers: \(error.localizedDescription, privacy: .public)")
             return nil
+        }
+    }
+
+    private func lockSpeakerEdits(for id: UUID) async {
+        if speakerEdits[id] == nil {
+            speakerEdits[id] = []
+        } else {
+            await withCheckedContinuation { speakerEdits[id]?.append($0) }
+        }
+    }
+
+    private func unlockSpeakerEdits(for id: UUID) {
+        if speakerEdits[id]?.isEmpty == false {
+            speakerEdits[id]?.removeFirst().resume()
+        } else {
+            speakerEdits[id] = nil
         }
     }
 
@@ -421,6 +488,8 @@ public final class MeetingServices {
             await session.renameSpeaker(person, to: name)
             return
         }
+        await lockSpeakerEdits(for: id)
+        defer { unlockSpeakerEdits(for: id) }
         guard let meeting = try await store.meeting(id: id) else { throw MeetingServicesError.unknownMeeting }
         guard let oldName = meeting.speakers[person]?.name else { return }
         var directory = SpeakerDirectory(meeting: meeting)
@@ -450,6 +519,8 @@ public final class MeetingServices {
     /// Removes a saved meeting and everything of it. A meeting that records is not touched.
     public func deleteMeeting(id: UUID) async throws {
         guard id != activeMeetingID else { return }
+        await lockSpeakerEdits(for: id)
+        defer { unlockSpeakerEdits(for: id) }
         try await store.deleteMeeting(id: id)
     }
 

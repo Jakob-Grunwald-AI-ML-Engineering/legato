@@ -124,7 +124,8 @@ final class MeetingController {
         return MeetingServices(
             store: MeetingStore(root: root), settings: MeetingSettings(defaults: defaults),
             sonioxKey: sonioxKey, claudeKeys: claudeKeys, vocabularyURL: vocabularyURL, makeSocket: makeSocket,
-            speakerCleanup: MeetingServices.onDeviceSpeakerCleanup, liveSpeakers: MeetingServices.onDeviceLiveSpeakers)
+            speakerCleanup: MeetingServices.isolatedSpeakerCleanup(executable: MeetingTools.helper),
+            liveSpeakers: MeetingServices.onDeviceLiveSpeakers)
     }
 
     var isRecording: Bool { phase != .idle || services.isRecording }

@@ -1,4 +1,5 @@
 import Foundation
+import LegatoMeetingSpeakers
 
 /// Where a command reads and writes. Text is written as given (it carries its own newline).
 public struct Console: Sendable {
@@ -35,6 +36,12 @@ public enum LegatoCLI {
     /// Runs one command line (without the program name) and returns the exit status: 0 done, 1 could not answer, 2 bad usage.
     public static func run(_ arguments: [String], console: Console) async -> Int32 {
         do {
+            #if os(macOS)
+            if arguments.first == MeetingSpeakerWorker.command {
+                try await MeetingSpeakerWorker.run(Array(arguments.dropFirst()))
+                return 0
+            }
+            #endif
             switch try Arguments.parse(arguments) {
             case .help(let text):
                 console.out(text + "\n")
