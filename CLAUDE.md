@@ -2,6 +2,17 @@
 
 Open-source on-device dictation app for iOS and macOS (Swift).
 
+## GitHub issue titles
+
+Prefix each issue title with its workstream emoji. Use the same emoji for issues in the same workstream, including epics and their sub-issues.
+
+- 🎙️ Audio capture, microphones, routing, and speaker detection
+- ✨ Cleanup models, training, and text cleanup
+- ⌨️ Keyboard and field editing
+- 🧠 Personal vocabulary, context, and writing style
+- 📅 Meetings
+- 🚀 Release checks, distribution, and release readiness
+
 ## Branches and CI
 
 - `main` lands only through the merge queue (squash): `gh pr merge <n>` enqueues; never push to `main` or bypass the queue.
