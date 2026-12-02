@@ -229,7 +229,7 @@ public enum Help {
         """
 
     public static let speakers = """
-        Usage: legato meetings speakers --replay <id|folder> [--threshold <0..1>] [--voice-root <dir>] [--no-profile] [--root <dir>]
+        Usage: legato meetings speakers --replay <id|folder> [--threshold <-1..1>] [--voice-root <dir>] [--no-profile] [--root <dir>]
                legato meetings speakers --rerun <id|folder> [same options]
 
         --replay runs the after-meeting speaker check on a saved meeting (diarization of its recording on this Mac, then

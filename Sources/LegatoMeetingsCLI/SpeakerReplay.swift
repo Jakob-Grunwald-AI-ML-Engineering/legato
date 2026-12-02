@@ -134,6 +134,9 @@ enum SpeakerReplay {
 
         var user = "Me: " + (result.user.map { "\($0) (\(result.directory.displayName(of: $0) ?? "?"))" } ?? "not found")
         if let voice = analysis.user { user += ", voice v\(voice)" }
+        if let person = result.user, let name = result.directory.displayName(of: person), name != SpeakerReassignment.userName {
+            user += " (named \"\(name)\" by hand, so not renamed to \(SpeakerReassignment.userName))"
+        }
         if let mic = analysis.micDominant {
             user += "; microphone voices: " + (mic.filter(\.value).keys.sorted().map { "v\($0)" }.joined(separator: ", ").nonEmpty ?? "none")
         }
