@@ -96,9 +96,15 @@ import Testing
         let counter = Counter()
         let observer = DarwinObserver(name: name) { counter.bump() }
         DarwinObserver.post(name)
-        // A hang guard, not a speed bound: the note arrives whenever the notification centre delivers it.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while counter.value == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        // A hang guard, not a speed bound. The centre delivers through a width-limited dispatch queue, which a runner
+        // whose CPUs are all held by synchronous tests stalls for half a minute, and this poll stalls with it. So only
+        // time the poll observed counts, each wake at most 100 ms: a stalled process has not seen the note go missing.
+        var observed = Duration.zero, last = ContinuousClock.now
+        while counter.value == 0, observed < .seconds(30) {
+            try await Task.sleep(for: .milliseconds(10))
+            let now = ContinuousClock.now
+            observed += min(now - last, .milliseconds(100)); last = now
+        }
         #expect(counter.value == 1)
         withExtendedLifetime(observer) {}
     }
