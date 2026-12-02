@@ -22,16 +22,20 @@ private final class FakeAutomaticMic: AudioSource {
     struct State { var sink: AsyncStream<AudioChunk>.Continuation?; var task: Task<Void, Never>? }
     let state = Mutex(State())
     let id: String, behavior: Behavior, probe: InputProbe
-    init(id: String, behavior: Behavior, probe: InputProbe) { self.id = id; self.behavior = behavior; self.probe = probe }
+    /// While true, no buffer is delivered: the pump makes no progress, as in a stalled process.
+    let held: @Sendable () -> Bool
+    init(id: String, behavior: Behavior, probe: InputProbe, held: @escaping @Sendable () -> Bool = { false }) {
+        self.id = id; self.behavior = behavior; self.probe = probe; self.held = held
+    }
     func start(format: AudioFormatSpec) async throws -> AsyncStream<AudioChunk> {
         probe.open(id)
         if behavior == .throwsAtStart { throw MicSourceError.invalidInputFormat }
         let (stream, sink) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingNewest(8))
-        let behavior = behavior
+        let behavior = behavior, held = held
         if behavior == .closes { sink.finish() }
         let task = Task {
             while !Task.isCancelled {
-                if behavior != .missing {
+                if behavior != .missing, !held() {
                     let value: Float = behavior == .invalid ? .nan : (behavior == .quiet ? 0 : (behavior == .clipped ? 1 : 0.2))
                     sink.yield(.init(samples: Array(repeating: value, count: behavior == .clipped ? 1_600 : 160), format: format))
                 }
@@ -165,6 +169,42 @@ private func automaticInputFallsBackAfterStrongFailureWithoutOpeningTwoDevices(_
     for _ in 0..<25 { frames += try #require(await iterator.next()).samples.count }
     #expect(frames == 4_000)
     await source.stop()
+}
+
+/// A whole-process stall (a loaded Mac, a starved concurrency pool) stops the pump with everything else, so the time it
+/// takes is no evidence against the microphone: not while opening it, and not while capturing. Modelled with an
+/// injected clock that jumps a minute while the microphone's buffers are held back for several health checks.
+@Test func aStalledProcessNeitherRejectsNorRepairsALiveMicrophone() async throws {
+    let probe = InputProbe(), inputs = InputInventory([autoCandidate("Built-in", .builtIn), autoCandidate("USB", .wired)])
+    struct Stall { var offset = 0.0; var heldUntil = 0.0 }
+    let stall = Mutex(Stall())
+    @Sendable func stallNow() { stall.withLock { $0.offset += 60; $0.heldUntil = ProcessInfo.processInfo.systemUptime + 0.2 } }
+    let held: @Sendable () -> Bool = { stall.withLock { ProcessInfo.processInfo.systemUptime < $0.heldUntil } }
+    let hardware = AutomaticInputHardware(candidates: { inputs.state.withLock { $0 } }, make: { input in
+        stallNow(); return FakeAutomaticMic(id: input.id, behavior: .speech, probe: probe, held: held)
+    }, isCurrent: { _ in true })
+    let source = AutomaticInputSource(hardware: hardware, timeout: .seconds(1), healthInterval: tick,
+        clock: { ProcessInfo.processInfo.systemUptime + stall.withLock { $0.offset } })
+    _ = try await source.start(format: autoFormat)
+    #expect(source.diagnostics.selected?.id == "Built-in")
+    try await waitForAutomaticInput { !held() && source.diagnostics.buffers >= 5 }
+    stallNow()
+    try await waitForAutomaticInput { !held() }
+    let buffers = source.diagnostics.buffers
+    try await waitForAutomaticInput { source.diagnostics.buffers >= buffers + 10 }
+    #expect(source.diagnostics.recoveries == 0 && source.diagnostics.state == "capturing")
+    #expect(probe.state.withLock { $0.attempts } == ["Built-in"])
+    await source.stop()
+}
+
+@Test func observedTimeCreditsAStallAsOneCappedObservation() {
+    var time = ObservedTime(now: 100, cap: 0.05)
+    time.observe(100.01); time.observe(100.03)
+    #expect(abs(time.elapsed - 0.03) < 1e-9)
+    time.observe(160)
+    #expect(abs(time.elapsed - 0.08) < 1e-9)
+    time.observe(150)
+    #expect(abs(time.elapsed - 0.08) < 1e-9)
 }
 
 @Test func automaticInputMakesOnlyOneMeasuredLowerClippingTrial() async throws {
