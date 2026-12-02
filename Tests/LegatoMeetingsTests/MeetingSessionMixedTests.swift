@@ -253,6 +253,54 @@ import LegatoCore
         #expect(rig.mixWrites.count == 32_000)
     }
 
+    // MARK: Each source's track follows the mix
+
+    /// The samples a source's own track received, silences written out (16 kHz).
+    func track(_ stream: TranscriptEvent.Stream, _ calls: [RecordingSink.Call]) -> [Float] {
+        calls.flatMap { call -> [Float] in
+            switch call {
+            case .write(let s, let samples) where s == stream: samples
+            case .silence(let s, let seconds) where s == stream: Array(repeating: 0, count: Int((seconds * 16_000).rounded()))
+            default: []
+            }
+        }
+    }
+
+    @Test func aSourceWhoseFirstChunkComesLateHasItsTrackLinedUpWithTheMix() async throws {
+        let rig = Rig()
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(2, mic: 0.25)  // the system source started with the mic but delivers nothing for 2 s
+        #expect(await eventually { rig.engineSamples.count >= 28_800 })  // the mix went out meanwhile
+        await rig.hear(1, mic: 0.25, system: 0.5)
+        _ = await rig.session.stop()
+
+        let mix = rig.mixWrites, system = track(.system, rig.sink.calls)
+        try #require(mix.count == 48_000)
+        #expect(system.count == mix.count, "the track is as long as the mix")
+        #expect(mix[32_000...].allSatisfy { abs($0 - 0.75) < 1e-5 }, "the mix placed the system audio by the clock")
+        #expect(system[..<32_000].allSatisfy { $0 == 0 } && system[32_000...].allSatisfy { $0 == 0.5 }, "and so does its track")
+    }
+
+    @Test func aSourceThatStallsWithoutARestartKeepsItsTrackInStepWithTheMix() async throws {
+        let rig = Rig()
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(1, mic: 0.25, system: 0.5)
+        await rig.hear(1, mic: 0.25)  // the system source stalls for a second and never says so
+        #expect(await eventually { rig.engineSamples.count >= 28_800 })
+        await rig.hear(1, mic: 0.25, system: 0.125)
+        _ = await rig.session.stop()
+
+        let mix = rig.mixWrites, system = track(.system, rig.sink.calls)
+        try #require(mix.count == 48_000)
+        #expect(system.count == mix.count, "the track is as long as the mix")
+        #expect(mix[32_000...].allSatisfy { abs($0 - 0.375) < 1e-5 })
+        #expect(system[..<16_000].allSatisfy { $0 == 0.5 })
+        #expect(system[16_000..<32_000].allSatisfy { $0 == 0 }, "the stall is silence in the track, as in the mix")
+        #expect(system[32_000...].allSatisfy { $0 == 0.125 }, "the audio after it is where the mix has it")
+    }
+
     // MARK: Mute and pause
 
     @Test func aMutedSourceIsSilentInTheMixButTheOtherIsNot() async throws {
@@ -278,7 +326,11 @@ import LegatoCore
         await rig.session.pause()  // already paused: nothing happens
         await rig.hear(0.5, mic: 0.5, system: 0.5)
         let silences = rig.sink.calls.filter { if case .silence = $0 { true } else { false } }
-        #expect(silences.count == 10, "every chunk heard while paused is recorded as silence")
+        // Once the mix has gone out for the first second, the system source was silent in it there, so its track
+        // starts with that second.
+        let lead = silences.filter { $0 == .silence(.system, 1) }
+        #expect(lead.count <= 1)
+        #expect(silences.count - lead.count == 10, "every chunk heard while paused is recorded as silence")
 
         rig.clock.now = 2
         await rig.session.resume()
