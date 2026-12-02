@@ -77,9 +77,15 @@ import LegatoSoniox
         let pcm = try DictationReplayPCM(Data(repeating: 32, count: 32_000))
         let replay = Task { try await engine.debugReplay(timeline, pcm: pcm) }
         // Let original PCM enter the real activity classifier, then close while token pacing is suspended.
-        // The deadline only guards a hang; a loaded runner can take far longer than any expected timing.
-        let deadline = ContinuousClock.now + .seconds(20)
-        while sink.activityCount == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        // The guard only catches a hang. It counts the time this poll observed (at most 50 ms per wait), so a stall
+        // of the whole process on a loaded runner does not use it up.
+        let clock = ContinuousClock()
+        var observed = Duration.zero, last = clock.now
+        while sink.activityCount == 0, observed < .seconds(20) {
+            try await Task.sleep(for: .milliseconds(5))
+            let now = clock.now
+            observed += min(now - last, .milliseconds(50)); last = now
+        }
         #expect(sink.activityCount > 0)
         if cancelCaller { replay.cancel() } else { await engine.close() }
         if case .success = await replay.result { Issue.record("Stopping the route must cancel its replay") }
