@@ -166,16 +166,19 @@ private actor DraftHistory: HistoryStore {
         #expect(await history.recent(limit: 1).isEmpty)
     }
 
+    /// Both cuts end at their boundary, so the cut wait is only a hang guard: at 1.5 s, a loaded runner's main actor
+    /// can let the second cut's timeout run before the boundary the test delivers.
     @Test func lateCompletionOfFirstCutCannotConsumeTheSecondBoundary() async {
         let draft = MacComposerDraft()
+        let hangGuard = Duration.seconds(60)
         var firstRequest: CheckedContinuation<Bool, Never>?
         let first = Task {
-            await draft.finalizeForMagic { await withCheckedContinuation { firstRequest = $0 } }
+            await draft.finalizeForMagic(cutWait: hangGuard) { await withCheckedContinuation { firstRequest = $0 } }
         }
         while firstRequest == nil { await Task.yield() }
         draft.boundary("finalize")
         #expect(await first.value)
-        let second = Task { await draft.finalizeForMagic { true } }
+        let second = Task { await draft.finalizeForMagic(cutWait: hangGuard) { true } }
         while draft.onCut == nil { await Task.yield() }
         firstRequest?.resume(returning: false)
         await Task.yield()

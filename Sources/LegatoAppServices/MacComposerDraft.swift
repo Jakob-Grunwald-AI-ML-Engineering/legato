@@ -117,7 +117,9 @@ import LegatoKeyboardCore
         }
     }
     /// A send, its acknowledgement and its timeout can finish in any order, even during a subsequent cut.
-    func finalizeForMagic(request: @escaping @MainActor () async -> Bool) async -> Bool {
+    /// `cutWait`: `DictationPipeline.sendCutWait`; tests that deliver the boundary pass a hang guard.
+    func finalizeForMagic(cutWait: Duration = DictationPipeline.sendCutWait,
+                          request: @escaping @MainActor () async -> Bool) async -> Bool {
         guard onCut == nil else { return false }
         return await withCheckedContinuation { continuation in
             var pending: CheckedContinuation<Bool, Never>? = continuation
@@ -130,7 +132,7 @@ import LegatoKeyboardCore
             onCut = finish
             Task { if !(await request()) { finish(false) } }
             Task {
-                try? await Task.sleep(for: DictationPipeline.sendCutWait)
+                try? await Task.sleep(for: cutWait)
                 finish(false)
             }
         }
