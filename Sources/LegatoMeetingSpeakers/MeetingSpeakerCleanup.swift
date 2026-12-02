@@ -53,16 +53,16 @@ public struct SpeakerAnalysis: Sendable, Codable {
     public var windows: Int
     /// Local speakers embedded reliably, from little speech, placed by their surroundings, left out.
     public var embedded: EmbeddingCounts
-    /// Loudness of the microphone and the system audio, when the meeting recorded both.
-    public var micEnergy: TrackEnergy?
-    public var systemEnergy: TrackEnergy?
+    /// Loudness of the microphone and the system audio and where each sits against the mix, when the meeting recorded
+    /// both (``MeetingTracks``); not used for deciding when they could not be lined up with the mix.
+    public var tracks: MeetingTracks?
 
     public init(
         timeline: SpeakerTimeline, user: Int? = nil, micDominant: [Int: Bool]? = nil, similarity: [Int: Float]? = nil,
         voiceSimilarity: [[Float]] = [], audioSeconds: TimeInterval = 0, runSeconds: TimeInterval = 0, segmentationSeconds: TimeInterval = 0,
         embeddingSeconds: TimeInterval = 0, windows: Int = 0,
         embedded: (reliable: Int, weak: Int, guessed: Int, unplaced: Int) = (0, 0, 0, 0),
-        micEnergy: TrackEnergy? = nil, systemEnergy: TrackEnergy? = nil
+        tracks: MeetingTracks? = nil
     ) {
         self.timeline = timeline
         self.user = user
@@ -76,8 +76,7 @@ public struct SpeakerAnalysis: Sendable, Codable {
         self.windows = windows
         self.embedded = EmbeddingCounts(
             reliable: embedded.reliable, weak: embedded.weak, guessed: embedded.guessed, unplaced: embedded.unplaced)
-        self.micEnergy = micEnergy
-        self.systemEnergy = systemEnergy
+        self.tracks = tracks
     }
 
     /// The segments and people after the cleanup (``SpeakerReassignment``).
@@ -88,18 +87,14 @@ public struct SpeakerAnalysis: Sendable, Codable {
     /// The tracks and how alike the voices sound, for ``SpeakerReassignment``.
     public var evidence: SpeakerReassignment.Evidence {
         var side: (@Sendable (TimeInterval, TimeInterval) -> MeetingSelf.Side?)?
-        if let micEnergy, let systemEnergy {
-            side = { start, end in
-                MeetingSelf.side(micPower: micEnergy.meanPower(from: start, to: end), systemPower: systemEnergy.meanPower(from: start, to: end))
-            }
-        }
+        if let tracks, tracks.isUsable { side = { tracks.side(from: $0, to: $1) } }
         return SpeakerReassignment.Evidence(side: side, micDominant: micDominant, voiceSimilarity: voiceSimilarity)
     }
 
-    /// Which track a span is clearly louder on; nil without both tracks or when neither is.
+    /// Which track a span of the mix is clearly louder on; nil without both usable tracks, where they cannot be lined up
+    /// with the mix, or when neither is.
     public func side(from start: TimeInterval, to end: TimeInterval) -> MeetingSelf.Side? {
-        guard let micEnergy, let systemEnergy else { return nil }
-        return MeetingSelf.side(micPower: micEnergy.meanPower(from: start, to: end), systemPower: systemEnergy.meanPower(from: start, to: end))
+        tracks?.side(from: start, to: end)
     }
 }
 
@@ -159,19 +154,15 @@ public struct MeetingSpeakerCleanup: MeetingSpeakerCleaning {
     ) async throws -> SpeakerAnalysis {
         let timeline = diarization.timeline
 
-        // Mac: which track each word is loud on.
-        var micEnergy: TrackEnergy?, systemEnergy: TrackEnergy?
+        // Mac: which track each word is loud on, read where each track has it.
+        let recorded = try Self.tracks(tracks, mixURL: mixURL)
         var micDominant: [Int: Bool]?
-        if let systemURL = tracks.recordingURL(of: .system), let micURL = tracks.recordingURL(of: .mic) {
-            micEnergy = try Self.energy(of: micURL)
-            systemEnergy = try Self.energy(of: systemURL)
+        if let recorded, recorded.isUsable {
             var sides: [Int: [MeetingSelf.Side]] = [:]
             for unit in Self.units(of: segments) {
                 let scores = timeline.scores(from: unit.start, to: unit.end)
                 guard let best = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[best] > 0,
-                    let side = MeetingSelf.side(
-                        micPower: micEnergy!.meanPower(from: unit.start, to: unit.end),
-                        systemPower: systemEnergy!.meanPower(from: unit.start, to: unit.end))
+                    let side = recorded.side(from: unit.start, to: unit.end)
                 else { continue }
                 sides[best, default: []].append(side)
             }
@@ -210,7 +201,13 @@ public struct MeetingSpeakerCleanup: MeetingSpeakerCleaning {
             runSeconds: Self.seconds(ContinuousClock.now - began), segmentationSeconds: Self.seconds(diarization.segmentationTime),
             embeddingSeconds: Self.seconds(diarization.embeddingTime), windows: diarization.windows,
             embedded: (diarization.reliable, diarization.weak, diarization.guessed, diarization.unplaced),
-            micEnergy: micEnergy, systemEnergy: systemEnergy)
+            tracks: recorded)
+    }
+
+    /// The microphone and system-audio tracks, lined up with the mix; nil unless the meeting recorded both.
+    static func tracks(_ tracks: MeetingAudioWriter, mixURL: URL) throws -> MeetingTracks? {
+        guard let systemURL = tracks.recordingURL(of: .system), let micURL = tracks.recordingURL(of: .mic) else { return nil }
+        return MeetingTracks(mic: try energy(of: micURL), system: try energy(of: systemURL), mix: try energy(of: mixURL))
     }
 
     /// The spans a transcript's speech is judged by: each timed word, else the whole segment.

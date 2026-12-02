@@ -107,7 +107,13 @@ enum SpeakerReplay {
         }
         lines.append(user)
 
-        if analysis.micEnergy != nil {
+        if let tracks = analysis.tracks {
+            lines.append("Track alignment against the mix (offset = track time − mix time; \(Int(TrackAlignment.windowSeconds)) s windows):")
+            lines.append("  " + alignment("Microphone", tracks.micAlignment))
+            lines.append("  " + alignment("System audio", tracks.systemAlignment))
+            if !tracks.isUsable { lines.append("  Not usable: the speaker check decided as if the meeting had one track") }
+        }
+        if let tracks = analysis.tracks, tracks.isUsable {
             let truthBefore = agreement(segments, analysis)
             let truthAfter = agreement(result.segments, analysis)
             lines.append("Track truth: \(truthBefore.decided) words loud on one track (\(truthBefore.mic) microphone, "
@@ -127,6 +133,20 @@ enum SpeakerReplay {
         }
         lines.append("Nothing was saved.")
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// One track's offset summary: median, share of clear windows, jumps between clear windows, and its length.
+    private static func alignment(_ name: String, _ a: TrackAlignment) -> String {
+        let s = a.summary
+        var line = "\(name): " + (s.median.map { String(format: "median %+.0f ms", $0 * 1000) } ?? "no clear window")
+        line += String(format: ", %.0f%% of %d windows clear, offset known for %.0f%%", s.clearShare * 100, a.windows.count, a.knownShare * 100)
+        if a.isQuietThroughout { line += " (quiet throughout)" }
+        line += s.jumps.isEmpty ? ", no jumps"
+            : ", jumps: " + s.jumps.prefix(8).map { String(format: "%.0f min → %+.0f ms", $0.at / 60, $0.offset * 1000) }.joined(separator: ", ")
+                + (s.jumps.count > 8 ? " (+\(s.jumps.count - 8) more)" : "")
+        let mix = a.windows.last?.end ?? 0
+        line += String(format: "; track %.1f s %@ the mix", abs(a.trackSeconds - mix), a.trackSeconds < mix ? "shorter than" : "longer than")
+        return line
     }
 
     /// Over the live segments that were split: the changes of person inside them, how many of those the louder track
