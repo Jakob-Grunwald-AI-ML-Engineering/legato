@@ -122,14 +122,17 @@ public actor AutomaticInputSource: ResumableAudioSource {
     private var recoveryCount = 0
     private var recoveryBudgetUsed = 0
     private var healthySince: Double?
+    /// Silence since the selected input's last buffer, as observed while this process ran (`ObservedTime`).
+    private var silence = ObservedTime(now: 0, cap: 0)
 
     public init(preference: @escaping @Sendable () -> MicrophonePreference = { .automatic }) {
         self.preference = preference
         hardware = .live; timeout = .seconds(2); preflight = .zero; healthInterval = .seconds(1); clock = { ProcessInfo.processInfo.systemUptime }
         (resumptions, resumeSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
-    /// `healthInterval` defaults to half the no-PCM timeout. Tests pass a large timeout (an upper bound that
-    /// only a silent input reaches) with a short interval, so scheduling stalls cannot fake a dead microphone.
+    /// `healthInterval` defaults to half the no-PCM timeout. Both timeouts count observed time (`ObservedTime`), so a
+    /// stall of the whole process cannot fake a dead microphone. Tests pass a large timeout (an upper bound that
+    /// only a silent input reaches) with a short interval.
     init(hardware: AutomaticInputHardware, timeout: Duration = .milliseconds(100), preflight: Duration = .zero,
          healthInterval: Duration? = nil, clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
          preference: @escaping @Sendable () -> MicrophonePreference = { .automatic }) {
@@ -168,7 +171,7 @@ public actor AutomaticInputSource: ResumableAudioSource {
         // A device that vanished while detached is found here, not only when its stream-end is processed.
         let routeChanged = if let selected { await !hardware.isCurrent(selected) } else { false }
         guard token == generation else { throw CancellationError() }
-        if fault || stale || routeChanged {
+        if fault || isStale() || routeChanged {
             try await recover(token: token, format: format)
         }
         return stream
@@ -199,8 +202,17 @@ public actor AutomaticInputSource: ResumableAudioSource {
         let (stream, continuation) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingNewest(256))
         router.setSink(continuation); return stream
     }
-    private var timeoutSeconds: Double { Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18 }
-    private var stale: Bool { diagnosticState.withLock { state in state.lastBufferUptime.map { clock() - $0 > timeoutSeconds } ?? true } }
+    private static func seconds(_ duration: Duration) -> Double {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+    /// The first-PCM wait polls every 10 ms; a resumption later than this was the process stalling, not the input.
+    private static let pollCap = 0.05
+    /// No buffer for `timeout` of observed time. The watchdog observes every `healthInterval`, so a stall of the
+    /// whole process credits one interval: the pump that would have delivered the buffers was not running either.
+    private func isStale() -> Bool {
+        silence.observe(clock())
+        return silence.elapsed > Self.seconds(timeout)
+    }
     private func connect(format: AudioFormatSpec, token: Int, only: [AudioInputCandidate]? = nil) async throws {
         connecting = true
         defer { if token == generation { connecting = false } }
@@ -219,6 +231,7 @@ public actor AutomaticInputSource: ResumableAudioSource {
                 $0.buffers = 0; $0.frames = 0; $0.lastBufferUptime = nil; $0.rms = 0
                 $0.quality = InputSignalQuality(); $0.calibration = "checking"
             }
+            silence = ObservedTime(now: clock(), cap: Self.seconds(healthInterval))
             do {
                 let chunks = try await fresh.start(format: format)
                 try check(token)
@@ -228,11 +241,13 @@ public actor AutomaticInputSource: ResumableAudioSource {
                     }
                     await self?.ended(token: token, route: route)
                 }
-                let deadline = ContinuousClock.now + timeout
-                while ContinuousClock.now < deadline {
+                // Judged on observed time, and the PCM is checked again after every wait: a process that stalled
+                // past the timeout (the pump starved with it) has not seen the input fail.
+                var waited = ObservedTime(now: clock(), cap: Self.pollCap)
+                let minimumFrames = format.sampleRate * Self.seconds(preflight)
+                while true {
                     try check(token)
                     if fault { throw AutomaticInputError.noPCM }
-                    let minimumFrames = format.sampleRate * (Double(preflight.components.seconds) + Double(preflight.components.attoseconds) / 1e18)
                     if diagnosticState.withLock({ $0.buffers > 0 && Double($0.frames) >= minimumFrames }) {
                         let current = await hardware.candidates().first { $0.id == candidate.id }
                         try check(token)
@@ -243,9 +258,10 @@ public actor AutomaticInputSource: ResumableAudioSource {
                         }
                         return
                     }
+                    if waited.elapsed >= Self.seconds(timeout) { throw AutomaticInputError.noPCM }
                     try await Task.sleep(for: .milliseconds(10))
+                    waited.observe(clock())
                 }
-                throw AutomaticInputError.noPCM
             } catch {
                 await fresh.stop()
                 pump?.cancel(); pump = nil
@@ -287,6 +303,7 @@ public actor AutomaticInputSource: ResumableAudioSource {
             clippingWindows = quality.clippedFraction >= 0.15 ? clippingWindows + 1 : 0
             qualityMeter = InputQualityMeter()
         }
+        silence = ObservedTime(now: clock(), cap: silence.cap)
         diagnosticState.withLock {
             $0.buffers += 1; $0.frames += chunk.samples.count / max(1, format.channelCount)
             $0.lastBufferUptime = clock(); $0.rms = quality.rms; $0.quality = quality
@@ -315,11 +332,11 @@ public actor AutomaticInputSource: ResumableAudioSource {
         let routeChanged = if let selected { await !hardware.isCurrent(selected) } else { true }
         guard token == generation, !connecting else { return }
         // A microphone the user chose stays, clipping or not.
-        if !fault && !stale && !routeChanged && clippingWindows >= 2 && !qualityTrialUsed && preference() == .automatic {
+        if !fault && !isStale() && !routeChanged && clippingWindows >= 2 && !qualityTrialUsed && preference() == .automatic {
             await compareClippingAlternative(token: token, format: format)
             return
         }
-        guard fault || stale || routeChanged else { return }
+        guard fault || isStale() || routeChanged else { return }
         do { try await recover(token: token, format: format) } catch { await failIfCurrent(token, error: error) }
     }
     /// One sequential comparison per requested recording, only after four seconds of severe clipping.
