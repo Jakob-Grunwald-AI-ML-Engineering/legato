@@ -32,6 +32,8 @@ import LegatoCore
 /// - The sum is scaled down just enough to stay within ±1 when it would clip, frame by frame; quiet mixes
 ///   are never touched.
 /// - The mix is exactly as long as the meeting: ``flush(to:)`` adds the last partial frame.
+/// - **The one placement rule.** ``append(_:from:at:)`` returns where it placed the chunk; the session lines each
+///   source's own recorded track up with that, so the tracks and the mix never disagree about where audio was heard.
 public struct MeetingMixer: Sendable {
     /// Length of a frame.
     public static let frameSeconds: TimeInterval = 0.1
@@ -99,8 +101,10 @@ public struct MeetingMixer: Sendable {
 
     /// Queues what `source` delivered (mono, in the mixer's sample rate); it arrived at `time`, seconds on the
     /// meeting's timeline. It follows on from the source's previous audio (see the type's notes).
-    public mutating func append(_ samples: [Float], from source: TranscriptEvent.Stream, at time: TimeInterval) {
-        guard !samples.isEmpty else { return }
+    /// - Returns: where its first sample was placed, seconds on the meeting's timeline (nil for no samples).
+    @discardableResult
+    public mutating func append(_ samples: [Float], from source: TranscriptEvent.Stream, at time: TimeInterval) -> TimeInterval? {
+        guard !samples.isEmpty else { return nil }
         var track = tracks[source] ?? Track()
         let count = samples.count
         let arrival = Int((time * sampleRate).rounded())
@@ -129,6 +133,7 @@ public struct MeetingMixer: Sendable {
         track.samples += samples
         track.end = start + count
         tracks[source] = track
+        return Double(start) / sampleRate
     }
 
     /// `source` is silenced from `time` on (seconds on the meeting's timeline).

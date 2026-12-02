@@ -1,6 +1,7 @@
 import Foundation
 import LegatoCore
 import Synchronization
+import os
 
 /// One captured source of a meeting: where its audio comes from. The sources are summed by a
 /// ``MeetingMixer`` into the one signal a single engine transcribes.
@@ -37,12 +38,18 @@ public struct MeetingSnapshot: Sendable, Equatable {
 /// (``TranscriptEvent/speaker``); the session turns its labels into people.
 ///
 /// - **One timeline.** The meeting begins when the first source has started (`t0`); each source is routed from
-///   the moment it starts. A source that starts later has its lead (`offset`) written to its own track as
-///   silence, and a source that restarts (it reports ``ResumableAudioSource/resumptions``) has the missing time
-///   filled with silence and is mixed on from the restart, so every recording and every segment time is
-///   seconds since `t0`. In the mix each
-///   source is placed by counting its own samples from its start (see ``MeetingMixer``): a backlog that arrives
-///   at once keeps its place, so no source runs ahead of the others or falls silent.
+///   the moment it starts, so every recording and every segment time is seconds since `t0`.
+/// - **One placement rule.** The ``MeetingMixer`` alone decides where each chunk of a source belongs on the
+///   timeline (by its own sample count, re-placed by the clock when the count has gone wrong; see there), and each
+///   source's own track follows it: before a chunk is written, the silence between the track's end and the place
+///   the mixer gave it is written first (a lead or gap over ``alignmentTolerance``). A source that starts late, that
+///   stalls without saying so, or whose clock is slower than the host's so leaves silence in its track exactly where
+///   the mix had silence for it, and the track stays as long as the mix and in step with it. A source that reports a
+///   restart (``ResumableAudioSource/resumptions``) has its gap filled at once (``fillGap(stream:)``); the track's
+///   length (`covered`) is the one counter both fills go by, so a gap is never filled twice. The opposite case, a
+///   chunk the mixer places earlier than the track's end (a count that ran ahead of the clock), cannot be undone in
+///   a file already written: it is logged and the track runs that much late until a later gap absorbs it. Muted and
+///   paused audio is written as silence of the same length, placed the same way.
 /// - **The mix.** It is cut every 100 ms, a little behind the clock so late chunks still make it; at the stop
 ///   it is cut to the stop time, partial last frame included: the mix is exactly as long as the meeting, however
 ///   long stopping the sources takes. The engine hears it in its own format; the sink records each source
@@ -66,6 +73,11 @@ public actor MeetingSession {
     public nonisolated let snapshots: AsyncStream<MeetingSnapshot>
     private let snapshotSink: AsyncStream<MeetingSnapshot>.Continuation
 
+    private static let log = Logger(subsystem: "de.gruenwald.legato", category: "meeting-session")
+    /// A source's track may end this far from where the mixer placed its next chunk before silence is written to
+    /// close the gap: one power frame (``TrackEnergy/frame``, 20 ms), the resolution the after-meeting speaker
+    /// cleanup reads the tracks at. Smaller shortfalls carry over and are closed once they add up to more.
+    static let alignmentTolerance: TimeInterval = TrackEnergy.frame
     /// How far behind the clock the mix runs, so a chunk that arrives a little late still makes its frame.
     private static let mixLatency: TimeInterval = 0.2
     private static let mixTick: Duration = .milliseconds(50)
@@ -205,9 +217,8 @@ public actor MeetingSession {
 
     /// A source restarted (it calls this through ``ResumableAudioSource/resumptions``): in the mix its next
     /// sample comes no earlier than now, however short the gap; its own track has what it is missing, up to now,
-    /// filled with silence, where shortfalls under ``MeetingSilence/tolerance`` are jitter and ignored. Chunks
-    /// delivered right after the restart may land just ahead of the silence, which shifts them by no more than
-    /// their own length.
+    /// filled with silence at once, where shortfalls under ``MeetingSilence/tolerance`` are left to the next chunk's
+    /// placement (see the type's notes), which also covers chunks delivered right after the restart.
     public func fillGap(stream: TranscriptEvent.Stream) async {
         guard started, !stopped, !tearingDown, let have = covered[stream] else { return }
         let now = elapsed
@@ -391,10 +402,22 @@ public actor MeetingSession {
         let silenced = mutedSince[stream] != nil || pausedSince != nil
         let perSecond = chunk.format.sampleRate * Double(max(1, chunk.format.channelCount))
         let seconds = Double(chunk.samples.count) / perSecond
-        covered[stream, default: 0] += seconds
-        // The mixer silences what was muted or paused when the audio was heard, by its timestamp.
-        mixer.append(chunk.samples, from: stream, at: elapsed)
+        // The mixer places the chunk (and silences what was muted or paused when it was heard, by its timestamp);
+        // the track follows that place.
+        let have = covered[stream, default: 0]
+        var lead: TimeInterval = 0
+        if let placed = mixer.append(chunk.samples, from: stream, at: elapsed) {
+            let shift = placed - have
+            if shift > Self.alignmentTolerance {
+                lead = shift
+            } else if shift < -Self.alignmentTolerance {
+                let early = String(format: "%.3f", -shift), at = String(format: "%.3f", have)
+                Self.log.notice("\(stream.rawValue, privacy: .public) audio placed \(early, privacy: .public) s before its track's end at \(at, privacy: .public) s; the track runs late by that much")
+            }
+        }
+        covered[stream] = have + lead + seconds
         do {
+            if lead > 0 { try await sink.writeSilence(seconds: lead, stream: stream) }
             if silenced {
                 try await sink.writeSilence(seconds: seconds, stream: stream)
             } else {

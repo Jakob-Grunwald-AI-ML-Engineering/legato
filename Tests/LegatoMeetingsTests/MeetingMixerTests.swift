@@ -188,6 +188,16 @@ import LegatoCore
         #expect(frames[21...].allSatisfy { approx($0, 0.3) }, "within half a second it is heard again")
     }
 
+    @Test func appendSaysWhereItPlacedTheChunk() {
+        var mixer = MeetingMixer(sampleRate: 16_000)
+        mixer.begin(.system, at: 0)
+        #expect(mixer.append(constant(0.5, frame), from: .system, at: 0.1) == 0, "by count")
+        #expect(mixer.append(constant(0.5, frame), from: .system, at: 0.2) == 0.1)
+        _ = mixer.advance(to: 1.0)
+        #expect(mixer.append(constant(0.5, frame), from: .system, at: 1.5) == 1.4, "behind the mix: by the clock")
+        #expect(mixer.append([], from: .system, at: 1.6) == nil)
+    }
+
     @Test func aSourceNobodyBeganIsPlacedByItsFirstChunksArrival() {
         var mixer = MeetingMixer(sampleRate: 16_000)
         mixer.append(constant(0.5, frame), from: .system, at: 1.0)  // a source that starts late: 0.9-1.0 s

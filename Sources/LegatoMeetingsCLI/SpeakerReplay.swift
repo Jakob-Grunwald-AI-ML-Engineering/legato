@@ -5,12 +5,18 @@ import LegatoMeetings
 import LegatoVoiceIdentity
 
 /// `legato meetings speakers --replay`: the after-meeting speaker check on a saved meeting, computed and reported but
-/// never saved. Prints counts and names only, never transcript text. Embeddings stay in this process's memory.
+/// never saved. With `--rerun` (`saves`) it is saved as the app's after-stop step saves it, after a backup. Prints counts
+/// and names only, never transcript text. Embeddings stay in this process's memory.
 enum SpeakerReplay {
-    static func run(target: String, threshold: Float?, voiceRoot: String?, usesProfile: Bool, root: String?, console: Console) async throws {
+    static func run(
+        target: String, threshold: Float?, voiceRoot: String?, usesProfile: Bool, root: String?, saves: Bool = false, console: Console
+    ) async throws {
         let detail = try await load(target, root: root)
         var segments = detail.segments
         guard !segments.isEmpty else { throw CommandFailure("the meeting has no transcript to check") }
+        if saves, detail.meeting.state == .recording || detail.meeting.state == .processing {
+            throw CommandFailure("the meeting is still \(detail.meeting.state.rawValue); rerun its speaker check once Legato has finished it")
+        }
 
         // Word times: the segments' own, else the meeting's log for meetings saved before they were kept.
         let timed = segments.filter { $0.words != nil }.count
@@ -21,10 +27,42 @@ enum SpeakerReplay {
         let cleanup = MeetingSpeakerCleanup(
             voice: VoiceIdentityService(root: voiceFolder), threshold: threshold ?? SpeakerClustering.defaultThreshold, usesProfile: usesProfile)
         let analysis = try await cleanup.analyze(meeting: detail.meeting, segments: segments, folder: detail.folder)
-        let before = SpeakerDirectory(meeting: detail.meeting)
-        let result = analysis.apply(to: segments, directory: before)
+        var before = SpeakerDirectory(meeting: detail.meeting)
+        var result: SpeakerReassignment.Result
+        if saves {
+            let backup = try backUp(detail.folder)
+            console.out("Backup: \(backup.path)\n")
+            let store = MeetingStore(root: detail.folder.deletingLastPathComponent())
+            guard let saved = try await analysis.save(to: store, id: detail.meeting.id) else {
+                throw CommandFailure("the meeting disappeared before its speaker check could be saved")
+            }
+            (segments, before, result) = (saved.segments, saved.directory, saved.result)
+        } else {
+            result = analysis.apply(to: segments, directory: before)
+        }
         console.out(report(detail: detail, segments: segments, timed: timed, fromLog: fromLog, voiceFolder: voiceFolder, usesProfile: usesProfile,
-                           threshold: threshold ?? SpeakerClustering.defaultThreshold, analysis: analysis, before: before, result: result))
+                           threshold: threshold ?? SpeakerClustering.defaultThreshold, analysis: analysis, before: before, result: result,
+                           saved: saves))
+    }
+
+    /// Copies the files a rerun rewrites into `<folder>/backup/<UTC time>/` and returns that folder.
+    static func backUp(_ folder: URL, at date: Date = Date()) throws -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let backup = folder.appendingPathComponent("backup", isDirectory: true)
+            .appendingPathComponent(formatter.string(from: date), isDirectory: true)
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: backup, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            for name in ["segments.jsonl", "meeting.json"] where fm.fileExists(atPath: folder.appendingPathComponent(name).path) {
+                try fm.copyItem(at: folder.appendingPathComponent(name), to: backup.appendingPathComponent(name))
+            }
+        } catch {
+            throw CommandFailure("cannot back up the meeting to \(backup.path): \(error.localizedDescription)")
+        }
+        return backup
     }
 
     // MARK: Loading
@@ -62,7 +100,7 @@ enum SpeakerReplay {
 
     private static func report(
         detail: MeetingDetail, segments: [MeetingSegment], timed: Int, fromLog: Int, voiceFolder: URL, usesProfile: Bool, threshold: Float,
-        analysis: SpeakerAnalysis, before: SpeakerDirectory, result: SpeakerReassignment.Result
+        analysis: SpeakerAnalysis, before: SpeakerDirectory, result: SpeakerReassignment.Result, saved: Bool
     ) -> String {
         var lines: [String] = []
         let audio = analysis.audioSeconds
@@ -96,6 +134,9 @@ enum SpeakerReplay {
 
         var user = "Me: " + (result.user.map { "\($0) (\(result.directory.displayName(of: $0) ?? "?"))" } ?? "not found")
         if let voice = analysis.user { user += ", voice v\(voice)" }
+        if let person = result.user, let name = result.directory.displayName(of: person), name != SpeakerReassignment.userName {
+            user += " (named \"\(name)\" by hand, so not renamed to \(SpeakerReassignment.userName))"
+        }
         if let mic = analysis.micDominant {
             user += "; microphone voices: " + (mic.filter(\.value).keys.sorted().map { "v\($0)" }.joined(separator: ", ").nonEmpty ?? "none")
         }
@@ -107,7 +148,13 @@ enum SpeakerReplay {
         }
         lines.append(user)
 
-        if analysis.micEnergy != nil {
+        if let tracks = analysis.tracks {
+            lines.append("Track alignment against the mix (offset = track time − mix time; \(Int(TrackAlignment.windowSeconds)) s windows):")
+            lines.append("  " + alignment("Microphone", tracks.micAlignment))
+            lines.append("  " + alignment("System audio", tracks.systemAlignment))
+            if !tracks.isUsable { lines.append("  Not usable: the speaker check decided as if the meeting had one track") }
+        }
+        if let tracks = analysis.tracks, tracks.isUsable {
             let truthBefore = agreement(segments, analysis)
             let truthAfter = agreement(result.segments, analysis)
             lines.append("Track truth: \(truthBefore.decided) words loud on one track (\(truthBefore.mic) microphone, "
@@ -125,8 +172,22 @@ enum SpeakerReplay {
         } else {
             lines.append("Track truth: one track only (no system audio), nothing to compare")
         }
-        lines.append("Nothing was saved.")
+        lines.append(saved ? "Saved." : "Nothing was saved.")
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// One track's offset summary: median, share of clear windows, jumps between clear windows, and its length.
+    private static func alignment(_ name: String, _ a: TrackAlignment) -> String {
+        let s = a.summary
+        var line = "\(name): " + (s.median.map { String(format: "median %+.0f ms", $0 * 1000) } ?? "no clear window")
+        line += String(format: ", %.0f%% of %d windows clear, offset known for %.0f%%", s.clearShare * 100, a.windows.count, a.knownShare * 100)
+        if a.isQuietThroughout { line += " (quiet throughout)" }
+        line += s.jumps.isEmpty ? ", no jumps"
+            : ", jumps: " + s.jumps.prefix(8).map { String(format: "%.0f min → %+.0f ms", $0.at / 60, $0.offset * 1000) }.joined(separator: ", ")
+                + (s.jumps.count > 8 ? " (+\(s.jumps.count - 8) more)" : "")
+        let mix = a.windows.last?.end ?? 0
+        line += String(format: "; track %.1f s %@ the mix", abs(a.trackSeconds - mix), a.trackSeconds < mix ? "shorter than" : "longer than")
+        return line
     }
 
     /// Over the live segments that were split: the changes of person inside them, how many of those the louder track
