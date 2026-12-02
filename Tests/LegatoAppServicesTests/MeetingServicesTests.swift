@@ -173,6 +173,20 @@ final class TitlingClaude: LLMBackend {
         #expect(rig.scripted.requests.first?.contains("Me") == true, "the summary sees the checked speakers")
     }
 
+    @Test func savingASpeakerCheckReturnsWhatItWasAppliedTo() async throws {
+        var voices = SpeakerTimeline(clusters: 1, duration: 7)
+        for frame in SpeakerTimeline.frameIndex(1)..<SpeakerTimeline.frameIndex(6) { voices.set(1, cluster: 0, frame: frame) }
+        let rig = ServicesRig()
+        defer { rig.cleanup() }
+        let meeting = try await rig.saved(state: .finished)
+        let segments = try await rig.store.segments(for: meeting.id)
+        let saved = try #require(try await SpeakerAnalysis(timeline: voices, user: 0).save(to: rig.store, id: meeting.id))
+        #expect(saved.segments == segments && saved.directory == SpeakerDirectory(meeting: meeting))
+        #expect(try await rig.store.segments(for: meeting.id) == saved.result.segments)
+        #expect(saved.meeting == (try await rig.store.meeting(id: meeting.id)) && saved.meeting.completedSteps.contains(.speakers))
+        #expect(SpeakerDirectory(meeting: saved.meeting) == saved.result.directory)
+    }
+
     @Test func aChainStartedAtLaunchReportsEachSavedStepSoAnOpenWindowReloads() async throws {
         var voices = SpeakerTimeline(clusters: 1, duration: 7)
         for frame in SpeakerTimeline.frameIndex(1)..<SpeakerTimeline.frameIndex(6) { voices.set(1, cluster: 0, frame: frame) }

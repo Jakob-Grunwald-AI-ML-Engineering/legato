@@ -31,6 +31,12 @@ import Testing
         #expect(try Arguments.parse(["meetings", "speakers", "--help"]) == .help(Help.speakers))
     }
 
+    @Test func speakersRerunSavesOneMeeting() throws {
+        #expect(try Arguments.parse(["meetings", "speakers", "--rerun", "ab12", "--root", "/r"])
+                == .speakers(target: "ab12", threshold: nil, voiceRoot: nil, usesProfile: true, root: "/r", saves: true))
+        #expect(throws: UsageError.self) { try Arguments.parse(["meetings", "speakers", "--rerun", "a", "--replay", "a"]) }
+    }
+
     @Test func mcpTakesARoot() throws {
         #expect(try Arguments.parse(["mcp", "--root", "/r"]) == .mcp(root: "/r"))
         #expect(throws: UsageError.self) { try Arguments.parse(["mcp", "--json"]) }

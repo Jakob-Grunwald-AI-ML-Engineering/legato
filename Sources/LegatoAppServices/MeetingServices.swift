@@ -328,24 +328,13 @@ public final class MeetingServices {
             // A rename or merge made while inference ran must be included in the replacement.
             await lockSpeakerEdits(for: id)
             defer { unlockSpeakerEdits(for: id) }
-            guard let current = try await store.meeting(id: id) else { return nil }
-            let latest = try await store.segments(for: id)
-            let result = await Task.detached(priority: .utility) {
-                var latest = latest
-                RoomLogWords.fill(&latest, folder: folder)
-                return analysis.apply(to: latest, directory: SpeakerDirectory(meeting: current))
-            }.value
-            try await store.replaceSegments(result.segments, for: id)
-            let directory = result.directory
-            let saved = try await store.update(id: id) { m in
-                directory.save(into: &m)
-                m.completedSteps.insert(.speakers)
-            }
+            guard let saved = try await analysis.save(to: store, id: id) else { return nil }
+            let result = saved.result
             let (run, audio, voices) = (analysis.runSeconds, analysis.audioSeconds, analysis.timeline.clusterCount)
             let (parts, merges, added, user) = (result.addedSegments, result.merges.count, result.newPeople.count, result.user != nil)
             Self.log.info(
                 "Speakers checked in \(run, format: .fixed(precision: 1)) s for \(audio, format: .fixed(precision: 0)) s of audio: \(voices) voices, \(parts) split parts, \(merges) merges, \(added) new people, user found: \(user)")
-            return saved
+            return saved.meeting
         } catch {
             Self.log.error("Speaker check failed, the meeting keeps the live speakers: \(error.localizedDescription, privacy: .public)")
             return nil

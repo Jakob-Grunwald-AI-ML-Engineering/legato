@@ -1,4 +1,4 @@
-# `legato meetings speakers --replay`
+# `legato meetings speakers --replay` and `--rerun`
 
 Runs the after-meeting speaker check (`MeetingSpeakerCleanup` in `LegatoMeetingSpeakers`, the `speakers` step of the after-stop chain) on a saved meeting and prints what it would change. It never writes in the meetings folder and prints counts and speaker names only, no transcript text.
 
@@ -28,3 +28,11 @@ The first run downloads the pinned segmentation model to `~/Library/Application 
 - **Track truth** (Mac meetings only): words loud on the microphone count as "me", words loud on the system audio as "them". The Me/Them disagreement is the share of these words whose track differs from the side most of their person's words are on, before and after the check. "Moved words" tells whether each moved word went toward that truth or away from it. **Me recall** is the share of microphone words given to Me, **Me precision** the share of Me's words (loud on one track) that are on the microphone. Both use the same tracks the cleanup decides by, so they show consistency, not independent accuracy; microphone words where the diarization hears no voice of the user's (quiet noise, a word timed a little off) are deliberately not given to Me and count as misses.
 
 Embeddings exist only in the process's memory while it runs.
+
+## `--rerun`: save the check
+
+`legato meetings speakers --rerun <id|folder>` (same options) runs the same check and saves it the way the app's after-stop step does (`SpeakerAnalysis.save(to:id:)` in `LegatoMeetingSpeakers`, which both call): the latest segments and people are replaced, renames are kept by the apply rules, and the `speakers` step is marked done. Use it to correct a meeting checked before a cleanup fix, for example one recorded with misaligned tracks.
+
+- Before writing it copies `segments.jsonl` and `meeting.json` to `<folder>/backup/<UTC time>/` and prints that path. Nothing is deleted; to undo, copy both files back.
+- It refuses a meeting that is still recording or processing. Quit Legato first so the app does not edit the meeting at the same time.
+- It prints the same report as `--replay`, ending in "Saved."

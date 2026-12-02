@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import LegatoMeetings
 @testable import LegatoMeetingsCLI
 
 @Suite struct CommandTests {
@@ -168,5 +169,27 @@ import Testing
         #expect(try f.snapshot() == before)
         let shown = await run(["meetings", "show", "AAAA1", "--root", f.root.path])
         #expect(shown.stdout.contains("Budget is fixed."), "the half written line is skipped, the rest is read")
+    }
+
+    @Test func speakersRerunRefusesAMeetingStillProcessing() async throws {
+        let f = try await Fixture.make()
+        defer { f.remove() }
+        let store = MeetingStore(root: f.root)
+        try await store.update(id: f.kickoff.id) { $0.state = .processing }
+        let before = try f.snapshot()
+        let result = await run(["meetings", "speakers", "--rerun", "AAAA1111", "--root", f.root.path])
+        #expect(result.status == 1 && result.stderr.contains("still processing"))
+        #expect(try f.snapshot() == before, "nothing is written, not even a backup")
+    }
+
+    @Test func speakersRerunBacksUpTheFilesItRewrites() async throws {
+        let f = try await Fixture.make()
+        defer { f.remove() }
+        let folder = f.root.appendingPathComponent(f.kickoff.id.uuidString, isDirectory: true)
+        let backup = try SpeakerReplay.backUp(folder, at: Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(backup.path == folder.appendingPathComponent("backup/20231114T221320Z").path)
+        for name in ["segments.jsonl", "meeting.json"] {
+            #expect(try Data(contentsOf: backup.appendingPathComponent(name)) == Data(contentsOf: folder.appendingPathComponent(name)))
+        }
     }
 }

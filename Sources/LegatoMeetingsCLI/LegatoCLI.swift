@@ -56,9 +56,10 @@ public enum LegatoCLI {
             case .show(let id, let json, let root):
                 let detail = try await reader(root).detail(id: id)
                 console.out(json ? Output.detail(detail).text(pretty: true) + "\n" : Output.detailText(detail))
-            case .speakers(let target, let threshold, let voiceRoot, let usesProfile, let root):
+            case .speakers(let target, let threshold, let voiceRoot, let usesProfile, let root, let saves):
                 try await SpeakerReplay.run(
-                    target: target, threshold: threshold, voiceRoot: voiceRoot, usesProfile: usesProfile, root: root, console: console)
+                    target: target, threshold: threshold, voiceRoot: voiceRoot, usesProfile: usesProfile, root: root, saves: saves,
+                    console: console)
             case .mcp(let root):
                 let reader = reader(root)
                 console.err("legato mcp: serving \(reader.root.path)\n")

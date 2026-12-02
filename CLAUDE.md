@@ -24,7 +24,7 @@ Prefix each issue title with its workstream emoji. Use the same emoji for issues
 
 ## Meetings
 
-- Measure speaker changes on real saved meetings with `legato meetings speakers --replay <id>` (read-only, counts only; [how](Sources/LegatoMeetingsCLI/speakers-replay.md)).
+- Measure speaker changes on real saved meetings with `legato meetings speakers --replay <id>` (read-only, counts only; [how](Sources/LegatoMeetingsCLI/speakers-replay.md)); `--rerun <id>` saves the check after a backup.
 
 ## Build output
 
