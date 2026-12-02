@@ -93,10 +93,18 @@ import LegatoCore
         rig.clock.now = 10
         await rig.session.setMuted(true, stream: .mic)
         rig.micSource.push(tone(1_600))
-        #expect(await eventually { rig.calls(.mic).count == 2 })
+        #expect(await eventually { rig.calls(.mic).last == .silence(.mic, 0.1) })
 
-        // The sink records silence of the same length instead of the voice.
-        #expect(rig.calls(.mic) == [.write(.mic, Array(repeating: 0.5, count: 1_600)), .silence(.mic, 0.1)])
+        // The sink records silence of the same length instead of the voice. When the mix ticked past the 10 s
+        // jump before the chunk came, the track first gets the gap as silence so it stays aligned with the mix.
+        let calls = rig.calls(.mic)
+        #expect(calls.first == .write(.mic, Array(repeating: 0.5, count: 1_600)))
+        #expect(calls.last == .silence(.mic, 0.1))
+        if calls.count == 3, case .silence(.mic, let gap) = calls[1] {
+            #expect(gap > 9 && gap < 10)
+        } else {
+            #expect(calls.count == 2)
+        }
 
         rig.clock.now = 12
         await rig.session.setMuted(false, stream: .mic)
