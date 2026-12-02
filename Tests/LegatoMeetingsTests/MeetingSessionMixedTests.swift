@@ -325,12 +325,17 @@ import LegatoCore
         await rig.session.pause()
         await rig.session.pause()  // already paused: nothing happens
         await rig.hear(0.5, mic: 0.5, system: 0.5)
-        let silences = rig.sink.calls.filter { if case .silence = $0 { true } else { false } }
-        // Once the mix has gone out for the first second, the system source was silent in it there, so its track
-        // starts with that second.
-        let lead = silences.filter { $0 == .silence(.system, 1) }
-        #expect(lead.count <= 1)
-        #expect(silences.count - lead.count == 10, "every chunk heard while paused is recorded as silence")
+        // Every chunk heard while paused is recorded as silence of its own length. Once the mix has gone out for
+        // the first second, the system source was silent in it there, so its track may also start with up to that
+        // second; that extra call can end `hear` one chunk early, so wait for the chunks themselves.
+        let sink = rig.sink
+        #expect(await eventually {
+            sink.calls.filter { $0 == .silence(.mic, 0.1) || $0 == .silence(.system, 0.1) }.count == 10
+        }, "every chunk heard while paused is recorded as silence")
+        let leads = rig.sink.calls.compactMap { call -> TimeInterval? in
+            if case .silence(.system, let s) = call, s != 0.1 { s } else { nil }
+        }
+        #expect(leads.count <= 1 && leads.allSatisfy { $0 > 0 && $0 <= 1 })
 
         rig.clock.now = 2
         await rig.session.resume()
