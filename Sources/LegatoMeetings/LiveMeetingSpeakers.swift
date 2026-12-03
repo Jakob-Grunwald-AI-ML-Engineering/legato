@@ -39,6 +39,8 @@ public struct LiveMeetingSpeakers: Sendable {
         let frames: [[Float]]
         /// Set for an excerpt compared with the user's profile instead (``LiveUser``): the live label it was heard under.
         var userCheck: String?
+        /// For a comparison of particular segments (``LiveUser/wantsSegmentScore(_:side:)``): those segments.
+        var segments: [UUID] = []
 
         func samples() -> [Float] {
             let skip = range.lowerBound % frameSamples
@@ -150,10 +152,18 @@ public struct LiveMeetingSpeakers: Sendable {
             MeetingSelf.side(of: segment) { history.side(from: $0, to: $1) }
         }
 
-        /// One excerpt of `range` to compare with the user's profile, heard under `label`.
-        func userExcerpt(label: String, in range: Range<TimeInterval>) -> Excerpt? {
+        /// One excerpt of `range` to compare with the user's profile, heard under `label`: its start, or for `segments`
+        /// its end (the newest of them, which the comparison decides).
+        func userExcerpt(label: String, in range: Range<TimeInterval>, segments: [UUID] = []) -> Excerpt? {
+            var range = range
+            if !segments.isEmpty {
+                // A little more than one excerpt, so rounding to samples still leaves a whole one.
+                let length = Double(excerptSamples) / Double(sampleRate) + 0.02
+                range = max(range.lowerBound, range.upperBound - length)..<range.upperBound
+            }
             guard var excerpt = history.excerpts(for: "", in: range, after: 0).first else { return nil }
             excerpt.userCheck = label
+            excerpt.segments = segments
             return excerpt
         }
 
@@ -194,25 +204,40 @@ public struct LiveMeetingSpeakers: Sendable {
     /// someone else on the microphone, and from then on microphone speech is the user's only under a label that
     /// matches. Speech about as loud on both tracks (a call on the speakers echoing into the microphone) is the user's
     /// when its label matches, from the first comparison on. Without a profile, the tracks alone decide.
+    ///
+    /// A live label can hold two voices (the engine gave the user and someone else one label), so where the tracks
+    /// cannot place a segment, or its label is mixed (words loud on the system audio and others not), a segment long
+    /// enough to compare (``LiveMeetingSpeakers/excerptSamples``, with the label's segments right before it, ``joinGap``)
+    /// is compared with the profile on its own, and that comparison decides it (``wantsSegmentScore(_:side:)``).
     struct LiveUser: Sendable {
         /// A label is someone else on the microphone once this many of its excerpts were compared. An estimate: one
         /// two-second excerpt can score low against a profile from another microphone.
         static let roomVoiceScores = 2
+        /// Segments of one label this close, seconds, are compared together: the engine cuts one spoken sentence into
+        /// several (UAT 2026-12-03: 1.5 s + 1.5 s, 0.24 s apart; 0.24 s + 1.8 s, 0.48 s apart). An estimate.
+        static let joinGap: TimeInterval = 0.6
 
         struct Label: Sendable {
             var mic = 0
             var system = 0
+            /// Words on neither track.
+            var unplaced = 0
             var scores: [Float] = []
+
+            /// Words loud on the system audio and others not: two voices, or the user's leaking onto both tracks.
+            var isMixed: Bool { system > 0 && mic + unplaced > 0 }
         }
 
         private(set) var labels: [String: Label] = [:]
+        /// Segments compared with the profile on their own, and their similarity.
+        private(set) var segmentScores: [UUID: Float] = [:]
 
         /// Counts the segment's words for the side it is on.
         mutating func record(label: String, side: MeetingSelf.Side?, words: Int) {
             switch side {
             case .mic?: labels[label, default: Label()].mic += words
             case .system?: labels[label, default: Label()].system += words
-            case nil: break
+            case nil: labels[label, default: Label()].unplaced += words
             }
         }
 
@@ -236,10 +261,23 @@ public struct LiveMeetingSpeakers: Sendable {
 
         /// Whether a segment heard under `label`, on `side`, is the user's. One on neither track counts as the
         /// microphone's under a label that is mostly the user's; otherwise the profile decides it.
-        func isUser(label: String, side: MeetingSelf.Side?) -> Bool {
-            let placed = side ?? (isMostlyUser(label) ? .mic : nil)
+        /// A `segment` compared on its own is decided by that comparison and its own track.
+        func isUser(label: String, side: MeetingSelf.Side?, segment: UUID? = nil) -> Bool {
             let alone = !labels.keys.contains(where: isRoomVoice)
+            if let segment, let own = segmentScores[segment] {
+                return MeetingSelf.isUser(side: side, similarity: own, alone: alone)
+            }
+            let placed = side ?? (isMostlyUser(label) ? .mic : nil)
             return MeetingSelf.isUser(side: placed, similarity: similarity(label), alone: alone)
+        }
+
+        /// The segment was compared with the profile on its own.
+        func hasOwnScore(_ segment: UUID) -> Bool { segmentScores[segment] != nil }
+
+        /// A segment on `side` under `label` is to be compared on its own: the tracks cannot place it, or its label is
+        /// mixed; never one loud on the system audio.
+        func wantsSegmentScore(_ label: String, side: MeetingSelf.Side?) -> Bool {
+            side != .system && (side == nil || labels[label]?.isMixed == true)
         }
 
         /// A segment on `side` under `label` is worth comparing with the profile: it is not loud on the system audio,
@@ -248,9 +286,14 @@ public struct LiveMeetingSpeakers: Sendable {
             side != .system && (labels[label]?.scores.count ?? 0) < MeetingSelf.profileStretches
         }
 
-        /// Records a comparison of the label's speech with the profile.
-        mutating func score(_ value: Float, label: String) {
+        /// Records a comparison of the label's speech with the profile: of `segments` on their own, and of the label
+        /// while it has fewer than ``MeetingSelf/profileStretches``. Returns whether the label's similarity changed.
+        @discardableResult
+        mutating func score(_ value: Float, label: String, segments: [UUID] = []) -> Bool {
+            for segment in segments { segmentScores[segment] = value }
+            guard segments.isEmpty || (labels[label]?.scores.count ?? 0) < MeetingSelf.profileStretches else { return false }
             labels[label, default: Label()].scores.append(value)
+            return true
         }
     }
 }

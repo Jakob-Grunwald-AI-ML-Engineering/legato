@@ -583,7 +583,7 @@ public actor MeetingSession {
                     guard !vector.isEmpty, vector.allSatisfy(\.isFinite) else { continue }
                     if let label = excerpt.userCheck {
                         let scores = profile.filter { $0.count == vector.count }.map { SpeakerClustering.dot($0, vector) }
-                        if let best = scores.max() { await self?.recordUserScore(best, label: label) }
+                        if let best = scores.max() { await self?.recordUserScore(best, label: label, segments: excerpt.segments) }
                         continue
                     }
                     let evidence = LiveMeetingSpeakers.Evidence(range: excerpt.range, vector: vector)
@@ -629,11 +629,13 @@ public actor MeetingSession {
 
     private func profileLoaded() { comparesProfile = voiceExcerpts != nil }
 
-    /// A label's speech was compared with the profile: its segments are judged again.
-    private func recordUserScore(_ score: Float, label: String) {
-        guard !discarded, liveUser != nil else { return }
-        liveUser?.score(score, label: label)
-        reconsider(label)
+    /// A label's speech, or some of its segments on their own, was compared with the profile: they are judged again.
+    private func recordUserScore(_ score: Float, label: String, segments compared: [UUID]) {
+        guard !discarded, var user = liveUser else { return }
+        let labelChanged = user.score(score, label: label, segments: compared)
+        liveUser = user
+        Self.log.info("Live profile check: label \(label, privacy: .public), \(compared.count, privacy: .public) segments, similarity \(score, format: .fixed(precision: 2), privacy: .public)")
+        reconsider(label, only: labelChanged ? nil : Set(compared))
     }
 
     /// The person the user's segments go to: the one named "Me", made on first use.
@@ -661,26 +663,54 @@ public actor MeetingSession {
         user.record(label: key, side: side, words: words)
         liveUser = user
         segmentLabels[segment.id] = (key, side)
-        if comparesProfile, user.wantsScore(key, side: side),
-           let excerpt = tracker.userExcerpt(label: key, in: segment.start..<segment.end) {
-            voiceExcerpts?.yield(excerpt)
+        if comparesProfile {
+            var excerpt: LiveMeetingSpeakers.Excerpt?
+            if user.wantsSegmentScore(key, side: side) {
+                let run = labelRun(ending: segment, label: key)
+                excerpt = tracker.userExcerpt(label: key, in: run.start..<segment.end, segments: run.segments + [segment.id])
+            }
+            if excerpt == nil, user.wantsScore(key, side: side) {
+                excerpt = tracker.userExcerpt(label: key, in: segment.start..<segment.end)
+            }
+            if let excerpt { voiceExcerpts?.yield(excerpt) }
         }
         if wasMostlyUser != user.isMostlyUser(key) { reconsider(key) }
-        return user.isUser(label: key, side: side)
+        return user.isUser(label: key, side: side, segment: segment.id)
     }
 
-    /// The label's segments are judged again (``LiveMeetingSpeakers/LiveUser``, after more of its words or a comparison
-    /// with the profile): those that are the user's now go to the user, those that no longer are go back to the label's
-    /// own person. A person the user named keeps its segments; one left without any goes into the user.
-    private func reconsider(_ label: String) {
+    /// The segments of `label` heard right before `segment` with no more than ``LiveMeetingSpeakers/LiveUser/joinGap``
+    /// between them, none loud on the system audio and none compared on its own yet: one spoken sentence the engine
+    /// cut up. Where the run starts, and its segments.
+    private func labelRun(ending segment: MeetingSegment, label: String) -> (start: TimeInterval, segments: [UUID]) {
+        var start = segment.start
+        var run: [UUID] = []
+        for previous in segments.reversed() {
+            guard let heard = segmentLabels[previous.id], heard.label == label, heard.side != .system,
+                  liveUser?.hasOwnScore(previous.id) != true, start - previous.end <= LiveMeetingSpeakers.LiveUser.joinGap,
+                  previous.start < start
+            else { break }
+            start = previous.start
+            run.insert(previous.id, at: 0)
+        }
+        return (start, run)
+    }
+
+    /// The label's segments (or only those in `only`) are judged again (``LiveMeetingSpeakers/LiveUser``, after more of
+    /// its words or a comparison with the profile): those that are the user's now go to the user, those that no longer
+    /// are go back to the label's own person. A person the user named keeps its segments, but for one compared with the
+    /// profile on its own: a live label can mix the user's voice with someone else's. A person left without any segments
+    /// goes into the user, unless the user named it.
+    private func reconsider(_ label: String, only: Set<UUID>? = nil) {
         guard let judge = liveUser else { return }
-        let own = labelPerson[label].flatMap { $0 == userPerson || directory.isRenamed($0) ? nil : $0 }
+        let labelOwner = labelPerson[label].flatMap { $0 == userPerson ? nil : $0 }
+        let own = labelOwner.flatMap { directory.isRenamed($0) ? nil : $0 }
         var moved = false
         for index in segments.indices {
-            guard let heard = segmentLabels[segments[index].id], heard.label == label else { continue }
+            let id = segments[index].id
+            guard let heard = segmentLabels[id], heard.label == label, only?.contains(id) ?? true else { continue }
             let speaker = segments[index].speaker
-            if judge.isUser(label: label, side: heard.side) {
-                guard speaker == own || speaker == nil else { continue }
+            if judge.isUser(label: label, side: heard.side, segment: id) {
+                guard speaker == (judge.hasOwnScore(id) ? labelOwner : own) || speaker == nil else { continue }
                 segments[index].speaker = userPersonID()
             } else {
                 guard let userPerson, speaker == userPerson else { continue }

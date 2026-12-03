@@ -515,6 +515,33 @@ import LegatoCore
         #expect(unmatched.speakers["P1"]?.name == "Speaker 1", "a voice that does not match the profile is not Me")
     }
 
+    @Test func inALabelMixingTheUserAndSomeoneElseEachLongEnoughSentenceIsJudgedOnItsOwn() async throws {
+        // UAT 2026-12-03 round 2, meeting 2: the engine gave the user (as loud on both tracks, the test VM's leak) and a
+        // remote voice one label, which the user named at the remote turn. The user's 3 s sentence came as two 1.5 s
+        // segments. The embedder tells the user by loudness: the user's speech is louder in the mix.
+        let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { samples in
+            samples.reduce(0, +) / Float(samples.count) > 0.1 ? [1, 0] : [0, 1]
+        })
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(1, mic: 0.2, system: 0.2)
+        await rig.hear(3, system: 0.05)
+        await rig.hear(3.5, mic: 0.2, system: 0.2)
+        rig.clock.now = 8
+        #expect(await eventually { rig.engineSamples.count >= Int(7.5 * 16_000) })
+        rig.engine.emit(finalEvent("Ja.", 0.2..<0.5, speaker: "1"))
+        rig.engine.emit(finalEvent("And I can bring the trailer.", 1.1..<3.9, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1"] })
+        await rig.session.renameSpeaker("P1", to: "rishi", at: SpeakerNameAnchor(start: 1.1, end: 3.9))
+        rig.engine.emit(finalEvent("Nine hundred is fine for me.", 4.1..<5.6, speaker: "1"))
+        rig.engine.emit(finalEvent("Can we pay in two parts?", 5.8..<7.3, speaker: "1"))
+
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1", "P2", "P2"] },
+                "the joined sentence matched the profile: Me, though its label is named")
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P1"]?.name == "rishi" && finished.speakers["P2"]?.name == SpeakerReassignment.userName)
+    }
+
     @Test func aNameIsBoundToTheTurnItWasGivenAt() async throws {
         let rig = Rig()
         defer { rig.cleanup() }
