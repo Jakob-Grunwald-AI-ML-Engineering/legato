@@ -36,7 +36,14 @@ public struct KeychainKeyStore: APIKeyStore {
         return query
     }
 
+    /// Internal and debug builds only: when the UserDefaults key ``keyFileDefaults`` names for this service (also a
+    /// launch argument, e.g. `-LegatoClaudeKeyFile <path>`) points to a readable file, its trimmed contents are the
+    /// key, ahead of the Keychain, for an ad-hoc signed test copy that cannot use the Keychain. Release builds do not
+    /// contain this.
     public func apiKey() throws -> String? {
+        #if DEBUG || LEGATO_INTERNAL
+        if let key = Self.keyFile(service: serviceName, UserDefaults.standard) { return key }
+        #endif
         var query = identity
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -63,4 +70,17 @@ public struct KeychainKeyStore: APIKeyStore {
         let status = SecItemDelete(identity as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
     }
+
+    #if DEBUG || LEGATO_INTERNAL
+    /// The UserDefaults key naming a key file, per Keychain service.
+    static let keyFileDefaults = [Self.service: "LegatoClaudeKeyFile", SonioxKey.service: "LegatoSonioxKeyFile"]
+
+    /// The trimmed contents of the key file for `service`, when it is readable and not empty. Never logged.
+    static func keyFile(service: String, _ defaults: UserDefaults) -> String? {
+        guard let name = keyFileDefaults[service], let path = defaults.string(forKey: name), !path.isEmpty,
+              let contents = try? String(contentsOfFile: (path as NSString).expandingTildeInPath, encoding: .utf8) else { return nil }
+        let key = contents.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
+    }
+    #endif
 }
