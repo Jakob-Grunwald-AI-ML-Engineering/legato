@@ -680,18 +680,25 @@ public actor MeetingSession {
 
     /// The segments of `label` heard right before `segment` with no more than ``LiveMeetingSpeakers/LiveUser/joinGap``
     /// between them, none loud on the system audio and none compared on its own yet: one spoken sentence the engine
-    /// cut up. Where the run starts, and its segments.
+    /// cut up. Where the run's speech starts, and its segments. A run a little short of one excerpt also takes up to
+    /// ``LiveMeetingSpeakers/LiveUser/edgePad`` of the quiet before it, never reaching into the segment before.
     private func labelRun(ending segment: MeetingSegment, label: String) -> (start: TimeInterval, segments: [UUID]) {
         var start = segment.start
         var run: [UUID] = []
+        var floor = -TimeInterval.infinity
         for previous in segments.reversed() {
             guard let heard = segmentLabels[previous.id], heard.label == label, heard.side != .system,
                   liveUser?.hasOwnScore(previous.id) != true, start - previous.end <= LiveMeetingSpeakers.LiveUser.joinGap,
                   previous.start < start
-            else { break }
+            else {
+                floor = previous.end
+                break
+            }
             start = previous.start
             run.insert(previous.id, at: 0)
         }
+        let needed = segment.end - LiveMeetingSpeakers.excerptSeconds
+        if needed < start { start = max(needed, start - LiveMeetingSpeakers.LiveUser.edgePad, floor) }
         return (start, run)
     }
 

@@ -17,6 +17,8 @@ public struct LiveMeetingSpeakers: Sendable {
     // Two non-overlapping two-second excerpts corroborate a match. The model's two-second window
     // has measured Mac timings, and a short interjection stays with the provider's label.
     static let excerptSamples = 2 * sampleRate
+    /// One excerpt's length and a little more, seconds, so rounding to samples still leaves a whole one.
+    static let excerptSeconds = Double(excerptSamples) / Double(sampleRate) + 0.02
     static let historyFrames = Int(60 / MeetingMixer.frameSeconds)
     static let queuedExcerpts = 8
     static let speakerLimit = 32
@@ -157,9 +159,7 @@ public struct LiveMeetingSpeakers: Sendable {
         func userExcerpt(label: String, in range: Range<TimeInterval>, segments: [UUID] = []) -> Excerpt? {
             var range = range
             if !segments.isEmpty {
-                // A little more than one excerpt, so rounding to samples still leaves a whole one.
-                let length = Double(excerptSamples) / Double(sampleRate) + 0.02
-                range = max(range.lowerBound, range.upperBound - length)..<range.upperBound
+                range = max(range.lowerBound, range.upperBound - excerptSeconds)..<range.upperBound
             }
             guard var excerpt = history.excerpts(for: "", in: range, after: 0).first else { return nil }
             excerpt.userCheck = label
@@ -216,6 +216,9 @@ public struct LiveMeetingSpeakers: Sendable {
         /// Segments of one label this close, seconds, are compared together: the engine cuts one spoken sentence into
         /// several (UAT 2026-12-03: 1.5 s + 1.5 s, 0.24 s apart; 0.24 s + 1.8 s, 0.48 s apart). An estimate.
         static let joinGap: TimeInterval = 0.6
+        /// The engine's segment edges are loose: a run this much short of one excerpt, seconds, is compared with the
+        /// quiet before it (UAT 2026-12-03: "Saturday works well for me as well." timed 1.92 s). An estimate.
+        static let edgePad: TimeInterval = 0.3
 
         struct Label: Sendable {
             var mic = 0

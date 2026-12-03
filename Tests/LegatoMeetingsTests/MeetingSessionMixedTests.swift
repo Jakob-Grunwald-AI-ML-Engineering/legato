@@ -542,6 +542,25 @@ import LegatoCore
         #expect(finished.speakers["P1"]?.name == "rishi" && finished.speakers["P2"]?.name == SpeakerReassignment.userName)
     }
 
+    @Test func aSentenceALittleShortOfOneExcerptIsComparedWithTheQuietBeforeIt() async throws {
+        // UAT 2026-12-03 round 3: the user's "Saturday works well for me as well." was timed 1.92 s, 0.3 s after the
+        // label's previous segment.
+        let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { samples in
+            samples.reduce(0, +) / Float(samples.count) > 0.1 ? [1, 0] : [0, 1]
+        })
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(3, system: 0.05)
+        await rig.hear(2.5, mic: 0.2, system: 0.2)
+        rig.clock.now = 6
+        #expect(await eventually { rig.engineSamples.count >= Int(5.5 * 16_000) })
+        rig.engine.emit(finalEvent("And I can bring the trailer.", 0.1..<2.9, speaker: "1"))
+        rig.engine.emit(finalEvent("Saturday works well for me.", 3.2..<5.1, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P2"] })
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P2"]?.name == SpeakerReassignment.userName)
+    }
+
     @Test func aNameIsBoundToTheTurnItWasGivenAt() async throws {
         let rig = Rig()
         defer { rig.cleanup() }
