@@ -480,6 +480,41 @@ import LegatoCore
         #expect(finished.mergedSpeakers == ["P1": "P2"])
     }
 
+    @Test func withTheUserAsLoudOnBothTracksTheProfileDecidesLive() async throws {
+        // The user's voice reaches the system audio as loud as the microphone (a call on the speakers echoing into the
+        // microphone, or the test VM's leak): the tracks place none of it; the profile decides.
+        func makeRig(matching: Bool) -> Rig {
+            Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { _ in
+                matching ? [1, 0] : [0, 1]
+            })
+        }
+        let rig = makeRig(matching: true)
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(3, mic: 0.2, system: 0.2)
+        await rig.hear(3, system: 0.2)
+        rig.clock.now = 6.5
+        #expect(await eventually { rig.engineSamples.count >= 6 * 16_000 })
+        rig.engine.emit(finalEvent("Good morning, let us start.", 0.1..<2.9, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P2"] }, "Me once its excerpt matched the profile")
+        rig.engine.emit(finalEvent("Thanks for having us here.", 3.1..<5.9, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P2", "P3"] }, "the remote turn under the same label")
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P2"]?.name == SpeakerReassignment.userName && finished.mergedSpeakers == ["P1": "P2"])
+        #expect(await rig.stored().map(\.text) == ["Good morning, let us start.", "Thanks for having us here."])
+
+        let other = makeRig(matching: false)
+        defer { other.cleanup() }
+        try await other.session.start()
+        await other.hear(3, mic: 0.2, system: 0.2)
+        other.clock.now = 3.5
+        #expect(await eventually { other.engineSamples.count >= 3 * 16_000 })
+        other.engine.emit(finalEvent("Good morning, let us start.", 0.1..<2.9, speaker: "1"))
+        #expect(await eventually { await other.stored().map(\.speaker) == ["P1"] })
+        let unmatched = await other.session.stop()
+        #expect(unmatched.speakers["P1"]?.name == "Speaker 1", "a voice that does not match the profile is not Me")
+    }
+
     @Test func aNameIsBoundToTheTurnItWasGivenAt() async throws {
         let rig = Rig()
         defer { rig.cleanup() }

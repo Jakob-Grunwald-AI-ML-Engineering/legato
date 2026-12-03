@@ -105,7 +105,7 @@ public enum SpeakerReassignment {
     }
 
     /// - Parameters:
-    ///   - user: the voice that is the user (``MeetingSelf/user(micDominant:similarity:)``), if any.
+    ///   - user: the voice that is the user (``MeetingSelf/user(sides:similarity:)``), if any.
     public static func apply(
         _ timeline: SpeakerTimeline, user: Int?, to segments: [MeetingSegment], directory start: SpeakerDirectory,
         evidence: Evidence = Evidence()

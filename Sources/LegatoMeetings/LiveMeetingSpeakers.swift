@@ -187,12 +187,13 @@ public struct LiveMeetingSpeakers: Sendable {
     }
 
     /// Which live segments of a Mac meeting (the microphone and the system audio both recorded) are the user's, by the
-    /// after-meeting cleanup's rules (``MeetingSelf``): a segment whose words are loud on the microphone
-    /// (``MeetingSelf/side(of:minimumWords:side:)``), or one on neither track under a live label whose words so far are
-    /// mostly the microphone's. With a voice profile, each label's microphone speech is compared with it (up to
-    /// ``MeetingSelf/profileStretches`` excerpts): a label that does not match is someone else on the microphone, and
-    /// from then on microphone speech is the user's only under a label that matches
-    /// (``MeetingSelf/isUser(micDominant:similarity:alone:)``). Without a profile, the tracks alone decide.
+    /// after-meeting cleanup's rules (``MeetingSelf/isUser(side:similarity:alone:)``): a segment whose words are loud on
+    /// the microphone (``MeetingSelf/side(of:minimumWords:side:)``), or one on neither track under a live label whose
+    /// words so far are mostly the microphone's. With a voice profile, each label's speech that is not loud on the system
+    /// audio is compared with it (up to ``MeetingSelf/profileStretches`` excerpts). A label that does not match is
+    /// someone else on the microphone, and from then on microphone speech is the user's only under a label that
+    /// matches. Speech about as loud on both tracks (a call on the speakers echoing into the microphone) is the user's
+    /// when its label matches, from the first comparison on. Without a profile, the tracks alone decide.
     struct LiveUser: Sendable {
         /// A label is someone else on the microphone once this many of its excerpts were compared. An estimate: one
         /// two-second excerpt can score low against a profile from another microphone.
@@ -233,21 +234,23 @@ public struct LiveMeetingSpeakers: Sendable {
             return similarity < MeetingSelf.profileThreshold
         }
 
-        /// Whether a segment heard under `label`, on `side`, is the user's.
+        /// Whether a segment heard under `label`, on `side`, is the user's. One on neither track counts as the
+        /// microphone's under a label that is mostly the user's; otherwise the profile decides it.
         func isUser(label: String, side: MeetingSelf.Side?) -> Bool {
-            let micDominant = side == .mic || (side == nil && isMostlyUser(label))
+            let placed = side ?? (isMostlyUser(label) ? .mic : nil)
             let alone = !labels.keys.contains(where: isRoomVoice)
-            return MeetingSelf.isUser(micDominant: micDominant, similarity: similarity(label), alone: alone)
+            return MeetingSelf.isUser(side: placed, similarity: similarity(label), alone: alone)
         }
 
-        /// More of the label's microphone speech is worth comparing with the profile.
-        func wantsScore(_ label: String) -> Bool { (labels[label]?.scores.count ?? 0) < MeetingSelf.profileStretches }
+        /// A segment on `side` under `label` is worth comparing with the profile: it is not loud on the system audio,
+        /// and the label has fewer than ``MeetingSelf/profileStretches`` comparisons.
+        func wantsScore(_ label: String, side: MeetingSelf.Side?) -> Bool {
+            side != .system && (labels[label]?.scores.count ?? 0) < MeetingSelf.profileStretches
+        }
 
-        /// Records a comparison; returns true when it made the label someone else on the microphone.
-        mutating func score(_ value: Float, label: String) -> Bool {
-            let before = isRoomVoice(label)
+        /// Records a comparison of the label's speech with the profile.
+        mutating func score(_ value: Float, label: String) {
             labels[label, default: Label()].scores.append(value)
-            return !before && isRoomVoice(label)
         }
     }
 }

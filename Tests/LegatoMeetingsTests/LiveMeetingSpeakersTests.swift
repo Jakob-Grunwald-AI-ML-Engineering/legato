@@ -49,14 +49,29 @@ struct LiveMeetingSpeakersTests {
         #expect(!user.isUser(label: "2", side: nil) && !user.isUser(label: "1", side: .system))
 
         // Someone else in the room: label 3's microphone speech does not match the profile, twice.
-        let first = user.score(0.2, label: "3")
-        let second = user.score(0.25, label: "3")
-        #expect(!first && second, "a second low score makes it someone else")
-        #expect(!user.isUser(label: "3", side: .mic))
-        _ = user.score(0.7, label: "1")
+        user.score(0.2, label: "3")
+        #expect(!user.isRoomVoice("3") && user.isUser(label: "3", side: .mic), "one low score is not enough")
+        user.score(0.25, label: "3")
+        #expect(user.isRoomVoice("3") && !user.isUser(label: "3", side: .mic), "a second low score makes it someone else")
+        user.score(0.7, label: "1")
         #expect(user.isUser(label: "1", side: .mic), "a label that matches stays the user's")
         #expect(!user.isUser(label: "2", side: .mic), "with company on the microphone, an unmatched label is not")
-        #expect(user.wantsScore("1"), "one more of its excerpts may be compared")
+        #expect(user.wantsScore("1", side: .mic) && !user.wantsScore("2", side: .system), "one more of its excerpts may be compared")
+    }
+
+    @Test func withTheUserAboutAsLoudOnBothTracksTheProfileDecides() {
+        // The user's voice reaches the system audio as loud as the microphone (a call on the speakers, the test VM's
+        // leak): no segment of theirs is on a side.
+        var user = LiveMeetingSpeakers.LiveUser()
+        user.record(label: "1", side: nil, words: 8)
+        user.record(label: "2", side: .system, words: 9)
+        #expect(!user.isUser(label: "1", side: nil), "not yet compared")
+        #expect(user.wantsScore("1", side: nil))
+        user.score(0.6, label: "1")
+        #expect(user.isUser(label: "1", side: nil), "one matching comparison is enough")
+        user.score(0.3, label: "4")
+        #expect(!user.isUser(label: "4", side: nil), "a label that does not match")
+        #expect(!user.isUser(label: "2", side: .system))
     }
 }
 

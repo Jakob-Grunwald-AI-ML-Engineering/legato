@@ -629,17 +629,11 @@ public actor MeetingSession {
 
     private func profileLoaded() { comparesProfile = voiceExcerpts != nil }
 
-    /// A label's microphone speech was compared with the profile. A label found to be someone else on the microphone
-    /// takes back the segments given to the user under it.
+    /// A label's speech was compared with the profile: its segments are judged again.
     private func recordUserScore(_ score: Float, label: String) {
-        guard !discarded, liveUser?.score(score, label: label) == true, let user = userPerson else { return }
-        var changed = false
-        for index in segments.indices where segments[index].speaker == user && segmentLabels[segments[index].id]?.label == label {
-            segments[index].speaker = person(for: label)
-            changed = true
-        }
-        if changed { saveAllSegments() }
-        publish()
+        guard !discarded, liveUser != nil else { return }
+        liveUser?.score(score, label: label)
+        reconsider(label)
     }
 
     /// The person the user's segments go to: the one named "Me", made on first use.
@@ -667,30 +661,37 @@ public actor MeetingSession {
         user.record(label: key, side: side, words: words)
         liveUser = user
         segmentLabels[segment.id] = (key, side)
-        if side == .mic, comparesProfile, user.wantsScore(key),
+        if comparesProfile, user.wantsScore(key, side: side),
            let excerpt = tracker.userExcerpt(label: key, in: segment.start..<segment.end) {
             voiceExcerpts?.yield(excerpt)
         }
-        let isUser = user.isUser(label: key, side: side)
-        if !wasMostlyUser, user.isMostlyUser(key) { adoptLabel(key) }
-        return isUser
+        if wasMostlyUser != user.isMostlyUser(key) { reconsider(key) }
+        return user.isUser(label: key, side: side)
     }
 
-    /// A label's words turned out to be mostly the user's: its person's segments heard under it that are not loud on
-    /// the system audio go to the user, and a person left without any goes into the user. A person the user named stays.
-    private func adoptLabel(_ label: String) {
-        guard let person = labelPerson[label], person != userPerson, directory.speakers[person] != nil,
-              !directory.isRenamed(person) else { return }
-        let user = userPersonID()
+    /// The label's segments are judged again (``LiveMeetingSpeakers/LiveUser``, after more of its words or a comparison
+    /// with the profile): those that are the user's now go to the user, those that no longer are go back to the label's
+    /// own person. A person the user named keeps its segments; one left without any goes into the user.
+    private func reconsider(_ label: String) {
+        guard let judge = liveUser else { return }
+        let own = labelPerson[label].flatMap { $0 == userPerson || directory.isRenamed($0) ? nil : $0 }
         var moved = false
-        for index in segments.indices where segments[index].speaker == person {
-            guard let heard = segmentLabels[segments[index].id], heard.label == label, heard.side != .system else { continue }
-            segments[index].speaker = user
+        for index in segments.indices {
+            guard let heard = segmentLabels[segments[index].id], heard.label == label else { continue }
+            let speaker = segments[index].speaker
+            if judge.isUser(label: label, side: heard.side) {
+                guard speaker == own || speaker == nil else { continue }
+                segments[index].speaker = userPersonID()
+            } else {
+                guard let userPerson, speaker == userPerson else { continue }
+                segments[index].speaker = person(for: label)
+            }
             moved = true
         }
-        if !segments.contains(where: { $0.speaker == person }) {
-            saveSpeakerChange(directory.merge(person, into: user))
-        } else if moved {
+        guard moved else { return }
+        if let own, directory.speakers[own] != nil, !segments.contains(where: { $0.speaker == own }) {
+            saveSpeakerChange(directory.merge(own, into: userPersonID()))
+        } else {
             saveAllSegments()
             publish()
         }

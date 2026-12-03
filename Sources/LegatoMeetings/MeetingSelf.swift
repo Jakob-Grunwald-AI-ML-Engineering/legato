@@ -48,7 +48,7 @@ public struct TrackEnergy: Sendable, Equatable, Codable {
 /// iPhone (one microphone) from the profile alone. Only the user who records is ever recognised.
 public enum MeetingSelf {
     /// Which recorded track a word is clearly louder on.
-    public enum Side: Sendable, Equatable { case mic, system }
+    public enum Side: String, Sendable, Equatable, Codable { case mic, system }
 
     /// One track must be this many dB louder than the other for a word to count as its side. An estimate: echo that
     /// leaks from the speakers into the microphone is quieter than this, the user's own voice far louder.
@@ -115,31 +115,35 @@ public enum MeetingSelf {
     /// The voice's decided words are mostly the microphone's.
     public static func isMicDominant(_ sides: [Side]) -> Bool { dominant(sides) == .mic }
 
-    /// Whether speech is the user's: it must be the microphone's. When it is the only speech on the microphone
-    /// (`alone`) the tracks decide: a profile recorded on another microphone can score low against the user's own
-    /// meeting voice. With company on the microphone (people in the room), its `similarity` to the profile must reach
-    /// ``profileThreshold``. With one track only (the iPhone) pass `micDominant` true and `alone` false: the profile
-    /// alone decides. The after-meeting cleanup asks it per voice (``user(micDominant:similarity:)``), the live session
-    /// per segment.
-    public static func isUser(micDominant: Bool, similarity: Float?, alone: Bool) -> Bool {
-        guard micDominant else { return false }
-        return alone || (similarity ?? -.infinity) >= profileThreshold
+    /// Whether speech is the user's. Speech loud on the system audio never is. Speech loud on the microphone is when it
+    /// is the only speech there (`alone`): the tracks decide, as a profile recorded on another microphone can score low
+    /// against the user's own meeting voice; with company on the microphone (people in the room) its `similarity` to the
+    /// profile must reach ``profileThreshold``. Speech the tracks cannot place (`side` nil: about as loud on both, as
+    /// when the far end plays through the speakers into the microphone, or the meeting has one track only, the iPhone)
+    /// is the user's when its similarity reaches ``profileThreshold``: the profile alone decides. The after-meeting
+    /// cleanup asks it per voice (``user(sides:similarity:)``), the live session per segment.
+    public static func isUser(side: Side?, similarity: Float?, alone: Bool) -> Bool {
+        let matches = (similarity ?? -.infinity) >= profileThreshold
+        switch side {
+        case .system?: return false
+        case .mic?: return alone || matches
+        case nil: return matches
+        }
     }
 
     /// Which voice is the user, if any.
     /// - Parameters:
-    ///   - micDominant: per voice, whether it is the microphone's (``isMicDominant(_:)``); nil when the meeting has one
-    ///     track only (the iPhone).
+    ///   - sides: per voice, the track most of its decided words are on (``dominant(_:minimumWords:)``); a voice the
+    ///     tracks cannot place is missing. Nil when the meeting has one track only (the iPhone).
     ///   - similarity: per voice, its similarity to the user's voice profile; nil without a profile.
-    /// - Returns: of the voices ``isUser(micDominant:similarity:alone:)`` accepts, the one that best matches the profile:
-    ///   with two tracks the only microphone voice, or with several (people in the room) the best match; with one track,
-    ///   the best profile match. Nil when nothing qualifies.
-    public static func user(micDominant: [Int: Bool]?, similarity: [Int: Float]?) -> Int? {
-        let voices = micDominant.map { Array($0.keys) } ?? Array((similarity ?? [:]).keys)
-        let candidates = micDominant.map { $0.filter(\.value).count } ?? 0
-        let users = voices.filter {
-            isUser(micDominant: micDominant?[$0] ?? true, similarity: similarity?[$0], alone: micDominant != nil && candidates == 1)
-        }
+    /// - Returns: with two tracks the only microphone voice; otherwise, of the voices
+    ///   ``isUser(side:similarity:alone:)`` accepts, the one that best matches the profile (people in the room, the
+    ///   user's voice about as loud on both tracks, or one track). Nil when nothing qualifies.
+    public static func user(sides: [Int: Side]?, similarity: [Int: Float]?) -> Int? {
+        let mic = (sides ?? [:]).filter { $0.value == .mic }.map(\.key)
+        if mic.count == 1 { return mic[0] }
+        let voices = Set(mic).union((similarity ?? [:]).keys)
+        let users = voices.filter { isUser(side: sides?[$0], similarity: similarity?[$0], alone: false) }
         return users.max { (similarity?[$0] ?? -.infinity, -$0) < (similarity?[$1] ?? -.infinity, -$1) }
     }
 

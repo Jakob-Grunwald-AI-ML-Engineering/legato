@@ -348,15 +348,38 @@ import LegatoCore
         #expect(!MeetingSelf.isMicDominant(Array(repeating: .mic, count: 6) + Array(repeating: .system, count: 4)))
 
         // Mac with a profile: the microphone voice that matches; a remote voice never, however similar.
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: false, 2: true], similarity: [0: 0.2, 1: 0.9, 2: 0.6]) == 2)
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: false], similarity: [0: 0.2]) == 0, "the only microphone voice, even when a profile from another mic scores low")
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .system, 2: .mic], similarity: [0: 0.2, 1: 0.9, 2: 0.6]) == 2)
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .system], similarity: [0: 0.2]) == 0, "the only microphone voice, even when a profile from another mic scores low")
         // Mac without a profile: only when one voice is the microphone's.
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: false], similarity: nil) == 0)
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: true], similarity: nil) == nil, "two people in the room")
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: true], similarity: [0: 0.2, 1: 0.3]) == nil, "two in the room, neither matches")
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .system], similarity: nil) == 0)
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .mic], similarity: nil) == nil, "two people in the room")
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .mic], similarity: [0: 0.2, 1: 0.3]) == nil, "two in the room, neither matches")
         // iPhone: the profile alone; without it, nobody.
-        #expect(MeetingSelf.user(micDominant: nil, similarity: [0: 0.3, 1: 0.7]) == 1)
-        #expect(MeetingSelf.user(micDominant: nil, similarity: nil) == nil)
+        #expect(MeetingSelf.user(sides: nil, similarity: [0: 0.3, 1: 0.7]) == 1)
+        #expect(MeetingSelf.user(sides: nil, similarity: nil) == nil)
+    }
+
+    @Test func whenTheTracksCannotTellTheUsersVoiceTheProfileFindsIt() {
+        // Voice 0 is about as loud on both tracks (a call on the speakers echoing into the microphone, or the test VM's
+        // leak): the tracks place no voice on the microphone, voice 1 is remote.
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: [0: 0.6, 1: 0.2]) == 0)
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: [0: 0.3, 1: 0.2]) == nil, "no voice matches")
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: nil) == nil, "without a profile nobody can tell")
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: [1: 0.9]) == nil, "a remote voice never, however similar")
+        #expect(MeetingSelf.isUser(side: nil, similarity: 0.6, alone: true) && !MeetingSelf.isUser(side: nil, similarity: nil, alone: true))
+    }
+
+    @Test func withoutTheUserAFillerOnlyPersonIsStillAbsorbed() {
+        // UAT of 2026-12-03, meeting 2: no user was found, and "Speaker 3" kept only "Ja." and "Mhm.". Fewer than 2 %
+        // of the words (smallShare) without the user still go to the voice they are on, or to their neighbour.
+        let first = segment((0..<50).map { "a\($0)" }, from: 0, speaker: "P1")
+        let ja = segment(["Ja."], from: 20.5, speaker: "P3")
+        let second = segment((0..<50).map { "b\($0)" }, from: 21, speaker: "P2")
+        let mhm = segment(["Mhm."], from: 41.5, speaker: "P3")
+        let voices = timeline(duration: 42, [(0, 0, 20), (2, 20.5, 20.9), (1, 21, 41), (2, 41.5, 41.9)], voices: 3)
+        let result = SpeakerReassignment.apply(voices, user: nil, to: [first, ja, second, mhm], directory: people(3))
+        #expect(result.segments.map(\.speaker) == ["P1", "P2", "P2", "P2"])
+        #expect(result.directory.speakers.keys.sorted() == ["P1", "P2"] && result.user == nil)
     }
 
     // MARK: Clustering
