@@ -85,6 +85,17 @@ public struct SpeakerAnalysis: Sendable, Codable {
         sides.map { sides in Dictionary(uniqueKeysWithValues: (0..<timeline.clusterCount).map { ($0, sides[$0] == .mic) }) }
     }
 
+    /// What the user was looked for by, numbers only: each voice's track and profile similarity, e.g.
+    /// `v0 system 0.31, v1 neither 0.52`; "no profile" when none was compared.
+    public var userEvidence: String {
+        let voices = (0..<timeline.clusterCount).map { voice in
+            let side = sides.map { $0[voice].map(\.rawValue) ?? "neither" } ?? "one track"
+            let score = similarity?[voice].map { String(format: " %.2f", $0) } ?? ""
+            return "v\(voice) \(side)\(score)"
+        }
+        return voices.joined(separator: ", ") + (similarity == nil ? "; no profile" : "")
+    }
+
     /// The segments and people after the cleanup (``SpeakerReassignment``).
     public func apply(to segments: [MeetingSegment], directory: SpeakerDirectory) -> SpeakerReassignment.Result {
         SpeakerReassignment.apply(timeline, user: user, to: segments, directory: directory, evidence: evidence)

@@ -336,7 +336,7 @@ public final class MeetingServices {
             let (run, audio, voices) = (analysis.runSeconds, analysis.audioSeconds, analysis.timeline.clusterCount)
             let (parts, merges, added, user) = (result.addedSegments, result.merges.count, result.newPeople.count, result.user != nil)
             Self.log.info(
-                "Speakers checked in \(run, format: .fixed(precision: 1)) s for \(audio, format: .fixed(precision: 0)) s of audio: \(voices) voices, \(parts) split parts, \(merges) merges, \(added) new people, user found: \(user)")
+                "Speakers checked in \(run, format: .fixed(precision: 1)) s for \(audio, format: .fixed(precision: 0)) s of audio: \(voices) voices, \(parts) split parts, \(merges) merges, \(added) new people, user found: \(user) (\(analysis.userEvidence, privacy: .public)), name notes: \(result.nameNotes.count)")
             return saved.meeting
         } catch {
             Self.log.error("Speaker check failed, the meeting keeps the live speakers: \(error.localizedDescription, privacy: .public)")
