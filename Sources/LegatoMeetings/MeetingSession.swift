@@ -56,8 +56,15 @@ public struct MeetingSnapshot: Sendable, Equatable {
 ///   and, with several sources, the mix on `.mixed`. With one source its track is the mix.
 /// - **Speakers.** The engine labels each final segment with a speaker of its own ("1", "2", …); the first
 ///   time a label appears it becomes a person (``Meeting/speakers``, "Speaker N"), and the segment names that person.
-///   A rename while recording goes through ``renameSpeaker(_:to:)``; a person renamed to another's name is merged
-///   into that person, in the segments too.
+///   A rename while recording goes through ``renameSpeaker(_:to:at:)``; a person renamed to another's name is merged
+///   into that person, in the segments too. The name is bound to the turn it was given at (``SpeakerInfo/nameAnchor``),
+///   so the after-meeting cleanup can make it follow that voice.
+/// - **Me, live (Mac).** With the microphone and the system audio both recorded, the mixer measures each track's
+///   loudness and the session keeps the last minute of it with the mix (``LiveMeetingSpeakers``). A final segment loud
+///   on the microphone is the user's, by the rules the after-meeting cleanup uses (``MeetingSelf``), and goes to one
+///   person named "Me" whatever label the engine gave it; with a voice profile and an embedder, the labels' microphone
+///   speech is compared with it too (``LiveMeetingSpeakers/LiveUser``). A label whose words are mostly the user's gets
+///   no person of its own. Remote speech keeps the engine's labels.
 /// - **Gaps.** An engine whose connection was down reports the stretch it never heard
 ///   (``TranscriptEvent/isGap``); the session records it as a ``TranscriptGap`` on the meeting.
 /// - **Pause** silences every source (and the mix) and records one ``PausedRange``; **mute** silences one
@@ -111,6 +118,14 @@ public actor MeetingSession {
     /// The engine's speaker label → person id.
     private var labelPerson: [String: PersonID] = [:]
     private var voiceTracker: LiveMeetingSpeakers.Tracker?
+    /// The user's segments, on a Mac meeting (both tracks); nil otherwise.
+    private var liveUser: LiveMeetingSpeakers.LiveUser?
+    /// The person the user's segments go to ("Me"), once one was heard.
+    private var userPerson: PersonID?
+    /// The live label and track of each segment judged for the user, to move it again when its label changes sides.
+    private var segmentLabels: [UUID: (label: String, side: MeetingSelf.Side?)] = [:]
+    /// The voice profile can be compared (it was loaded and is not empty).
+    private var comparesProfile = false
     private var voiceExcerpts: AsyncStream<LiveMeetingSpeakers.Excerpt>.Continuation?
     private var voiceCompletion: (stream: AsyncStream<Void>, continuation: AsyncStream<Void>.Continuation)?
     private var voiceTask: Task<Void, Never>?
@@ -313,9 +328,10 @@ public actor MeetingSession {
     /// Gives a person a name while the meeting runs. Another person with that name merges with this one. The
     /// session owns the people while it records, so the rename goes through it: it shows in the next snapshot, is
     /// saved, and the engine's later labels keep it (they only add people for labels never seen).
-    public func renameSpeaker(_ person: PersonID, to name: String) {
+    /// - Parameter anchor: the turn the name was given at, which the name follows after the meeting.
+    public func renameSpeaker(_ person: PersonID, to name: String, at anchor: SpeakerNameAnchor? = nil) {
         guard !stopped, !discarded, directory.speakers[person] != nil else { return }
-        let merge = directory.rename(person, to: name)
+        let merge = directory.rename(person, to: name, at: anchor)
         saveSpeakerChange(merge)
     }
 
@@ -324,6 +340,7 @@ public actor MeetingSession {
         if let merge {
             // The engine's label for the merged person is the other person's from now on.
             for (label, owner) in labelPerson where owner == merge.from { labelPerson[label] = merge.into }
+            if userPerson == merge.from { userPerson = merge.into }
             voiceTracker?.forget(merge.from)
             segments = merge.apply(to: segments)
             let all = segments
@@ -493,13 +510,17 @@ public actor MeetingSession {
         } else {
             frames = mixer.advance(to: min(mixEnd ?? .infinity, max(0, elapsed - Self.mixLatency)))
         }
-        for samples in frames {
+        let levels = mixer.takeLevels()
+        for (index, samples) in frames.enumerated() {
             let chunk = AudioChunk(samples: samples, format: format)
             if case .dropped? = engineFeed?.yield(chunk) {
-                // The engine clocks what it receives by sample count. A feed drop can shift its timestamps.
+                // The engine clocks what it receives by sample count. A feed drop can shift its timestamps, so neither
+                // the voices nor the tracks' loudness line up with its segments any more.
                 endLiveSpeakers()
+                voiceTracker = nil
+                liveUser = nil
             } else {
-                voiceTracker?.append(samples)
+                voiceTracker?.append(samples, levels: levels.indices.contains(index) ? levels[index] : [:])
             }
             // With one source, its own track is the mix.
             guard sources.count > 1 else { continue }
@@ -513,7 +534,8 @@ public actor MeetingSession {
     // MARK: Speakers
 
     private func person(for label: String) -> PersonID {
-        if let known = labelPerson[label] { return known }
+        // A label whose person went into Me gets a person of its own again for speech that is not the user's.
+        if let known = labelPerson[label], known != userPerson { return known }
         let before = directory
         let id = directory.add()
         labelPerson[label] = id
@@ -524,16 +546,32 @@ public actor MeetingSession {
         return id
     }
 
+    /// The Mac's two tracks are both recorded: the session can tell the user's segments live.
+    private var hasBothTracks: Bool {
+        let streams = Set(sources.map(\.stream))
+        return streams.contains(.mic) && streams.contains(.system)
+    }
+
     private func beginLiveSpeakers(_ format: AudioFormatSpec) {
-        guard let liveSpeakers, format.sampleRate == Double(LiveMeetingSpeakers.sampleRate), format.channelCount == 1 else { return }
+        guard liveSpeakers != nil || hasBothTracks, format.sampleRate == Double(LiveMeetingSpeakers.sampleRate), format.channelCount == 1
+        else { return }
         voiceTracker = LiveMeetingSpeakers.Tracker(settings: liveSpeakers)
+        if hasBothTracks {
+            mixer.measuresLevels = true
+            liveUser = LiveMeetingSpeakers.LiveUser()
+        }
+        guard let liveSpeakers else { return }
         let (excerpts, continuation) = AsyncStream.makeStream(
             of: LiveMeetingSpeakers.Excerpt.self, bufferingPolicy: .bufferingNewest(LiveMeetingSpeakers.queuedExcerpts))
         let completion = AsyncStream.makeStream(of: Void.self)
         voiceExcerpts = continuation
         voiceCompletion = completion
+        let wantsProfile = hasBothTracks
         voiceTask = Task.detached(priority: .utility) { [weak self] in
             defer { completion.continuation.finish() }
+            // Kept in this task's memory only, like every embedding of the meeting.
+            let profile = wantsProfile ? await liveSpeakers.userProfile() : []
+            if !profile.isEmpty { await self?.profileLoaded() }
             for await excerpt in excerpts {
                 let samples = excerpt.samples()
                 let power = samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)
@@ -543,6 +581,11 @@ public actor MeetingSession {
                     let vector = try await liveSpeakers.embed(samples)
                     guard !Task.isCancelled else { return }
                     guard !vector.isEmpty, vector.allSatisfy(\.isFinite) else { continue }
+                    if let label = excerpt.userCheck {
+                        let scores = profile.filter { $0.count == vector.count }.map { SpeakerClustering.dot($0, vector) }
+                        if let best = scores.max() { await self?.recordUserScore(best, label: label) }
+                        continue
+                    }
                     let evidence = LiveMeetingSpeakers.Evidence(range: excerpt.range, vector: vector)
                     await self?.recordVoice(evidence, for: excerpt.person)
                 } catch {
@@ -554,6 +597,7 @@ public actor MeetingSession {
         }
     }
 
+    /// Ends the voice embeddings. The tracks' loudness stays: telling the user by the tracks needs no model.
     private func endLiveSpeakers() {
         voiceTask?.cancel()
         voiceTask = nil
@@ -561,7 +605,7 @@ public actor MeetingSession {
         voiceExcerpts = nil
         voiceCompletion?.continuation.finish()
         voiceCompletion = nil
-        voiceTracker = nil
+        comparesProfile = false
     }
 
     private func drainLiveSpeakers() async {
@@ -581,6 +625,80 @@ public actor MeetingSession {
     private func recordVoice(_ evidence: LiveMeetingSpeakers.Evidence, for person: PersonID) {
         guard !discarded, let merge = voiceTracker?.record(evidence, for: person, directory: directory) else { return }
         saveSpeakerChange(directory.merge(merge.from, into: merge.into))
+    }
+
+    private func profileLoaded() { comparesProfile = voiceExcerpts != nil }
+
+    /// A label's microphone speech was compared with the profile. A label found to be someone else on the microphone
+    /// takes back the segments given to the user under it.
+    private func recordUserScore(_ score: Float, label: String) {
+        guard !discarded, liveUser?.score(score, label: label) == true, let user = userPerson else { return }
+        var changed = false
+        for index in segments.indices where segments[index].speaker == user && segmentLabels[segments[index].id]?.label == label {
+            segments[index].speaker = person(for: label)
+            changed = true
+        }
+        if changed { saveAllSegments() }
+        publish()
+    }
+
+    /// The person the user's segments go to: the one named "Me", made on first use.
+    private func userPersonID() -> PersonID {
+        if let userPerson, directory.speakers[userPerson] != nil { return userPerson }
+        let id = directory.speakers.first { $0.value.name == SpeakerReassignment.userName }?.key
+            ?? {
+                let added = directory.add()
+                directory.rename(added, to: SpeakerReassignment.userName)
+                return added
+            }()
+        userPerson = id
+        meeting.speakers = directory.speakers
+        saveMeeting()
+        return id
+    }
+
+    /// Judges a final segment for the user (a Mac meeting); returns whether it is the user's.
+    private func judgeUser(_ segment: MeetingSegment, label: String?) -> Bool {
+        guard var user = liveUser, let tracker = voiceTracker else { return false }
+        let key = label ?? ""
+        let side = tracker.side(of: segment)
+        let words = segment.words?.count ?? segment.text.split(whereSeparator: \.isWhitespace).count
+        let wasMostlyUser = user.isMostlyUser(key)
+        user.record(label: key, side: side, words: words)
+        liveUser = user
+        segmentLabels[segment.id] = (key, side)
+        if side == .mic, comparesProfile, user.wantsScore(key),
+           let excerpt = tracker.userExcerpt(label: key, in: segment.start..<segment.end) {
+            voiceExcerpts?.yield(excerpt)
+        }
+        let isUser = user.isUser(label: key, side: side)
+        if !wasMostlyUser, user.isMostlyUser(key) { adoptLabel(key) }
+        return isUser
+    }
+
+    /// A label's words turned out to be mostly the user's: its person's segments heard under it that are not loud on
+    /// the system audio go to the user, and a person left without any goes into the user. A person the user named stays.
+    private func adoptLabel(_ label: String) {
+        guard let person = labelPerson[label], person != userPerson, directory.speakers[person] != nil,
+              !directory.isRenamed(person) else { return }
+        let user = userPersonID()
+        var moved = false
+        for index in segments.indices where segments[index].speaker == person {
+            guard let heard = segmentLabels[segments[index].id], heard.label == label, heard.side != .system else { continue }
+            segments[index].speaker = user
+            moved = true
+        }
+        if !segments.contains(where: { $0.speaker == person }) {
+            saveSpeakerChange(directory.merge(person, into: user))
+        } else if moved {
+            saveAllSegments()
+            publish()
+        }
+    }
+
+    private func saveAllSegments() {
+        let all = segments
+        save { [store, id = meeting.id] in try await store.replaceSegments(all, for: id) }
     }
 
     // MARK: Events
@@ -615,10 +733,12 @@ public actor MeetingSession {
             start = min(heardAt ?? end, end)
         }
         var segment = MeetingSegment(stream: .mixed, text: text, start: start, end: end, words: event.words)
-        segment.speaker = event.speaker.map(person(for:))
+        let isUser = judgeUser(segment, label: event.speaker)
+        segment.speaker = isUser ? userPersonID() : event.speaker.map(person(for:))
         segments.append(segment)
         save { [store, id = meeting.id, segment] in try await store.appendSegment(segment, to: id) }
-        if let speaker = segment.speaker, let range = event.range,
+        // The user's segments are not evidence for matching the engine's labels.
+        if !isUser, let speaker = segment.speaker, let range = event.range,
            let excerpts = voiceTracker?.excerpts(for: speaker, in: range) {
             for excerpt in excerpts { voiceExcerpts?.yield(excerpt) }
         }

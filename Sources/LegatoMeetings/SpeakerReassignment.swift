@@ -39,8 +39,13 @@ public enum SpeakerReassignment {
     /// ``cleanShare`` of its voice through it: a clean interjection. Estimates.
     public static let cleanRunWords = 2
     public static let cleanShare: Float = 0.1
-    /// A voice nobody holds becomes a new person only with at least this many words. An estimate.
+    /// A voice nobody holds becomes a new person only with at least this many words, and every person the cleanup
+    /// leaves (but the user and the people the user named) keeps at least this many: fewer go to the voice they sound
+    /// like, else to their neighbouring speaker (``smallShare``). An estimate.
     public static let minimumWordsForNewPerson = 20
+    /// …unless they hold at least this share of the transcript's words: in a short transcript a few words can be a
+    /// real participant. An estimate; from about 1,000 words on the 20 words decide.
+    public static let smallShare = 0.02
     /// ReDimNet centroid similarity required to fold an otherwise unheld voice into a held one on the same track.
     public static let duplicateSimilarity: Float = 0.65
     /// Minimum clear support before a live label is folded into another label on the same inferred voice.
@@ -62,6 +67,8 @@ public enum SpeakerReassignment {
         public var user: PersonID?
         /// The person each voice was given to.
         public var voicePeople: [Int: PersonID]
+        /// What happened to names given during the meeting whose voice is someone else's now (``followNames``).
+        public var nameNotes: [SpeakerNameNote] = []
     }
 
     /// What else the cleanup knows beside the timeline.
@@ -270,6 +277,19 @@ public enum SpeakerReassignment {
             first = last + 1
         }
 
+        // 7b. Nobody but the user and the people the user named keeps fewer than minimumWordsForNewPerson words.
+        assigned = assigned.map(resolve)
+        let small = absorbSmallPeople(&assigned, units, wordSegments: wordSegments, owner: &owner, home: home,
+                                      user: user, directory: directory, evidence: evidence)
+        for (person, receiver) in small.sorted(by: { idOrder($0.key, $1.key) }) {
+            if let index = newPeople.firstIndex(of: person) {
+                newPeople.remove(at: index)
+                directory.withdraw(person)
+            } else if let receiver {
+                merges.append(directory.merge(person, into: receiver))
+            }
+        }
+
         // 8. The user.
         var userPerson: PersonID?
         if let user, let person = owner[user] {
@@ -323,11 +343,157 @@ public enum SpeakerReassignment {
             }
         }
 
+        // 10. Names follow the voice they were given to.
+        let nameNotes = followNames(&result, directory: &directory, user: &userPerson, merges: &merges)
+
         var voicePeople: [Int: PersonID] = [:]
         for (cluster, person) in owner { voicePeople[cluster] = resolve(person) }
         return Result(
             segments: result, directory: directory, splitSegments: splitSegments, addedSegments: added, movedWords: moved,
-            merges: merges, newPeople: newPeople.compactMap(resolve), user: userPerson, voicePeople: voicePeople)
+            merges: merges, newPeople: newPeople.compactMap(resolve), user: userPerson, voicePeople: voicePeople,
+            nameNotes: nameNotes)
+    }
+
+    /// A name the user gave during the meeting named whoever spoke where it was given (``SpeakerInfo/nameAnchor``). When
+    /// another person holds most of the words there after the check, the name moves to that person, who keeps the
+    /// anchor, and the person it leaves is "Speaker N" again (or "Me", when that person is the user). It stays, and is
+    /// to be checked, when that other person is the user or already has a name the user gave. Each case is noted.
+    /// A person the name leaves who is the user becomes "Me", merged into whoever is "Me" already (`merges`).
+    public static func followNames(
+        _ segments: inout [MeetingSegment], directory: inout SpeakerDirectory, user: inout PersonID?, merges: inout [SpeakerDirectory.Merge]
+    ) -> [SpeakerNameNote] {
+        var notes: [SpeakerNameNote] = []
+        let anchored = directory.speakers.compactMap { id, info in info.nameAnchor.map { (id, info.name, $0) } }
+            .sorted { idOrder($0.0, $1.0) }
+        for (person, name, anchor) in anchored {
+            guard let holder = majority(in: anchor, of: segments), holder != person, directory.speakers[holder] != nil else { continue }
+            if holder == user || directory.isRenamed(holder) {
+                notes.append(SpeakerNameNote(name: name, kind: .check))
+                continue
+            }
+            directory.rename(person, to: "")
+            directory.rename(holder, to: name, at: anchor)
+            notes.append(SpeakerNameNote(name: name, kind: .moved))
+            if person == user, let merge = directory.rename(person, to: userName) {
+                merges.append(merge)
+                segments = merge.apply(to: segments)
+                user = merge.into
+            }
+        }
+        return notes
+    }
+
+    /// The person holding more than half of the words spoken within `anchor` (a word by its middle, a segment without
+    /// word times by its own); nil when nobody does.
+    static func majority(in anchor: SpeakerNameAnchor, of segments: [MeetingSegment]) -> PersonID? {
+        var counts: [PersonID: Int] = [:]
+        var total = 0
+        func inside(_ start: TimeInterval, _ end: TimeInterval) -> Bool {
+            let middle = (start + end) / 2
+            return middle >= anchor.start && middle <= anchor.end
+        }
+        for segment in segments where segment.end >= anchor.start && segment.start <= anchor.end {
+            let count: Int
+            if let words = segment.words, !words.isEmpty {
+                count = words.filter { inside($0.start, $0.end) }.count
+            } else {
+                count = inside(segment.start, segment.end) ? max(1, segment.text.split(whereSeparator: \.isWhitespace).count) : 0
+            }
+            total += count
+            if let speaker = segment.speaker { counts[speaker, default: 0] += count }
+        }
+        guard let best = counts.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), 2 * best.value > total else { return nil }
+        return best.key
+    }
+
+    /// Gives the words of every person left with too few (``minimumWordsForNewPerson``, ``smallShare``) — but the
+    /// user's and those the user named — to the voice they sound like: the person who holds the voice they are on, or a
+    /// held voice like theirs on the same track (``duplicateSimilarity``); else, run by run, to the neighbouring
+    /// speaker (on the system audio never the user). Returns each person absorbed and who took most of their words.
+    private static func absorbSmallPeople(
+        _ assigned: inout [PersonID?], _ units: [Unit], wordSegments: Set<Int>, owner: inout [Int: PersonID],
+        home: [PersonID: Int], user: Int?, directory: SpeakerDirectory, evidence: Evidence
+    ) -> [PersonID: PersonID?] {
+        let total = units.reduce(0) { $0 + $1.weight }
+        let userOwner = user.flatMap { owner[$0] }
+        var absorbed: [PersonID: [PersonID: Int]] = [:]
+        // Moving words can leave someone else short, and a short part inside a segment joins its neighbours again.
+        for _ in 0..<3 {
+            var words: [PersonID: Int] = [:]
+            for (unit, person) in zip(units, assigned) { if let person { words[person, default: 0] += unit.weight } }
+            let small = Set(words.filter { person, count in
+                count < minimumWordsForNewPerson && Double(count) < smallShare * Double(total) && person != userOwner
+                    && !directory.isRenamed(person)
+            }.keys)
+            guard !small.isEmpty else { break }
+            for person in small.sorted(by: idOrder) {
+                var target: PersonID?
+                if let cluster = home[person], let other = owner[cluster], other != person, !small.contains(other) {
+                    target = other
+                } else {
+                    let own = Set(owner.filter { $0.value == person }.keys)
+                    let held = Set(owner.filter { !small.contains($0.value) }.keys).subtracting(own).subtracting(user.map { [$0] } ?? [])
+                    target = own.sorted().lazy.compactMap { twin(of: $0, among: held, evidence) }.first.flatMap { owner[$0] }
+                }
+                var i = 0
+                while i < units.count {
+                    guard assigned[i] == person else {
+                        i += 1
+                        continue
+                    }
+                    var j = i
+                    while j + 1 < units.count, assigned[j + 1] == person { j += 1 }
+                    let receiver = target ?? neighbour(of: i...j, assigned, units, excluding: small, user: userOwner)
+                    if let receiver {
+                        for k in i...j {
+                            assigned[k] = receiver
+                            absorbed[person, default: [:]][receiver, default: 0] += units[k].weight
+                        }
+                    }
+                    i = j + 1
+                }
+            }
+            var first = 0
+            while first < units.count {
+                var last = first
+                while last + 1 < units.count, units[last + 1].segment == units[first].segment { last += 1 }
+                if wordSegments.contains(units[first].segment) { holdChanges(&assigned, units, first...last, tracks: evidence.side != nil) }
+                first = last + 1
+            }
+        }
+        let remaining = Set(assigned.compactMap { $0 })
+        var result: [PersonID: PersonID?] = [:]
+        for (person, receivers) in absorbed where !remaining.contains(person) {
+            let receiver = receivers.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+            result[person] = receiver
+            for (cluster, holder) in owner where holder == person {
+                if let receiver { owner[cluster] = receiver } else { owner.removeValue(forKey: cluster) }
+            }
+        }
+        return result
+    }
+
+    /// The speaker right before or after `run` (the nearer in time), none of `excluding`; on the system audio never the
+    /// user.
+    private static func neighbour(
+        of run: ClosedRange<Int>, _ assigned: [PersonID?], _ units: [Unit], excluding: Set<PersonID>, user: PersonID?
+    ) -> PersonID? {
+        let mic = run.filter { units[$0].side == .mic }.count, system = run.filter { units[$0].side == .system }.count
+        func allowed(_ index: Int) -> PersonID? {
+            guard units.indices.contains(index), let person = assigned[index], !excluding.contains(person) else { return nil }
+            return system > mic && person == user ? nil : person
+        }
+        var before = run.lowerBound - 1, after = run.upperBound + 1
+        while before >= 0, assigned[before] == nil { before -= 1 }
+        while after < units.count, assigned[after] == nil { after += 1 }
+        switch (allowed(before), allowed(after)) {
+        case let (b?, a?):
+            let gapBefore = units[run.lowerBound].start - units[before].end, gapAfter = units[after].start - units[run.upperBound].end
+            return gapBefore <= gapAfter ? b : a
+        case let (b?, nil): return b
+        case let (nil, a?): return a
+        case (nil, nil): return nil
+        }
     }
 
     /// The one of `people` with most words on `cluster`; the lowest id among equals.

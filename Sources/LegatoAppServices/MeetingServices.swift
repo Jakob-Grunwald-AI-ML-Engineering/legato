@@ -117,11 +117,14 @@ public final class MeetingServices {
     }
     #endif
 
-    /// Live matching is opt-in per app. It uses the installed model when available.
+    /// Live matching is opt-in per app. It uses the installed model when available, and the user's voice profile to
+    /// tell the user's own speech on a Mac meeting (its embeddings stay in the session's memory).
     public static var onDeviceLiveSpeakers: LiveMeetingSpeakers {
         // On 65 labeled two-second AMI excerpts the largest different-speaker score was 0.585.
         // The extra margin between candidates is a conservative estimate.
-        LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { samples in
+        LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: {
+            (try? await VoiceIdentityService.shared.profileSet().matchable(revision: VoiceIdentityService.modelRevision)) ?? []
+        }) { samples in
             try await VoiceIdentityService.shared.embedding(samples: samples)
         }
     }
@@ -472,9 +475,11 @@ public final class MeetingServices {
     /// Gives a person of the meeting a name. Another person with that name merges with this one, in the segments
     /// too. The summaries written before it follow: the old name is written as the new one in their text.
     /// While the meeting records the session owns the people and does it.
-    public func renameSpeaker(meetingID id: UUID, person: PersonID, to name: String) async throws {
+    /// - Parameter anchor: the turn the rename was opened from: the name follows whoever spoke there after the meeting's
+    ///   speaker check (``SpeakerInfo/nameAnchor``).
+    public func renameSpeaker(meetingID id: UUID, person: PersonID, to name: String, at anchor: SpeakerNameAnchor? = nil) async throws {
         if id == activeMeetingID, let session {
-            await session.renameSpeaker(person, to: name)
+            await session.renameSpeaker(person, to: name, at: anchor)
             return
         }
         await lockSpeakerEdits(for: id)
@@ -482,9 +487,13 @@ public final class MeetingServices {
         guard let meeting = try await store.meeting(id: id) else { throw MeetingServicesError.unknownMeeting }
         guard let oldName = meeting.speakers[person]?.name else { return }
         var directory = SpeakerDirectory(meeting: meeting)
-        let merge = directory.rename(person, to: name)
+        let merge = directory.rename(person, to: name, at: anchor)
         let renamed = directory
-        try await store.update(id: id) { renamed.save(into: &$0) }
+        try await store.update(id: id) { m in
+            renamed.save(into: &m)
+            // A note about the name the person had is settled by the user's own choice.
+            m.nameNotes.removeAll { $0.name == oldName }
+        }
         if let merge {
             try await store.replaceSegments(merge.apply(to: try await store.segments(for: id)), for: id)
         }

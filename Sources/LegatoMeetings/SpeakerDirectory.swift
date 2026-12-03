@@ -84,6 +84,9 @@ public struct SpeakerDirectory: Sendable, Equatable {
     @discardableResult
     public mutating func split(from person: PersonID?) -> PersonID { add() }
 
+    /// Takes back a person ``split(from:)`` added in the same check, before anything refers to it: the id is free again.
+    mutating func withdraw(_ id: PersonID) { speakers.removeValue(forKey: id) }
+
     /// What the app shows for `id`; nil for a person this meeting does not have.
     public func displayName(of id: PersonID) -> String? { speakers[id]?.name }
 
@@ -106,8 +109,10 @@ public struct SpeakerDirectory: Sendable, Equatable {
 
     /// Gives `id` a new name. A blank name goes back to "Speaker N". If another person already has that name
     /// the two are merged into that other person, and the merge is returned.
+    /// - Parameter anchor: the turn the name was given at (``SpeakerInfo/nameAnchor``); a name given without one is
+    ///   bound to nothing.
     @discardableResult
-    public mutating func rename(_ id: PersonID, to name: String) -> Merge? {
+    public mutating func rename(_ id: PersonID, to name: String, at anchor: SpeakerNameAnchor? = nil) -> Merge? {
         guard var info = speakers[id] else { return nil }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let newName = trimmed.isEmpty ? Self.defaultName(Self.number(id) ?? 0) : trimmed
@@ -117,6 +122,7 @@ public struct SpeakerDirectory: Sendable, Equatable {
             return merge(id, into: other)
         }
         info.name = newName
+        info.nameAnchor = trimmed.isEmpty ? nil : anchor
         speakers[id] = info
         return nil
     }

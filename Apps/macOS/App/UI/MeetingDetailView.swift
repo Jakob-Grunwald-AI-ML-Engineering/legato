@@ -62,7 +62,7 @@ struct MeetingDetailView: View {
                         MeetingTranscriptView(
                             meeting: shown, segments: live?.segments ?? segments, volatile: live?.volatile ?? "",
                             live: isLive, seek: player.map { player in { player.seek(to: $0); player.play() } },
-                            rename: { controller.renameSpeaker(meeting.id, person: $0, to: $1) })
+                            rename: { controller.renameSpeaker(meeting.id, person: $0, to: $1, at: $2) })
                     }
                 }
                 if let player, !isLive {

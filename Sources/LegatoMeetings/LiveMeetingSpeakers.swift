@@ -3,8 +3,14 @@ import LegatoCore
 
 /// Optional local matching of a meeting engine's speaker labels. The embedder takes 16 kHz mono samples.
 /// A session keeps voice evidence until the final transcript drains.
+///
+/// The same ring of the last minute of the mix also keeps each track's loudness (``History``), so a Mac meeting can tell
+/// the user's own segments while it records (``LiveUser``), by the rules the after-meeting cleanup uses
+/// (``MeetingSelf``). That needs no embedder; the profile, when there is one, is compared through it.
 public struct LiveMeetingSpeakers: Sendable {
     public typealias Embedder = @Sendable ([Float]) async throws -> [Float]
+    /// The user's voice profile embeddings (normalized, of the embedder's model); empty without a profile.
+    public typealias UserProfile = @Sendable () async -> [[Float]]
 
     static let sampleRate = 16_000
     static let frameSamples = Int(Double(sampleRate) * MeetingMixer.frameSeconds)
@@ -18,10 +24,12 @@ public struct LiveMeetingSpeakers: Sendable {
     let minimumSimilarity: Float
     let minimumLead: Float
     let embed: Embedder
+    let userProfile: UserProfile
 
-    public init(minimumSimilarity: Float, minimumLead: Float, embed: @escaping Embedder) {
+    public init(minimumSimilarity: Float, minimumLead: Float, userProfile: @escaping UserProfile = { [] }, embed: @escaping Embedder) {
         self.minimumSimilarity = minimumSimilarity
         self.minimumLead = minimumLead
+        self.userProfile = userProfile
         self.embed = embed
     }
 
@@ -29,6 +37,8 @@ public struct LiveMeetingSpeakers: Sendable {
         let person: PersonID
         let range: Range<Int>
         let frames: [[Float]]
+        /// Set for an excerpt compared with the user's profile instead (``LiveUser``): the live label it was heard under.
+        var userCheck: String?
 
         func samples() -> [Float] {
             let skip = range.lowerBound % frameSamples
@@ -70,14 +80,40 @@ public struct LiveMeetingSpeakers: Sendable {
 
     struct History {
         private var frames = [[Float]](repeating: [], count: historyFrames)
+        /// Each source's part of the frame (``MeetingMixer/Levels``), in ``TrackEnergy/frame``s.
+        private var levels = [MeetingMixer.Levels](repeating: [:], count: historyFrames)
         private var end = 0
         private var delivered = 0
 
-        mutating func append(_ samples: [Float]) {
+        mutating func append(_ samples: [Float], levels frameLevels: MeetingMixer.Levels = [:]) {
             frames[end % frames.count] = samples
+            levels[end % levels.count] = frameLevels
             // The mix is uniform except that its final flush may deliver a shorter frame.
             delivered = end * frameSamples + samples.count
             end += 1
+        }
+
+        /// Which track the span of the mix is clearly louder on (``MeetingSelf/side(micPower:systemPower:)``), from the
+        /// level frames it covers (at least the one of its middle, as ``TrackEnergy/meanPower(from:to:)``); nil when
+        /// any of them has left the ring or not arrived yet.
+        func side(from start: TimeInterval, to end: TimeInterval) -> MeetingSelf.Side? {
+            let perFrame = Int((MeetingMixer.frameSeconds / TrackEnergy.frame).rounded())
+            var first = Int((min(start, end) / TrackEnergy.frame).rounded(.down))
+            var last = Int((max(start, end) / TrackEnergy.frame).rounded(.up)) - 1
+            if last < first {
+                first = Int(((start + end) / 2 / TrackEnergy.frame).rounded(.down))
+                last = first
+            }
+            guard first >= max(0, self.end - frames.count) * perFrame, last < self.end * perFrame else { return nil }
+            func mean(_ stream: TranscriptEvent.Stream) -> Float {
+                var sum: Float = 0
+                for index in first...last {
+                    let row = levels[(index / perFrame) % levels.count][stream] ?? []
+                    sum += row.indices.contains(index % perFrame) ? row[index % perFrame] : 0
+                }
+                return sum / Float(last - first + 1)
+            }
+            return MeetingSelf.side(micPower: mean(.mic), systemPower: mean(.system))
         }
 
         /// Only complete excerpts contained by the provider's range and still in the ring.
@@ -100,16 +136,29 @@ public struct LiveMeetingSpeakers: Sendable {
     }
 
     struct Tracker {
-        private let settings: LiveMeetingSpeakers
+        /// Nil: only the tracks' loudness is kept (no embedder to match labels with).
+        private let settings: LiveMeetingSpeakers?
         private var history = History()
         private var profiles: [PersonID: Profile] = [:]
 
-        init(settings: LiveMeetingSpeakers) { self.settings = settings }
+        init(settings: LiveMeetingSpeakers?) { self.settings = settings }
 
-        mutating func append(_ samples: [Float]) { history.append(samples) }
+        mutating func append(_ samples: [Float], levels: MeetingMixer.Levels = [:]) { history.append(samples, levels: levels) }
+
+        /// Which track the segment is on (``MeetingSelf/side(of:minimumWords:side:)``), while its audio is in the ring.
+        func side(of segment: MeetingSegment) -> MeetingSelf.Side? {
+            MeetingSelf.side(of: segment) { history.side(from: $0, to: $1) }
+        }
+
+        /// One excerpt of `range` to compare with the user's profile, heard under `label`.
+        func userExcerpt(label: String, in range: Range<TimeInterval>) -> Excerpt? {
+            guard var excerpt = history.excerpts(for: "", in: range, after: 0).first else { return nil }
+            excerpt.userCheck = label
+            return excerpt
+        }
 
         mutating func excerpts(for person: PersonID, in range: Range<TimeInterval>) -> [Excerpt] {
-            guard profiles[person] != nil || profiles.count < speakerLimit else { return [] }
+            guard settings != nil, profiles[person] != nil || profiles.count < speakerLimit else { return [] }
             var profile = profiles[person] ?? Profile()
             guard !profile.confirmed else { return [] }
             let excerpts = history.excerpts(for: person, in: range, after: profile.scheduledThrough)
@@ -121,7 +170,7 @@ public struct LiveMeetingSpeakers: Sendable {
         }
 
         mutating func record(_ evidence: Evidence, for person: PersonID, directory: SpeakerDirectory) -> SpeakerDirectory.Merge? {
-            guard var profile = profiles[person], !profile.confirmed else { return nil }
+            guard let settings, var profile = profiles[person], !profile.confirmed else { return nil }
             profile.record(evidence, minimumSimilarity: settings.minimumSimilarity)
             profiles[person] = profile
             guard profile.confirmed else { return nil }
@@ -135,5 +184,70 @@ public struct LiveMeetingSpeakers: Sendable {
         }
 
         mutating func forget(_ person: PersonID) { profiles.removeValue(forKey: person) }
+    }
+
+    /// Which live segments of a Mac meeting (the microphone and the system audio both recorded) are the user's, by the
+    /// after-meeting cleanup's rules (``MeetingSelf``): a segment whose words are loud on the microphone
+    /// (``MeetingSelf/side(of:minimumWords:side:)``), or one on neither track under a live label whose words so far are
+    /// mostly the microphone's. With a voice profile, each label's microphone speech is compared with it (up to
+    /// ``MeetingSelf/profileStretches`` excerpts): a label that does not match is someone else on the microphone, and
+    /// from then on microphone speech is the user's only under a label that matches
+    /// (``MeetingSelf/isUser(micDominant:similarity:alone:)``). Without a profile, the tracks alone decide.
+    struct LiveUser: Sendable {
+        /// A label is someone else on the microphone once this many of its excerpts were compared. An estimate: one
+        /// two-second excerpt can score low against a profile from another microphone.
+        static let roomVoiceScores = 2
+
+        struct Label: Sendable {
+            var mic = 0
+            var system = 0
+            var scores: [Float] = []
+        }
+
+        private(set) var labels: [String: Label] = [:]
+
+        /// Counts the segment's words for the side it is on.
+        mutating func record(label: String, side: MeetingSelf.Side?, words: Int) {
+            switch side {
+            case .mic?: labels[label, default: Label()].mic += words
+            case .system?: labels[label, default: Label()].system += words
+            case nil: break
+            }
+        }
+
+        /// The label's words so far are mostly the microphone's (``MeetingSelf/dominant(mic:system:minimumWords:)``).
+        func isMostlyUser(_ label: String) -> Bool {
+            guard let counts = labels[label] else { return false }
+            return MeetingSelf.dominant(mic: counts.mic, system: counts.system) == .mic
+        }
+
+        /// The mean similarity of the label's compared excerpts to the profile; nil when none was compared.
+        func similarity(_ label: String) -> Float? {
+            guard let scores = labels[label]?.scores, !scores.isEmpty else { return nil }
+            return scores.reduce(0, +) / Float(scores.count)
+        }
+
+        /// The label was compared often enough and does not sound like the user.
+        func isRoomVoice(_ label: String) -> Bool {
+            guard let count = labels[label]?.scores.count, count >= Self.roomVoiceScores, let similarity = similarity(label) else { return false }
+            return similarity < MeetingSelf.profileThreshold
+        }
+
+        /// Whether a segment heard under `label`, on `side`, is the user's.
+        func isUser(label: String, side: MeetingSelf.Side?) -> Bool {
+            let micDominant = side == .mic || (side == nil && isMostlyUser(label))
+            let alone = !labels.keys.contains(where: isRoomVoice)
+            return MeetingSelf.isUser(micDominant: micDominant, similarity: similarity(label), alone: alone)
+        }
+
+        /// More of the label's microphone speech is worth comparing with the profile.
+        func wantsScore(_ label: String) -> Bool { (labels[label]?.scores.count ?? 0) < MeetingSelf.profileStretches }
+
+        /// Records a comparison; returns true when it made the label someone else on the microphone.
+        mutating func score(_ value: Float, label: String) -> Bool {
+            let before = isRoomVoice(label)
+            labels[label, default: Label()].scores.append(value)
+            return !before && isRoomVoice(label)
+        }
     }
 }

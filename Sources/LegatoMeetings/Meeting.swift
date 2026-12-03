@@ -37,9 +37,52 @@ public struct SpeakerInfo: Sendable, Equatable, Codable {
     public var name: String
     /// Which colour of the app's palette marks the person.
     public var colorIndex: Int
-    public init(name: String, colorIndex: Int) {
+    /// Where the user gave ``name``: the turn the rename was opened from. After the meeting the name follows the voice
+    /// speaking there (``SpeakerNameAnchor``). Nil for a name given elsewhere, and in meetings saved before it existed.
+    public var nameAnchor: SpeakerNameAnchor?
+
+    public init(name: String, colorIndex: Int, nameAnchor: SpeakerNameAnchor? = nil) {
         self.name = name
         self.colorIndex = colorIndex
+        self.nameAnchor = nameAnchor
+    }
+}
+
+/// The stretch of the meeting a name was given at, seconds from its start: the user named whoever spoke there.
+public struct SpeakerNameAnchor: Sendable, Equatable, Codable {
+    public var start: TimeInterval
+    public var end: TimeInterval
+
+    public init(start: TimeInterval, end: TimeInterval) {
+        self.start = start
+        self.end = end
+    }
+}
+
+/// What the after-meeting speaker check did with a name the user gave during the meeting, when the voice speaking
+/// where it was given (``SpeakerNameAnchor``) turned out to be someone else's.
+public struct SpeakerNameNote: Sendable, Equatable, Codable {
+    public enum Kind: String, Sendable, Equatable, Codable {
+        /// The name moved to the person who now holds that voice.
+        case moved
+        /// The name stayed: that person is the user, or already has a name the user gave. The user should check it.
+        case check
+    }
+
+    public var name: String
+    public var kind: Kind
+
+    public init(name: String, kind: Kind) {
+        self.name = name
+        self.kind = kind
+    }
+
+    /// What the meeting shows.
+    public var text: String {
+        switch kind {
+        case .moved: "\(name) moved to the voice speaking when it was named."
+        case .check: "Check \(name): the voice changed after processing."
+        }
     }
 }
 
@@ -141,6 +184,8 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
     /// Display names of the calendar event's other attendees (the user excluded), offered as speaker names. Empty
     /// unless the title came from the calendar, and for meetings saved before it existed.
     public var attendees: [String]
+    /// What the last speaker check did with names given during the meeting; empty when it changed nothing.
+    public var nameNotes: [SpeakerNameNote]
 
     public init(
         id: UUID = UUID(), title: String, client: String? = nil, project: String? = nil, tags: [String] = [],
@@ -148,7 +193,7 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         mutedRanges: [MutedRange] = [], pausedRanges: [PausedRange] = [], gaps: [TranscriptGap] = [],
         speakers: [PersonID: SpeakerInfo] = [:], mergedSpeakers: [PersonID: PersonID] = [:], locale: String? = nil,
         sections: [SectionID]? = nil, state: State = .recording, completedSteps: Set<Step> = [], summaryFailure: String? = nil,
-        titleIsAutomatic: Bool = false, attendees: [String] = []
+        titleIsAutomatic: Bool = false, attendees: [String] = [], nameNotes: [SpeakerNameNote] = []
     ) {
         self.id = id
         self.title = title
@@ -169,6 +214,7 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         self.summaryFailure = summaryFailure
         self.titleIsAutomatic = titleIsAutomatic
         self.attendees = attendees
+        self.nameNotes = nameNotes
     }
 
     /// A recording shorter than this is a slip of the finger, not a meeting.
@@ -208,5 +254,6 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         summaryFailure = try c.decodeIfPresent(String.self, forKey: .summaryFailure)
         titleIsAutomatic = try c.decodeIfPresent(Bool.self, forKey: .titleIsAutomatic) ?? false
         attendees = try c.decodeIfPresent([String].self, forKey: .attendees) ?? []
+        nameNotes = try c.decodeIfPresent([SpeakerNameNote].self, forKey: .nameNotes) ?? []
     }
 }

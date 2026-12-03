@@ -7,11 +7,13 @@ enum SpeakerPalette {
     static func color(_ info: SpeakerInfo?) -> Color { colors[abs(info?.colorIndex ?? 0) % colors.count] }
 }
 
-/// A speaker's name; a click opens the field that renames them. A name that another person has merges the two.
+/// A speaker's name; a click opens the field that renames them. A name that another person has merges the two. The name
+/// is given at the turn it was opened from (`anchor`): after the meeting it follows the voice speaking there.
 struct SpeakerName: View {
     let person: PersonID
     let info: SpeakerInfo
-    let rename: (PersonID, String) -> Void
+    let anchor: SpeakerNameAnchor
+    let rename: (PersonID, String, SpeakerNameAnchor) -> Void
     /// Names to pick from instead of typing (the calendar event's attendees).
     var suggestions: [String] = []
     @State private var editing = false
@@ -48,7 +50,7 @@ struct SpeakerName: View {
             Text("From the calendar event").font(.caption).foregroundStyle(.secondary)
             FlowLayout(spacing: 6) {
                 ForEach(suggestions, id: \.self) { name in
-                    Button(name) { editing = false; rename(person, name) }
+                    Button(name) { editing = false; rename(person, name, anchor) }
                         .buttonStyle(.plain).font(.caption).padding(.horizontal, 8).padding(.vertical, 2)
                         .background(.quaternary, in: Capsule())
                         .accessibilityIdentifier("meeting.speaker.suggestion")
@@ -61,7 +63,7 @@ struct SpeakerName: View {
     private func save() {
         let name = draft.trimmingCharacters(in: .whitespaces)
         editing = false
-        if !name.isEmpty, name != info.name { rename(person, name) }
+        if !name.isEmpty, name != info.name { rename(person, name, anchor) }
     }
 }
 
@@ -78,7 +80,7 @@ struct MeetingTranscriptView: View {
     let volatile: String
     let live: Bool
     let seek: ((TimeInterval) -> Void)?
-    let rename: (PersonID, String) -> Void
+    let rename: (PersonID, String, SpeakerNameAnchor) -> Void
 
     private enum Item: Identifiable {
         case turn(MeetingTurn)
@@ -138,7 +140,8 @@ struct MeetingTranscriptView: View {
             HStack(spacing: 6) {
                 if let person = turn.speaker, let info = meeting.speakers[person] {
                     Circle().fill(SpeakerPalette.color(info)).frame(width: 6, height: 6)
-                    SpeakerName(person: person, info: info, rename: rename, suggestions: suggestions)
+                    SpeakerName(person: person, info: info, anchor: SpeakerNameAnchor(start: turn.start, end: turn.end), rename: rename,
+                                suggestions: suggestions)
                 }
                 Button { seek?(turn.start) } label: {
                     Text(MeetingListLogic.clock(turn.start)).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)

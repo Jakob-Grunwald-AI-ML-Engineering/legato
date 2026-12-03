@@ -316,9 +316,9 @@ final class MeetingController {
         }
     }
 
-    func renameSpeaker(_ id: UUID, person: PersonID, to name: String) {
+    func renameSpeaker(_ id: UUID, person: PersonID, to name: String, at anchor: SpeakerNameAnchor? = nil) {
         Task {
-            do { try await services.renameSpeaker(meetingID: id, person: person, to: name) } catch { flash(Self.describe(error)) }
+            do { try await services.renameSpeaker(meetingID: id, person: person, to: name, at: anchor) } catch { flash(Self.describe(error)) }
             await refresh()
         }
     }

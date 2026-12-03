@@ -442,18 +442,68 @@ import LegatoCore
         #expect(finished.speakers.keys.sorted() == ["P1", "P2"])
     }
 
+    @Test func onAMacTheMicrophonesSegmentsGoToOneMeWhateverTheLabel() async throws {
+        let rig = Rig()  // no embedder, no profile: the tracks alone decide
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(3, mic: 0.2)
+        await rig.hear(3, system: 0.2)
+        await rig.hear(3, mic: 0.2)
+        rig.clock.now = 9.5
+        #expect(await eventually { rig.engineSamples.count >= 9 * 16_000 })
+        rig.engine.emit(finalEvent("I open the meeting today.", 0.1..<2.9, speaker: "1"))
+        rig.engine.emit(finalEvent("Thanks for having us.", 3.1..<5.9, speaker: "2"))
+        rig.engine.emit(finalEvent("Let me share my screen.", 6.1..<8.9, speaker: "2"))  // the engine swapped labels
+
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P2", "P1"] })
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P1"]?.name == SpeakerReassignment.userName)
+        #expect(finished.speakers["P2"]?.name == "Speaker 2")
+        #expect(finished.speakers.count == 2, "label 1 was only ever the user: no person of its own")
+    }
+
+    @Test func aLabelThatTurnsOutToBeTheUserGoesIntoMe() async throws {
+        let rig = Rig()
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(2)  // nothing on either track: the first segment's side is unknown
+        await rig.hear(4, mic: 0.2)
+        rig.clock.now = 6.5
+        #expect(await eventually { rig.engineSamples.count >= 6 * 16_000 })
+        rig.engine.emit(finalEvent("Hm.", 0.5..<1.5, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1"] })
+        rig.engine.emit(finalEvent("So the plan for this week is simple.", 2.1..<5.9, speaker: "1"))
+
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P2", "P2"] })
+        let finished = await rig.session.stop()
+        #expect(finished.speakers.keys.sorted() == ["P2"] && finished.speakers["P2"]?.name == SpeakerReassignment.userName)
+        #expect(finished.mergedSpeakers == ["P1": "P2"])
+    }
+
+    @Test func aNameIsBoundToTheTurnItWasGivenAt() async throws {
+        let rig = Rig()
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        rig.engine.emit(finalEvent("Hello.", 1..<2, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1"] })
+        await rig.session.renameSpeaker("P1", to: "Ercan", at: SpeakerNameAnchor(start: 1, end: 2))
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P1"] == SpeakerInfo(name: "Ercan", colorIndex: 0, nameAnchor: SpeakerNameAnchor(start: 1, end: 2)))
+    }
+
+    // The remote side speaks (the system audio): microphone speech would be the user's, which no label holds.
     @Test func stoppingDrainsTheFinalReconnectedLabelAndKeepsTheNamedSpeaker() async throws {
         let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { _ in [1, 0] })
         defer { rig.cleanup() }
         try await rig.session.start()
-        await rig.hear(4.1, mic: 0.2)
+        await rig.hear(4.1, system: 0.2)
         rig.clock.now = 4.3
         #expect(await eventually { rig.engineSamples.count >= 65_600 })
         rig.engine.emit(finalEvent("A speaker before the reconnect.", 0.05..<4.05, speaker: "1"))
         #expect(await eventually { await rig.stored().map(\.speaker) == ["P1"] })
         await rig.session.renameSpeaker("P1", to: "Anna")
 
-        await rig.hear(4.1, mic: 0.2)
+        await rig.hear(4.1, system: 0.2)
         rig.clock.now = 8.45
         rig.engine.emitOnEnd(finalEvent("The same speaker after the reconnect.", 4.45..<8.45, speaker: "1.2"))
 
@@ -473,7 +523,7 @@ import LegatoCore
         })
         defer { rig.cleanup() }
         try await rig.session.start()
-        await rig.hear(2.1, mic: 0.2)
+        await rig.hear(2.1, system: 0.2)
         rig.clock.now = 2.3
         #expect(await eventually { rig.engineSamples.count >= 33_600 })
         rig.engine.emit(finalEvent("A turn whose embedding never returns.", 0.05..<2.05, speaker: "1"))

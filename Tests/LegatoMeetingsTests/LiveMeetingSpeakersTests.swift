@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import LegatoMeetings
 
@@ -21,4 +22,41 @@ struct LiveMeetingSpeakersTests {
             }
         }
     }
+
+    @Test func theRingTellsWhichTrackASpanIsLoudOn() {
+        var tracker = LiveMeetingSpeakers.Tracker(settings: nil)
+        let frame = [Float](repeating: 0, count: LiveMeetingSpeakers.frameSamples)
+        func levels(mic: Float, system: Float) -> MeetingMixer.Levels { [.mic: Array(repeating: mic, count: 5), .system: Array(repeating: system, count: 5)] }
+        // 0–1 s the user (loud on the microphone), 1–2 s a remote voice (loud on the system audio).
+        for _ in 0..<10 { tracker.append(frame, levels: levels(mic: 0.04, system: 0.0001)) }
+        for _ in 0..<10 { tracker.append(frame, levels: levels(mic: 0.0001, system: 0.04)) }
+        func segment(_ start: TimeInterval, _ end: TimeInterval) -> MeetingSegment {
+            MeetingSegment(text: "a few words here", start: start, end: end)
+        }
+        #expect(tracker.side(of: segment(0.1, 0.9)) == .mic)
+        #expect(tracker.side(of: segment(1.1, 1.9)) == .system)
+        #expect(tracker.side(of: segment(1.5, 2.5)) == nil, "not heard yet")
+        for _ in 0..<590 { tracker.append(frame, levels: levels(mic: 0, system: 0)) }
+        #expect(tracker.side(of: segment(0.1, 0.9)) == nil, "gone from the ring")
+    }
+
+    @Test func theUserIsTheMicrophoneUnlessAMatchedProfileSaysThereIsCompany() {
+        var user = LiveMeetingSpeakers.LiveUser()
+        user.record(label: "1", side: .mic, words: 6)
+        user.record(label: "2", side: .system, words: 9)
+        #expect(user.isUser(label: "1", side: .mic) && user.isUser(label: "2", side: .mic), "without a profile the track decides")
+        #expect(user.isUser(label: "1", side: nil), "a label that is mostly the user keeps its quieter segments with the user")
+        #expect(!user.isUser(label: "2", side: nil) && !user.isUser(label: "1", side: .system))
+
+        // Someone else in the room: label 3's microphone speech does not match the profile, twice.
+        let first = user.score(0.2, label: "3")
+        let second = user.score(0.25, label: "3")
+        #expect(!first && second, "a second low score makes it someone else")
+        #expect(!user.isUser(label: "3", side: .mic))
+        _ = user.score(0.7, label: "1")
+        #expect(user.isUser(label: "1", side: .mic), "a label that matches stays the user's")
+        #expect(!user.isUser(label: "2", side: .mic), "with company on the microphone, an unmatched label is not")
+        #expect(user.wantsScore("1"), "one more of its excerpts may be compared")
+    }
 }
+

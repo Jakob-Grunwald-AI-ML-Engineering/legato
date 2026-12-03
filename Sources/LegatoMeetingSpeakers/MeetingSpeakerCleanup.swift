@@ -102,9 +102,8 @@ public struct SpeakerAnalysis: Sendable, Codable {
 /// the microphone and not on the system audio (the profile decides between several such voices); on the iPhone the voice
 /// that matches the profile. Downloads the segmentation and voice models when they are missing.
 public struct MeetingSpeakerCleanup: MeetingSpeakerCleaning {
-    /// Solo speech compared with the profile per voice: up to this many stretches…
-    static let profileStretches = 3
-    /// …of at least this long, seconds, each cut to ``profileStretchCap``.
+    /// Solo speech compared with the profile per voice: up to ``MeetingSelf/profileStretches`` stretches of at least
+    /// this long, seconds, each cut to ``profileStretchCap``.
     static let profileStretchMinimum: TimeInterval = 1
     static let profileStretchCap: TimeInterval = 10
     /// On the iPhone every voice with this much solo speech is compared, seconds.
@@ -159,7 +158,7 @@ public struct MeetingSpeakerCleanup: MeetingSpeakerCleaning {
         var micDominant: [Int: Bool]?
         if let recorded, recorded.isUsable {
             var sides: [Int: [MeetingSelf.Side]] = [:]
-            for unit in Self.units(of: segments) {
+            for unit in MeetingSelf.units(of: segments) {
                 let scores = timeline.scores(from: unit.start, to: unit.end)
                 guard let best = scores.indices.max(by: { scores[$0] < scores[$1] }), scores[best] > 0,
                     let side = recorded.side(from: unit.start, to: unit.end)
@@ -183,7 +182,7 @@ public struct MeetingSpeakerCleanup: MeetingSpeakerCleaning {
             let reader = try MeetingTrackReader(url: mixURL)
             for voiceIndex in candidates {
                 var scores: [Float] = []
-                for stretch in diarization.soloSpeech[voiceIndex].prefix(Self.profileStretches)
+                for stretch in diarization.soloSpeech[voiceIndex].prefix(MeetingSelf.profileStretches)
                 where stretch.upperBound - stretch.lowerBound >= Self.profileStretchMinimum {
                     let end = min(stretch.upperBound, stretch.lowerBound + Self.profileStretchCap)
                     let samples = try reader.samples(in: stretch.lowerBound..<end)
@@ -208,14 +207,6 @@ public struct MeetingSpeakerCleanup: MeetingSpeakerCleaning {
     static func tracks(_ tracks: MeetingAudioWriter, mixURL: URL) throws -> MeetingTracks? {
         guard let systemURL = tracks.recordingURL(of: .system), let micURL = tracks.recordingURL(of: .mic) else { return nil }
         return MeetingTracks(mic: try energy(of: micURL), system: try energy(of: systemURL), mix: try energy(of: mixURL))
-    }
-
-    /// The spans a transcript's speech is judged by: each timed word, else the whole segment.
-    public static func units(of segments: [MeetingSegment]) -> [(start: TimeInterval, end: TimeInterval, segment: Int)] {
-        segments.enumerated().flatMap { index, segment -> [(start: TimeInterval, end: TimeInterval, segment: Int)] in
-            if let words = segment.words, !words.isEmpty { return words.map { ($0.start, $0.end, index) } }
-            return [(segment.start, segment.end, index)]
-        }
     }
 
     private static func energy(of url: URL) throws -> TrackEnergy {
