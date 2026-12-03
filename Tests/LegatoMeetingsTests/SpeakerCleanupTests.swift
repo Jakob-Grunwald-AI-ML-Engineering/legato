@@ -343,8 +343,9 @@ import LegatoCore
     @Test func aNameStaysAndIsFlaggedWhenThatVoiceIsNamedAlready() {
         let result = namedAtTheWrongVoice(holder: "Roman")
         #expect(result.directory.speakers["P1"]?.name == "Ercan" && result.directory.speakers["P2"]?.name == "Roman")
-        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .check)])
-        #expect(result.nameNotes.first?.text == "Check Ercan: the voice changed after processing.")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice)])
+        #expect(result.nameNotes.first?.text == "Check Ercan: the voice it was named at sounds like another named speaker's.")
+        #expect(SpeakerNameNote(name: "Ercan", kind: .check).text == "Check Ercan: the voice changed after processing.")
     }
 
     @Test func aNamedLabelMixingTheUserAndSomeoneElseKeepsOnlyTheVoiceItWasNamedAt() {

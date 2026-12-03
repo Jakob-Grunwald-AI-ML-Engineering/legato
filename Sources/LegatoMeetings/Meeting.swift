@@ -75,6 +75,9 @@ public struct SpeakerNameNote: Sendable, Equatable, Codable {
         case ownVoice
         /// Too little speech where the name was given to tell whose voice it is.
         case unclear
+        /// The voice speaking where the name was given is also another person's whom the user named (or "Me"): the
+        /// check cannot tell the two apart.
+        case sharedVoice
     }
 
     public var name: String
@@ -94,6 +97,7 @@ public struct SpeakerNameNote: Sendable, Equatable, Codable {
         case (.moved, _): "\(name) moved to the voice speaking when it was named."
         case (.check, .ownVoice?): "Check \(name): it was named on a line in your own voice."
         case (.check, .unclear?): "Check \(name): the line it was named on is too short to tell the voice."
+        case (.check, .sharedVoice?): "Check \(name): the voice it was named at sounds like another named speaker's."
         case (.check, nil): "Check \(name): the voice changed after processing."
         }
     }

@@ -288,7 +288,9 @@ public enum SpeakerReassignment {
         }
         // Two names on one voice stay apart, to be checked.
         for (person, voice) in anchorVoices where shared[voice]?.contains(person) == true {
-            if let name = directory.speakers[person]?.name { anchorNotes[person] = SpeakerNameNote(name: name, kind: .check) }
+            if let name = directory.speakers[person]?.name {
+                anchorNotes[person] = SpeakerNameNote(name: name, kind: .check, reason: .sharedVoice)
+            }
         }
         // A voice nobody holds: a fragment of a held voice it sounds like (never the user's, never across the tracks),
         // else a new person once it has enough words (the user's voice always: the tracks or the profile found it).
