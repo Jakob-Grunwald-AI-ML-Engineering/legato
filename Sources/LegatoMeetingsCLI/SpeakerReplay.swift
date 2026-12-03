@@ -124,6 +124,7 @@ enum SpeakerReplay {
         lines.append("Merges: " + (result.merges.isEmpty ? "none" : result.merges.map { "\($0.from) → \($0.into)" }.joined(separator: ", ")))
         lines.append("New people: " + (result.newPeople.isEmpty ? "none" : result.newPeople.joined(separator: ", ")))
         lines.append("Voices → people: " + result.voicePeople.sorted { $0.key < $1.key }.map { "v\($0.key) → \($0.value)" }.joined(separator: ", "))
+        if !result.nameNotes.isEmpty { lines.append("Names: " + result.nameNotes.map(\.text).joined(separator: " ")) }
         lines.append("Splits: \(result.splitSegments) segments split into \(result.splitSegments + result.addedSegments) parts; "
                      + "\(result.movedWords) words moved to another person (merges aside)")
         let changes = changesInside(segments, result.segments, analysis)

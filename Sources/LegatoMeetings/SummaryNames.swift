@@ -14,3 +14,26 @@ public enum SummaryNames {
         return expression.stringByReplacingMatches(in: text, range: range, withTemplate: NSRegularExpression.escapedTemplate(for: new))
     }
 }
+
+/// The speakers a summary was written with: each person's name and how many words the transcript gave them. A rename,
+/// a merge or a speaker check after the summary changes it, so the summary may name or credit people wrongly
+/// (``MeetingListLogic/speakersChanged(_:now:)``).
+public struct SummarySpeakers: Sendable, Equatable, Codable {
+    public var names: [PersonID: String]
+    public var words: [PersonID: Int]
+
+    public init(names: [PersonID: String], words: [PersonID: Int]) {
+        self.names = names
+        self.words = words
+    }
+
+    /// The meeting's people as its segments have them now.
+    public init(meeting: Meeting, segments: [MeetingSegment]) {
+        var words: [PersonID: Int] = [:]
+        for segment in segments {
+            guard let speaker = segment.speaker else { continue }
+            words[speaker, default: 0] += segment.text.split(whereSeparator: \.isWhitespace).count
+        }
+        self.init(names: meeting.speakers.mapValues(\.name), words: words)
+    }
+}

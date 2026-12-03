@@ -11,6 +11,8 @@ struct MeetingDetailView: View {
     @Environment(\.openSettings) private var openSettings
     @State private var segments: [MeetingSegment] = []
     @State private var summary: String?
+    /// The summary was written with other speakers than the meeting has now.
+    @State private var speakersChanged = false
     @State private var markdown = ""
     @State private var player: MeetingPlayer?
     @State private var copied: MeetingController.DetailTab?
@@ -115,6 +117,12 @@ struct MeetingDetailView: View {
                 Banner(text: "Legato quit while this meeting recorded. The transcript and the audio up to then were kept.",
                        symbol: "exclamationmark.arrow.triangle.2.circlepath", tint: .orange)
             }
+            if !isLive {
+                ForEach(Array(meeting.nameNotes.enumerated()), id: \.offset) { _, note in
+                    Banner(text: note.text, symbol: note.kind == .check ? "person.crop.circle.badge.questionmark" : "person.crop.circle.badge.checkmark",
+                           tint: note.kind == .check ? .orange : .blue)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -157,7 +165,19 @@ struct MeetingDetailView: View {
             } else if summarizing {
                 HStack(spacing: 10) { ProgressView().controlSize(.small); Text(MeetingListLogic.finishingStatus(.summary)).foregroundStyle(.secondary) }
             } else if let summary {
+                if speakersChanged {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Banner(text: MeetingListLogic.StaleReason.speakers.text, symbol: "person.2", tint: .orange)
+                        Button("Regenerate") { controller.summarize(meeting.id) }
+                            .accessibilityIdentifier("meeting.summary.regenerate")
+                    }
+                }
                 MeetingSummaryView(text: summary)
+                if !speakersChanged {
+                    Button("Regenerate") { controller.summarize(meeting.id) }
+                        .help("Write the summary again with Claude.")
+                        .accessibilityIdentifier("meeting.summary.regenerate")
+                }
             } else if meeting.summaryFailure == nil && !processing {
                 if segments.isEmpty {
                     placeholder("Nothing was transcribed, so there is nothing to summarize.", symbol: "text.page.slash")
@@ -227,10 +247,11 @@ struct MeetingDetailView: View {
         let id = meeting.id
         let segments = (try? await services.store.segments(for: id)) ?? []
         let summary = (try? await services.summaryText(meetingID: id)) ?? nil
+        let speakersChanged = await services.summarySpeakersChanged(meetingID: id)
         let markdown = (try? await services.markdown(meetingID: id)) ?? ""
         // A newer load started meanwhile (the meeting changed again): this read is older and must not land after it.
         guard !Task.isCancelled else { return }
-        (self.segments, self.summary, self.markdown) = (segments, summary, markdown)
+        (self.segments, self.summary, self.speakersChanged, self.markdown) = (segments, summary, speakersChanged, markdown)
         guard !isLive else { return }
         let folder = await services.store.folder(for: id)
         if player == nil {

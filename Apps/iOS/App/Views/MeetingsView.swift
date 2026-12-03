@@ -71,6 +71,8 @@ private struct IOSMeetingDetail: View {
     @State private var meeting: Meeting?
     @State private var segments: [MeetingSegment] = []
     @State private var summary: String?
+    /// The summary was written with other speakers than the meeting has now.
+    @State private var speakersChanged = false
     @State private var notes = ""
     @State private var markdown = ""
     @State private var selectedTab = 0
@@ -97,6 +99,12 @@ private struct IOSMeetingDetail: View {
                         if let player { playerView(player) }
                     }
                     if let error { Text(error).foregroundStyle(.orange).font(.callout) }
+                    if !isLive {
+                        ForEach(Array(meeting.nameNotes.enumerated()), id: \.offset) { _, note in
+                            Label(note.text, systemImage: note.kind == .check ? "person.crop.circle.badge.questionmark" : "person.crop.circle.badge.checkmark")
+                                .font(.callout).foregroundStyle(note.kind == .check ? .orange : .secondary)
+                        }
+                    }
                     Picker("Meeting content", selection: $selectedTab) { Text("Summary").tag(0); Text("Transcript").tag(1) }.pickerStyle(.segmented)
                     if isLive, selectedTab == 1 { meetingNotes }
                     if selectedTab == 0 { summaryView(meeting) } else { transcriptView }
@@ -146,6 +154,9 @@ private struct IOSMeetingDetail: View {
     }
     @ViewBuilder private func summaryView(_ meeting: Meeting) -> some View {
         if let summary {
+            if speakersChanged, !isLive {
+                Label(MeetingListLogic.StaleReason.speakers.text, systemImage: "person.2").font(.callout).foregroundStyle(.orange)
+            }
             IOSMeetingSummary(text: summary)
         } else {
             Text(isLive ? "The summary is available after you stop recording." : "No summary yet. You can generate one with your Claude key.").foregroundStyle(.secondary)
@@ -203,11 +214,13 @@ private struct IOSMeetingDetail: View {
             let meeting = try await controller.services.store.meeting(id: id)
             let segments = try await controller.services.store.segments(for: id)
             let summary = try await controller.services.summaryText(meetingID: id)
+            let speakersChanged = await controller.services.summarySpeakersChanged(meetingID: id)
             let notes = try await controller.services.store.notes(for: id) ?? ""
             let markdown = try await controller.services.markdown(meetingID: id)
             // A newer reload started meanwhile (the meeting changed again): this read is older and must not land after it.
             guard !Task.isCancelled else { return }
             (self.meeting, self.segments, self.summary, self.notes, self.markdown) = (meeting, segments, summary, notes, markdown)
+            self.speakersChanged = speakersChanged
             if !isLive {
                 if let player { try? player.refresh() }
                 else {

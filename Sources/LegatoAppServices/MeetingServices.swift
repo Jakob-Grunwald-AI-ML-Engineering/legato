@@ -424,7 +424,8 @@ public final class MeetingServices {
                 backend: backend, sections: ticked, notes: notes, language: meeting.locale, speakers: meeting.speakers
             ).summarize(segments: segments)
             let ids = ticked.map(\.id)
-            try await store.saveSummary(text, backendID: backend.id, sections: ids, for: id)
+            try await store.saveSummary(
+                text, backendID: backend.id, sections: ids, speakers: SummarySpeakers(meeting: meeting, segments: segments), for: id)
             try await store.update(id: id) { m in
                 if m.sections == nil { m.sections = ids }
                 m.completedSteps.insert(.summary)
@@ -500,9 +501,22 @@ public final class MeetingServices {
         guard let newName = renamed.displayName(of: merge?.into ?? person), newName != oldName else { return }
         for summary in try await store.summaries(for: id) {
             let text = SummaryNames.replacing(oldName, with: newName, in: summary.text)
-            guard text != summary.text else { continue }
-            try await store.saveSummary(text, backendID: summary.backendID, sections: summary.sections, for: id)
+            // The text now says the new name, so the summary's speakers do too; a merge still changes who said what.
+            var speakers = summary.speakers
+            if merge == nil, speakers?.names[person] != nil { speakers?.names[person] = newName }
+            guard text != summary.text || speakers != summary.speakers else { continue }
+            try await store.saveSummary(text, backendID: summary.backendID, sections: summary.sections, speakers: speakers, for: id)
         }
+    }
+
+    /// The newest summary was written with other speakers than the meeting has now (names, or who said what): the
+    /// meeting offers Regenerate. False without a summary, and for one written before its speakers were kept.
+    public func summarySpeakersChanged(meetingID id: UUID) async -> Bool {
+        guard let meeting = try? await store.meeting(id: id),
+              let summary = MeetingListLogic.shownSummary(in: (try? await store.summaries(for: id)) ?? []),
+              let segments = try? await store.segments(for: id)
+        else { return false }
+        return MeetingListLogic.speakersChanged(summary, now: SummarySpeakers(meeting: meeting, segments: segments))
     }
 
     /// Retitles the meeting and files it: client, project and tags (see ``MeetingMetadata``). Throws
