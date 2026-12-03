@@ -208,7 +208,9 @@ public struct LiveMeetingSpeakers: Sendable {
     /// A live label can hold two voices (the engine gave the user and someone else one label), so where the tracks
     /// cannot place a segment, or its label is mixed (words loud on the system audio and others not), a segment long
     /// enough to compare (``LiveMeetingSpeakers/excerptSamples``, with the label's segments right before it, ``joinGap``)
-    /// is compared with the profile on its own, and that comparison decides it (``wantsSegmentScore(_:side:)``).
+    /// is compared with the profile on its own, and that comparison decides it (``wantsSegmentScore(_:side:)``). So is
+    /// one loud on the system audio until a label is mostly the microphone's: where the user's voice leaks onto the
+    /// system audio (the test VM) the tracks cannot be trusted to rule it out.
     struct LiveUser: Sendable {
         /// A label is someone else on the microphone once this many of its excerpts were compared. An estimate: one
         /// two-second excerpt can score low against a profile from another microphone.
@@ -262,13 +264,19 @@ public struct LiveMeetingSpeakers: Sendable {
             return similarity < MeetingSelf.profileThreshold
         }
 
+        /// The tracks have placed the user: some label's words are mostly the microphone's. Until then speech loud on
+        /// the system audio may still be the user's leaking onto it (the test VM), and the profile is asked.
+        var tracksPlaceUser: Bool { labels.keys.contains(where: isMostlyUser) }
+
         /// Whether a segment heard under `label`, on `side`, is the user's. One on neither track counts as the
         /// microphone's under a label that is mostly the user's; otherwise the profile decides it.
-        /// A `segment` compared on its own is decided by that comparison and its own track.
+        /// A `segment` compared on its own is decided by that comparison and its own track; one loud on the system
+        /// audio by the comparison alone while the tracks have not placed the user (``tracksPlaceUser``).
         func isUser(label: String, side: MeetingSelf.Side?, segment: UUID? = nil) -> Bool {
             let alone = !labels.keys.contains(where: isRoomVoice)
             if let segment, let own = segmentScores[segment] {
-                return MeetingSelf.isUser(side: side, similarity: own, alone: alone)
+                let placed = side == .system && !tracksPlaceUser ? nil : side
+                return MeetingSelf.isUser(side: placed, similarity: own, alone: alone)
             }
             let placed = side ?? (isMostlyUser(label) ? .mic : nil)
             return MeetingSelf.isUser(side: placed, similarity: similarity(label), alone: alone)
@@ -277,10 +285,16 @@ public struct LiveMeetingSpeakers: Sendable {
         /// The segment was compared with the profile on its own.
         func hasOwnScore(_ segment: UUID) -> Bool { segmentScores[segment] != nil }
 
-        /// A segment on `side` under `label` is to be compared on its own: the tracks cannot place it, or its label is
-        /// mixed; never one loud on the system audio.
+        /// A segment on `side` under `label` is to be compared on its own whenever the tracks do not clearly place it on
+        /// the microphone's side: on neither track, on the microphone under a mixed label, or loud on the system audio
+        /// while the tracks have not placed the user (``tracksPlaceUser``). Once they have, system speech is someone
+        /// else's and costs no comparison.
         func wantsSegmentScore(_ label: String, side: MeetingSelf.Side?) -> Bool {
-            side != .system && (side == nil || labels[label]?.isMixed == true)
+            switch side {
+            case nil: true
+            case .mic?: labels[label]?.isMixed == true
+            case .system?: !tracksPlaceUser
+            }
         }
 
         /// A segment on `side` under `label` is worth comparing with the profile: it is not loud on the system audio,

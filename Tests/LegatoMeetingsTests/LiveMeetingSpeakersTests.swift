@@ -73,5 +73,21 @@ struct LiveMeetingSpeakersTests {
         #expect(!user.isUser(label: "4", side: nil), "a label that does not match")
         #expect(!user.isUser(label: "2", side: .system))
     }
+
+    @Test func aSystemSideSentenceIsComparedUntilTheTracksPlaceTheUser() {
+        // The user's voice leaks onto the system audio: a new label's one sentence is loud there.
+        var user = LiveMeetingSpeakers.LiveUser()
+        let sentence = UUID()
+        user.record(label: "5", side: .system, words: 11)
+        #expect(user.wantsSegmentScore("5", side: .system), "no label is the microphone's yet")
+        user.score(0.6, label: "5", segments: [sentence])
+        #expect(user.isUser(label: "5", side: .system, segment: sentence), "the profile decides it")
+        #expect(!user.isUser(label: "5", side: .system), "not compared on its own")
+
+        // Once a label is mostly the microphone's, the tracks rule system speech out, and it costs no comparison.
+        user.record(label: "1", side: .mic, words: 6)
+        #expect(!user.wantsSegmentScore("5", side: .system))
+        #expect(!user.isUser(label: "5", side: .system, segment: sentence))
+    }
 }
 

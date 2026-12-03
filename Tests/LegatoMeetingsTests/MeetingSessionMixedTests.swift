@@ -484,15 +484,16 @@ import LegatoCore
         // The user's voice reaches the system audio as loud as the microphone (a call on the speakers echoing into the
         // microphone, or the test VM's leak): the tracks place none of it; the profile decides.
         func makeRig(matching: Bool) -> Rig {
-            Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { _ in
-                matching ? [1, 0] : [0, 1]
+            Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { samples in
+                // The user's speech is the louder in the mix; the remote voice does not match the profile.
+                matching && samples.reduce(0, +) / Float(samples.count) > 0.1 ? [1, 0] : [0, 1]
             })
         }
         let rig = makeRig(matching: true)
         defer { rig.cleanup() }
         try await rig.session.start()
         await rig.hear(3, mic: 0.2, system: 0.2)
-        await rig.hear(3, system: 0.2)
+        await rig.hear(3, system: 0.05)
         rig.clock.now = 6.5
         #expect(await eventually { rig.engineSamples.count >= 6 * 16_000 })
         rig.engine.emit(finalEvent("Good morning, let us start.", 0.1..<2.9, speaker: "1"))
