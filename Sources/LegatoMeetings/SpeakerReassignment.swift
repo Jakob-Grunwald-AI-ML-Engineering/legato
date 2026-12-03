@@ -46,6 +46,9 @@ public enum SpeakerReassignment {
     /// …unless they hold at least this share of the transcript's words: in a short transcript a few words can be a
     /// real participant. An estimate; from about 1,000 words on the 20 words decide.
     public static let smallShare = 0.02
+    /// ``smallShare`` keeps only people with at least this many words: one or two ("Ja. Mhm.") are absorbed however
+    /// short the transcript. An estimate.
+    public static let smallShareMinimumWords = 3
     /// ReDimNet centroid similarity required to fold an otherwise unheld voice into a held one on the same track.
     public static let duplicateSimilarity: Float = 0.65
     /// Minimum clear support before a live label is folded into another label on the same inferred voice.
@@ -422,7 +425,8 @@ public enum SpeakerReassignment {
             var words: [PersonID: Int] = [:]
             for (unit, person) in zip(units, assigned) { if let person { words[person, default: 0] += unit.weight } }
             let small = Set(words.filter { person, count in
-                count < minimumWordsForNewPerson && Double(count) < smallShare * Double(total) && person != userOwner
+                count < minimumWordsForNewPerson
+                    && (count < smallShareMinimumWords || Double(count) < smallShare * Double(total)) && person != userOwner
                     && !directory.isRenamed(person)
             }.keys)
             guard !small.isEmpty else { break }
