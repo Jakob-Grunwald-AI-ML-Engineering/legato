@@ -117,6 +117,27 @@ import LegatoCore
         #expect(result.segments.map(\.speaker) == ["P1", "P2"])
     }
 
+    @Test func everyoneOnTheUsersVoiceJoinsMeWhateverTheirWords() {
+        // The same short label on the user's voice is the user: no decisive-merge minimum.
+        let owner = segment(Array(repeating: "word", count: 15), from: 0, speaker: "P1")
+        let interruption = segment(["yes", "exactly", "right"], from: 7, speaker: "P2")
+        let voices = timeline(duration: 9, [(0, 0, owner.end), (0, 7, interruption.end)], voices: 1)
+        let result = SpeakerReassignment.apply(voices, user: 0, to: [owner, interruption], directory: people(2))
+        #expect(result.merges == [SpeakerDirectory.Merge(from: "P2", into: "P1")])
+        #expect(result.segments.map(\.speaker) == ["P1", "P1"])
+        #expect(result.user == "P1" && result.directory.speakers["P1"]?.name == SpeakerReassignment.userName)
+
+        // A person only partly on the user's voice keeps their own words; those on the user's voice move to Me.
+        let remote = segment((0..<10).map { "r\($0)" }, from: 0, speaker: "P1")
+        let mine = segment((0..<15).map { "m\($0)" }, from: 5, speaker: "P2")
+        let aside = segment(["four", "words", "of", "mine"], from: 12, speaker: "P1")
+        let split = timeline(duration: 14, [(1, 0, remote.end), (0, 5, mine.end), (0, 12, aside.end)], voices: 2)
+        let partly = SpeakerReassignment.apply(split, user: 0, to: [remote, mine, aside], directory: people(2))
+        #expect(partly.segments.map(\.speaker) == ["P1", "P2", "P2"])
+        #expect(partly.user == "P2" && partly.directory.speakers["P2"]?.name == SpeakerReassignment.userName)
+        #expect(partly.directory.speakers["P1"]?.name == "Speaker 1" && partly.merges.isEmpty)
+    }
+
     @Test func oneOrTwoWordsNeverKeepAPersonHoweverShortTheTranscript() {
         // 16 words: 2 % is under one word, but only people with smallShareMinimumWords are kept by the share. The user's
         // single word and three words of someone else stay.

@@ -20,7 +20,9 @@ import LegatoCore
 ///   words; two people the user named differently stay separate. A voice nobody holds becomes a new person
 ///   (``SpeakerDirectory/split(from:)``) once it has enough words, unless it sounds like a voice someone holds
 ///   (``duplicateSimilarity``, on the same track): then it is that voice split in two by the diarization.
-/// - **Me.** The user's voice is named "Me" unless the user already named that person.
+/// - **Me.** The user's voice is named "Me" unless the user already named that person. Its words are the user's: every
+///   person mostly on it joins the user however few their words (two people the user named differently aside), and
+///   the words other people have on it move to the user.
 public enum SpeakerReassignment {
     /// Two voices whose scores on a word are within this share of each other speak equally there. An estimate.
     public static let tieShare: Float = 0.5
@@ -233,7 +235,9 @@ public enum SpeakerReassignment {
                     let votes = prior[other] ?? [:]
                     let support = votes[cluster, default: 0]
                     let decisiveWords = votes.values.reduce(0, +)
-                    if support >= minimumDecisiveMergeWords, Double(support) >= decisiveMergeShare * Double(decisiveWords) {
+                    // Whoever is mostly on the user's voice is the user, however few their words.
+                    if cluster == user
+                        || support >= minimumDecisiveMergeWords && Double(support) >= decisiveMergeShare * Double(decisiveWords) {
                         merges.append(directory.merge(other, into: target))
                     } else {
                         separate.append(other)
