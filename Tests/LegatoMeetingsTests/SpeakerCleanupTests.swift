@@ -343,8 +343,12 @@ import LegatoCore
     @Test func aNameStaysAndIsFlaggedWhenThatVoiceIsNamedAlready() {
         let result = namedAtTheWrongVoice(holder: "Roman")
         #expect(result.directory.speakers["P1"]?.name == "Ercan" && result.directory.speakers["P2"]?.name == "Roman")
-        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice)])
-        #expect(result.nameNotes.first?.text == "Check Ercan: the voice it was named at sounds like another named speaker's.")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice, other: "Roman")])
+        #expect(result.nameNotes.first?.text == "Check Ercan: the voice it was named at sounds like Roman's.")
+        #expect(SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice, other: SpeakerReassignment.userName).text
+                == "Check Ercan: the voice it was named at sounds like your own.")
+        #expect(SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice).text
+                == "Check Ercan: the voice it was named at sounds like another named speaker's.")
         #expect(SpeakerNameNote(name: "Ercan", kind: .check).text == "Check Ercan: the voice changed after processing.")
     }
 
@@ -412,6 +416,23 @@ import LegatoCore
         #expect(result.user == nil && !result.segments.contains { $0.speaker == "P3" })
         #expect(result.directory.speakers["P1"]?.name == "rishi")
         #expect(result.nameNotes == [SpeakerNameNote(name: "rishi", kind: .check, reason: .unclear)])
+    }
+
+    @Test func aNameLeftWithNoLinesSaysSo() {
+        // P1, named "tessa" at the user's own line, holds only the user's voice (0): every line goes to Me.
+        var directory = people(2)
+        directory.rename("P1", to: "tessa", at: SpeakerNameAnchor(start: 0, end: 1.2))
+        let segments = [
+            segment(["Ja,", "gut."], from: 0, speaker: "P1"),
+            segment((0..<20).map { "o\($0)" }, from: 2, speaker: "P2"),
+            segment(["I", "will", "email", "them."], from: 11, speaker: "P1"),
+        ]
+        let voices = timeline(duration: 13, [(0, 0, 0.8), (1, 2, 10), (0, 11, 12.6)], voices: 2)
+        let result = SpeakerReassignment.apply(voices, user: 0, to: segments, directory: directory)
+        #expect(!result.segments.contains { $0.speaker == "P1" })
+        #expect(result.nameNotes == [SpeakerNameNote(name: "tessa", kind: .check, reason: .ownVoice, noLines: true)])
+        #expect(result.nameNotes.first?.text
+                == "Check tessa: it was named on a line in your own voice. No lines are left under this name.")
     }
 
     @Test func aSpeakerSavedBeforeAnchorsStillLoads() throws {

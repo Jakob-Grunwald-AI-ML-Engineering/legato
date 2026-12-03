@@ -490,10 +490,12 @@ public final class MeetingServices {
         var directory = SpeakerDirectory(meeting: meeting)
         let merge = directory.rename(person, to: name, at: anchor)
         let renamed = directory
+        let shownName = renamed.displayName(of: merge?.into ?? person)
         try await store.update(id: id) { m in
             renamed.save(into: &m)
             // A note about the name the person had is settled by the user's own choice.
             m.nameNotes.removeAll { $0.name == oldName }
+            for index in m.nameNotes.indices where m.nameNotes[index].other == oldName { m.nameNotes[index].other = shownName }
         }
         if let merge {
             try await store.replaceSegments(merge.apply(to: try await store.segments(for: id)), for: id)

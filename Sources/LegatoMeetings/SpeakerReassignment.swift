@@ -288,9 +288,10 @@ public enum SpeakerReassignment {
         }
         // Two names on one voice stay apart, to be checked.
         for (person, voice) in anchorVoices where shared[voice]?.contains(person) == true {
-            if let name = directory.speakers[person]?.name {
-                anchorNotes[person] = SpeakerNameNote(name: name, kind: .check, reason: .sharedVoice)
-            }
+            guard let name = directory.speakers[person]?.name else { continue }
+            let others = shared[voice]!.filter { $0 != person }.sorted(by: idOrder)
+            let other = (others.first(where: directory.isRenamed) ?? others.first).flatMap { directory.speakers[$0]?.name }
+            anchorNotes[person] = SpeakerNameNote(name: name, kind: .check, reason: .sharedVoice, other: other)
         }
         // A voice nobody holds: a fragment of a held voice it sounds like (never the user's, never across the tracks),
         // else a new person once it has enough words (the user's voice always: the tracks or the profile found it).
@@ -395,8 +396,14 @@ public enum SpeakerReassignment {
 
         // 10. Names follow the voice they were given to.
         let decided = anchorNotes.filter { directory.speakers[$0.key] != nil }
-        let nameNotes = decided.sorted { idOrder($0.key, $1.key) }.map(\.value)
+        var nameNotes = decided.sorted { idOrder($0.key, $1.key) }.map(\.value)
             + followNames(&result, directory: &directory, user: &userPerson, merges: &merges, skipping: Set(decided.keys))
+        // A name left with no lines names nobody the transcript shows: the note says so.
+        let speaking = Set(result.compactMap(\.speaker).map { directory.merged[$0] ?? $0 })
+        for index in nameNotes.indices where nameNotes[index].kind == .check {
+            let person = directory.speakers.first { $0.value.name == nameNotes[index].name }?.key
+            if let person, !speaking.contains(person) { nameNotes[index].noLines = true }
+        }
 
         var voicePeople: [Int: PersonID] = [:]
         for (cluster, person) in owner { voicePeople[cluster] = resolve(person) }

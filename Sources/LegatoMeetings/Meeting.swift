@@ -84,22 +84,34 @@ public struct SpeakerNameNote: Sendable, Equatable, Codable {
     public var kind: Kind
     /// Nil: the voice there changed after processing (and notes saved before reasons existed).
     public var reason: Reason?
+    /// For ``Reason/sharedVoice``: the other named speaker on that voice ("Me" for the user); nil when unknown.
+    public var other: String?
+    /// True when the person kept the name but no lines are left under it, so the transcript shows nobody by it.
+    public var noLines: Bool?
 
-    public init(name: String, kind: Kind, reason: Reason? = nil) {
+    public init(name: String, kind: Kind, reason: Reason? = nil, other: String? = nil, noLines: Bool? = nil) {
         self.name = name
         self.kind = kind
         self.reason = reason
+        self.other = other
+        self.noLines = noLines
     }
 
     /// What the meeting shows.
     public var text: String {
-        switch (kind, reason) {
+        let sentence: String = switch (kind, reason) {
         case (.moved, _): "\(name) moved to the voice speaking when it was named."
         case (.check, .ownVoice?): "Check \(name): it was named on a line in your own voice."
         case (.check, .unclear?): "Check \(name): the line it was named on is too short to tell the voice."
-        case (.check, .sharedVoice?): "Check \(name): the voice it was named at sounds like another named speaker's."
+        case (.check, .sharedVoice?):
+            switch other {
+            case SpeakerReassignment.userName?: "Check \(name): the voice it was named at sounds like your own."
+            case let other?: "Check \(name): the voice it was named at sounds like \(other)'s."
+            case nil: "Check \(name): the voice it was named at sounds like another named speaker's."
+            }
         case (.check, nil): "Check \(name): the voice changed after processing."
         }
+        return noLines == true ? sentence + " No lines are left under this name." : sentence
     }
 }
 
