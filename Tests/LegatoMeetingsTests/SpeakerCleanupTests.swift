@@ -241,6 +241,76 @@ import LegatoCore
         #expect(two.newPeople == ["P2"] && two.segments.map(\.speaker) == ["P1", "P2"])
     }
 
+    @Test func nobodyButMeAndNamedPeopleKeepsFewerThanTheMinimumWords() {
+        // Modelled on E58504D0's "Speaker 5": a voice nobody held had enough words for a person of its own when it was
+        // made one, but most were one-word islands inside another speaker's sentences that then joined their
+        // neighbours, leaving 18 filler words ("Mhm", "Ja") on their own.
+        let minimum = SpeakerReassignment.minimumWordsForNewPerson
+        let long = segment((0..<1_000).map { "w\($0)" }, from: 0, speaker: "P1")
+        let fillers = (0..<6).map { segment(["Mhm", "ja"], from: 410 + Double($0) * 5, speaker: "P1") }
+        var spans: [(voice: Int, from: TimeInterval, to: TimeInterval)] = [(0, 0, 400)]
+        let islands = (1...minimum - 2 * fillers.count + 1).map { 400 * Double($0) / Double(minimum) }
+        for start in islands { spans.append((1, start, start + 0.4)) }
+        for filler in fillers { spans.append((1, filler.start, filler.end)) }
+        var voices = timeline(duration: 450, spans, voices: 2)
+        for start in islands {
+            for frame in SpeakerTimeline.frameIndex(start)..<SpeakerTimeline.frameIndex(start + 0.4) { voices.set(0, cluster: 0, frame: frame) }
+        }
+        let result = SpeakerReassignment.apply(voices, user: nil, to: [long] + fillers, directory: people(1))
+        #expect(result.newPeople.isEmpty, "the islands went back to their sentence, the fillers to their neighbour")
+        #expect(Set(result.segments.map(\.speaker)) == ["P1"])
+        #expect(result.directory.speakers.keys.sorted() == ["P1"])
+
+        // The user and a person the user named keep their few words.
+        var named = people(3)
+        named.rename("P3", to: "Ben")
+        let me = segment(["yes", "go", "on"], from: 420, speaker: "P2")
+        let ben = segment(["right"], from: 440, speaker: "P3")
+        let kept = SpeakerReassignment.apply(
+            timeline(duration: 450, [(0, 0, 400), (1, 420, 421.2), (2, 440, 440.4)], voices: 3), user: 1, to: [long, me, ben],
+            directory: named)
+        #expect(kept.segments.map(\.speaker) == ["P1", "P2", "P3"])
+        #expect(kept.directory.speakers["P2"]?.name == SpeakerReassignment.userName && kept.directory.speakers["P3"]?.name == "Ben")
+    }
+
+    /// The user (voice 0) talks under P1, whom the user named "Ercan" at 12–14 s, where Ercan (voice 1) spoke; P2 is
+    /// Ercan's voice under another label.
+    private func namedAtTheWrongVoice(holder: String? = nil) -> SpeakerReassignment.Result {
+        var directory = people(2)
+        directory.rename("P1", to: "Ercan", at: SpeakerNameAnchor(start: 12, end: 14))
+        if let holder { directory.rename("P2", to: holder) }
+        let segments = [
+            segment((0..<30).map { "a\($0)" }, from: 0, speaker: "P1"),
+            segment((0..<5).map { "b\($0)" }, from: 12, speaker: "P1"),
+            segment((0..<25).map { "c\($0)" }, from: 14, speaker: "P2"),
+        ]
+        let voices = timeline(duration: 25, [(0, 0, 12), (1, 12, 24)], voices: 2)
+        return SpeakerReassignment.apply(voices, user: 0, to: segments, directory: directory)
+    }
+
+    @Test func aNameFollowsTheVoiceItWasGivenTo() {
+        let result = namedAtTheWrongVoice()
+        #expect(result.segments.map(\.speaker) == ["P1", "P2", "P2"])
+        #expect(result.directory.speakers["P2"]?.name == "Ercan")
+        #expect(result.directory.speakers["P2"]?.nameAnchor == SpeakerNameAnchor(start: 12, end: 14))
+        #expect(result.directory.speakers["P1"]?.name == SpeakerReassignment.userName && result.user == "P1")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .moved)])
+        #expect(result.nameNotes.first?.text == "Ercan moved to the voice speaking when it was named.")
+    }
+
+    @Test func aNameStaysAndIsFlaggedWhenThatVoiceIsNamedAlready() {
+        let result = namedAtTheWrongVoice(holder: "Roman")
+        #expect(result.directory.speakers["P1"]?.name == "Ercan" && result.directory.speakers["P2"]?.name == "Roman")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .check)])
+        #expect(result.nameNotes.first?.text == "Check Ercan: the voice changed after processing.")
+    }
+
+    @Test func aSpeakerSavedBeforeAnchorsStillLoads() throws {
+        let old = #"{"name":"Ercan","colorIndex":2}"#
+        let info = try JSONDecoder().decode(SpeakerInfo.self, from: Data(old.utf8))
+        #expect(info == SpeakerInfo(name: "Ercan", colorIndex: 2) && info.nameAnchor == nil)
+    }
+
     @Test func aSplitAddsSomeoneNewAndKeepsTheOthers() {
         var directory = people(2)
         directory.rename("P1", to: "Anna")
