@@ -270,6 +270,7 @@ final class TitlingClaude: LLMBackend {
         let transcript = try await rig.services.transcriptMarkdown(meetingID: meeting.id)
         #expect(transcript.contains("**Anna** [00:01] Shall we start?") && transcript.contains("**Speaker 2** [00:04] Yes, go ahead."))
         #expect(try await rig.services.markdown(meetingID: meeting.id).contains("Anna opened"))
+        #expect(await !rig.services.summarySpeakersChanged(meetingID: meeting.id), "the summary says the new name: nothing to regenerate")
 
         // A name someone has merges the two people, segments and summary too.
         try await rig.services.renameSpeaker(meetingID: meeting.id, person: "P2", to: "anna")
@@ -277,6 +278,9 @@ final class TitlingClaude: LLMBackend {
         #expect(merged.map(\.speaker) == ["P1", "P1"])
         #expect(try await rig.services.summaryText(meetingID: meeting.id)?.contains("Anna opened and Anna answered") == true)
         #expect(try await rig.store.meeting(id: meeting.id)?.speakers.keys.sorted() == ["P1"])
+        #expect(await rig.services.summarySpeakersChanged(meetingID: meeting.id), "who said what changed: offer Regenerate")
+        try await rig.services.summarize(meetingID: meeting.id)
+        #expect(await !rig.services.summarySpeakersChanged(meetingID: meeting.id))
     }
 
     @Test func aMeetingWithoutASonioxKeyFailsBeforeAnythingIsRecorded() async throws {
