@@ -26,7 +26,8 @@ import LegatoCore
 ///   words are and is to be checked too (``SpeakerNameNote``). A name given without a turn stays with most of its words.
 /// - **Me.** The user's voice is named "Me" unless the user already named that person. Its words are the user's: every
 ///   person mostly on it joins the user however few their words (two people the user named differently aside), and
-///   the words other people have on it move to the user.
+///   the words other people have on it move to the user. When no voice is found to be the user's, the words the live
+///   session gave "Me" stay there: the live decision holds.
 public enum SpeakerReassignment {
     /// Two voices whose scores on a word are within this share of each other speak equally there. An estimate.
     public static let tieShare: Float = 0.5
@@ -308,8 +309,10 @@ public enum SpeakerReassignment {
             newPeople.append(person)
         }
 
-        // 6. Each word's person.
+        // 6. Each word's person. Without the user's voice found, what the live session gave "Me" stays the user's.
+        let liveUser = user == nil ? directory.speakers.first { $0.value.name == userName }?.key : nil
         var assigned: [PersonID?] = units.map { unit in
+            if let liveUser, unit.original == liveUser { return liveUser }
             guard let cluster = unit.cluster else { return unit.original }
             if let people = shared[cluster] {
                 if let original = unit.original, people.contains(original) { return original }

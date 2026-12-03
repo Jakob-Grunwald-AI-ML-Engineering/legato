@@ -435,6 +435,22 @@ import LegatoCore
                 == "Check tessa: it was named on a line in your own voice. No lines are left under this name.")
     }
 
+    @Test func withoutTheUserFoundTheLiveMeKeepsItsLines() {
+        // The live session gave P3 ("Me") a sentence the diarization put on P1's voice (1), and found no user after.
+        var directory = people(3)
+        directory.rename("P3", to: SpeakerReassignment.userName)
+        let segments = [
+            segment((0..<30).map { "s\($0)" }, from: 0, speaker: "P1"),
+            segment((0..<12).map { "m\($0)" }, from: 13, speaker: "P3"),
+            segment((0..<11).map { "c\($0)" }, from: 19, speaker: "P3"),
+            segment((0..<20).map { "r\($0)" }, from: 24, speaker: "P2"),
+        ]
+        let voices = timeline(duration: 32, [(1, 0, 12), (0, 13, 17.8), (1, 19, 23.4), (2, 24, 32)], voices: 3)
+        let result = SpeakerReassignment.apply(voices, user: nil, to: segments, directory: directory)
+        #expect(result.segments.map(\.speaker) == ["P1", "P3", "P3", "P2"])
+        #expect(result.user == nil)
+    }
+
     @Test func aSpeakerSavedBeforeAnchorsStillLoads() throws {
         let old = #"{"name":"Ercan","colorIndex":2}"#
         let info = try JSONDecoder().decode(SpeakerInfo.self, from: Data(old.utf8))
