@@ -18,6 +18,9 @@ struct SpeakerName: View {
     var suggestions: [String] = []
     @State private var editing = false
     @State private var draft = ""
+    /// The field opens with the whole name selected, so typing replaces it.
+    @State private var selection: TextSelection?
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         Button { draft = info.name; editing = true } label: {
@@ -29,7 +32,10 @@ struct SpeakerName: View {
         .popover(isPresented: $editing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Who is this?").font(.headline)
-                TextField("Name", text: $draft).textFieldStyle(.roundedBorder).frame(width: 220).onSubmit(save)
+                TextField("Name", text: $draft, selection: $selection).textFieldStyle(.roundedBorder).frame(width: 220).onSubmit(save)
+                    .focused($fieldFocused)
+                    .onAppear { fieldFocused = true; selectName() }
+                    .onChange(of: fieldFocused) { _, focused in if focused { selectName() } }
                     .accessibilityIdentifier("meeting.speaker.name")
                 if !suggestions.isEmpty { suggestionChips }
                 Text("Giving two speakers the same name merges them.").font(.caption).foregroundStyle(.secondary)
@@ -59,6 +65,8 @@ struct SpeakerName: View {
             .frame(width: 220, alignment: .leading)
         }
     }
+
+    private func selectName() { selection = TextSelection(range: draft.startIndex..<draft.endIndex) }
 
     private func save() {
         let name = draft.trimmingCharacters(in: .whitespaces)
