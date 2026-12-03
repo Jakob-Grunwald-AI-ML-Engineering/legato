@@ -442,18 +442,150 @@ import LegatoCore
         #expect(finished.speakers.keys.sorted() == ["P1", "P2"])
     }
 
+    @Test func onAMacTheMicrophonesSegmentsGoToOneMeWhateverTheLabel() async throws {
+        let rig = Rig()  // no embedder, no profile: the tracks alone decide
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(3, mic: 0.2)
+        await rig.hear(3, system: 0.2)
+        await rig.hear(3, mic: 0.2)
+        rig.clock.now = 9.5
+        #expect(await eventually { rig.engineSamples.count >= 9 * 16_000 })
+        rig.engine.emit(finalEvent("I open the meeting today.", 0.1..<2.9, speaker: "1"))
+        rig.engine.emit(finalEvent("Thanks for having us.", 3.1..<5.9, speaker: "2"))
+        rig.engine.emit(finalEvent("Let me share my screen.", 6.1..<8.9, speaker: "2"))  // the engine swapped labels
+
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P2", "P1"] })
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P1"]?.name == SpeakerReassignment.userName)
+        #expect(finished.speakers["P2"]?.name == "Speaker 2")
+        #expect(finished.speakers.count == 2, "label 1 was only ever the user: no person of its own")
+    }
+
+    @Test func aLabelThatTurnsOutToBeTheUserGoesIntoMe() async throws {
+        let rig = Rig()
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(2)  // nothing on either track: the first segment's side is unknown
+        await rig.hear(4, mic: 0.2)
+        rig.clock.now = 6.5
+        #expect(await eventually { rig.engineSamples.count >= 6 * 16_000 })
+        rig.engine.emit(finalEvent("Hm.", 0.5..<1.5, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1"] })
+        rig.engine.emit(finalEvent("So the plan for this week is simple.", 2.1..<5.9, speaker: "1"))
+
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P2", "P2"] })
+        let finished = await rig.session.stop()
+        #expect(finished.speakers.keys.sorted() == ["P2"] && finished.speakers["P2"]?.name == SpeakerReassignment.userName)
+        #expect(finished.mergedSpeakers == ["P1": "P2"])
+    }
+
+    @Test func withTheUserAsLoudOnBothTracksTheProfileDecidesLive() async throws {
+        // The user's voice reaches the system audio as loud as the microphone (a call on the speakers echoing into the
+        // microphone, or the test VM's leak): the tracks place none of it; the profile decides.
+        func makeRig(matching: Bool) -> Rig {
+            Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { samples in
+                // The user's speech is the louder in the mix; the remote voice does not match the profile.
+                matching && samples.reduce(0, +) / Float(samples.count) > 0.1 ? [1, 0] : [0, 1]
+            })
+        }
+        let rig = makeRig(matching: true)
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(3, mic: 0.2, system: 0.2)
+        await rig.hear(3, system: 0.05)
+        rig.clock.now = 6.5
+        #expect(await eventually { rig.engineSamples.count >= 6 * 16_000 })
+        rig.engine.emit(finalEvent("Good morning, let us start.", 0.1..<2.9, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P2"] }, "Me once its excerpt matched the profile")
+        rig.engine.emit(finalEvent("Thanks for having us here.", 3.1..<5.9, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P2", "P3"] }, "the remote turn under the same label")
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P2"]?.name == SpeakerReassignment.userName && finished.mergedSpeakers == ["P1": "P2"])
+        #expect(await rig.stored().map(\.text) == ["Good morning, let us start.", "Thanks for having us here."])
+
+        let other = makeRig(matching: false)
+        defer { other.cleanup() }
+        try await other.session.start()
+        await other.hear(3, mic: 0.2, system: 0.2)
+        other.clock.now = 3.5
+        #expect(await eventually { other.engineSamples.count >= 3 * 16_000 })
+        other.engine.emit(finalEvent("Good morning, let us start.", 0.1..<2.9, speaker: "1"))
+        #expect(await eventually { await other.stored().map(\.speaker) == ["P1"] })
+        let unmatched = await other.session.stop()
+        #expect(unmatched.speakers["P1"]?.name == "Speaker 1", "a voice that does not match the profile is not Me")
+    }
+
+    @Test func inALabelMixingTheUserAndSomeoneElseEachLongEnoughSentenceIsJudgedOnItsOwn() async throws {
+        // UAT 2026-12-03 round 2, meeting 2: the engine gave the user (as loud on both tracks, the test VM's leak) and a
+        // remote voice one label, which the user named at the remote turn. The user's 3 s sentence came as two 1.5 s
+        // segments. The embedder tells the user by loudness: the user's speech is louder in the mix.
+        let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { samples in
+            samples.reduce(0, +) / Float(samples.count) > 0.1 ? [1, 0] : [0, 1]
+        })
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(1, mic: 0.2, system: 0.2)
+        await rig.hear(3, system: 0.05)
+        await rig.hear(3.5, mic: 0.2, system: 0.2)
+        rig.clock.now = 8
+        #expect(await eventually { rig.engineSamples.count >= Int(7.5 * 16_000) })
+        rig.engine.emit(finalEvent("Ja.", 0.2..<0.5, speaker: "1"))
+        rig.engine.emit(finalEvent("And I can bring the trailer.", 1.1..<3.9, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1"] })
+        await rig.session.renameSpeaker("P1", to: "rishi", at: SpeakerNameAnchor(start: 1.1, end: 3.9))
+        rig.engine.emit(finalEvent("Nine hundred is fine for me.", 4.1..<5.6, speaker: "1"))
+        rig.engine.emit(finalEvent("Can we pay in two parts?", 5.8..<7.3, speaker: "1"))
+
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P1", "P2", "P2"] },
+                "the joined sentence matched the profile: Me, though its label is named")
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P1"]?.name == "rishi" && finished.speakers["P2"]?.name == SpeakerReassignment.userName)
+    }
+
+    @Test func aSentenceALittleShortOfOneExcerptIsComparedWithTheQuietBeforeIt() async throws {
+        // UAT 2026-12-03 round 3: the user's "Saturday works well for me as well." was timed 1.92 s, 0.3 s after the
+        // label's previous segment.
+        let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: { [[1, 0]] }) { samples in
+            samples.reduce(0, +) / Float(samples.count) > 0.1 ? [1, 0] : [0, 1]
+        })
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        await rig.hear(3, system: 0.05)
+        await rig.hear(2.5, mic: 0.2, system: 0.2)
+        rig.clock.now = 6
+        #expect(await eventually { rig.engineSamples.count >= Int(5.5 * 16_000) })
+        rig.engine.emit(finalEvent("And I can bring the trailer.", 0.1..<2.9, speaker: "1"))
+        rig.engine.emit(finalEvent("Saturday works well for me.", 3.2..<5.1, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1", "P2"] })
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P2"]?.name == SpeakerReassignment.userName)
+    }
+
+    @Test func aNameIsBoundToTheTurnItWasGivenAt() async throws {
+        let rig = Rig()
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        rig.engine.emit(finalEvent("Hello.", 1..<2, speaker: "1"))
+        #expect(await eventually { await rig.stored().map(\.speaker) == ["P1"] })
+        await rig.session.renameSpeaker("P1", to: "Ercan", at: SpeakerNameAnchor(start: 1, end: 2))
+        let finished = await rig.session.stop()
+        #expect(finished.speakers["P1"] == SpeakerInfo(name: "Ercan", colorIndex: 0, nameAnchor: SpeakerNameAnchor(start: 1, end: 2)))
+    }
+
+    // The remote side speaks (the system audio): microphone speech would be the user's, which no label holds.
     @Test func stoppingDrainsTheFinalReconnectedLabelAndKeepsTheNamedSpeaker() async throws {
         let rig = Rig(liveSpeakers: LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { _ in [1, 0] })
         defer { rig.cleanup() }
         try await rig.session.start()
-        await rig.hear(4.1, mic: 0.2)
+        await rig.hear(4.1, system: 0.2)
         rig.clock.now = 4.3
         #expect(await eventually { rig.engineSamples.count >= 65_600 })
         rig.engine.emit(finalEvent("A speaker before the reconnect.", 0.05..<4.05, speaker: "1"))
         #expect(await eventually { await rig.stored().map(\.speaker) == ["P1"] })
         await rig.session.renameSpeaker("P1", to: "Anna")
 
-        await rig.hear(4.1, mic: 0.2)
+        await rig.hear(4.1, system: 0.2)
         rig.clock.now = 8.45
         rig.engine.emitOnEnd(finalEvent("The same speaker after the reconnect.", 4.45..<8.45, speaker: "1.2"))
 
@@ -473,7 +605,7 @@ import LegatoCore
         })
         defer { rig.cleanup() }
         try await rig.session.start()
-        await rig.hear(2.1, mic: 0.2)
+        await rig.hear(2.1, system: 0.2)
         rig.clock.now = 2.3
         #expect(await eventually { rig.engineSamples.count >= 33_600 })
         rig.engine.emit(finalEvent("A turn whose embedding never returns.", 0.05..<2.05, speaker: "1"))

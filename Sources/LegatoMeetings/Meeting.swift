@@ -37,9 +37,81 @@ public struct SpeakerInfo: Sendable, Equatable, Codable {
     public var name: String
     /// Which colour of the app's palette marks the person.
     public var colorIndex: Int
-    public init(name: String, colorIndex: Int) {
+    /// Where the user gave ``name``: the turn the rename was opened from. After the meeting the name follows the voice
+    /// speaking there (``SpeakerNameAnchor``). Nil for a name given elsewhere, and in meetings saved before it existed.
+    public var nameAnchor: SpeakerNameAnchor?
+
+    public init(name: String, colorIndex: Int, nameAnchor: SpeakerNameAnchor? = nil) {
         self.name = name
         self.colorIndex = colorIndex
+        self.nameAnchor = nameAnchor
+    }
+}
+
+/// The stretch of the meeting a name was given at, seconds from its start: the user named whoever spoke there.
+public struct SpeakerNameAnchor: Sendable, Equatable, Codable {
+    public var start: TimeInterval
+    public var end: TimeInterval
+
+    public init(start: TimeInterval, end: TimeInterval) {
+        self.start = start
+        self.end = end
+    }
+}
+
+/// What the after-meeting speaker check did with a name the user gave during the meeting, when the voice speaking
+/// where it was given (``SpeakerNameAnchor``) turned out to be someone else's.
+public struct SpeakerNameNote: Sendable, Equatable, Codable {
+    public enum Kind: String, Sendable, Equatable, Codable {
+        /// The name moved to the person who now holds that voice.
+        case moved
+        /// The name stayed: that person is the user, or already has a name the user gave. The user should check it.
+        case check
+    }
+
+    /// Why a ``Kind/check`` name is to be checked, when it is not that the voice changed.
+    public enum Reason: String, Sendable, Equatable, Codable {
+        /// The name was given where the user's own voice speaks: the name stayed on the other voice it had.
+        case ownVoice
+        /// Too little speech where the name was given to tell whose voice it is.
+        case unclear
+        /// The voice speaking where the name was given is also another person's whom the user named (or "Me"): the
+        /// check cannot tell the two apart.
+        case sharedVoice
+    }
+
+    public var name: String
+    public var kind: Kind
+    /// Nil: the voice there changed after processing (and notes saved before reasons existed).
+    public var reason: Reason?
+    /// For ``Reason/sharedVoice``: the other named speaker on that voice ("Me" for the user); nil when unknown.
+    public var other: String?
+    /// True when the person kept the name but no lines are left under it, so the transcript shows nobody by it.
+    public var noLines: Bool?
+
+    public init(name: String, kind: Kind, reason: Reason? = nil, other: String? = nil, noLines: Bool? = nil) {
+        self.name = name
+        self.kind = kind
+        self.reason = reason
+        self.other = other
+        self.noLines = noLines
+    }
+
+    /// What the meeting shows.
+    public var text: String {
+        let sentence: String = switch (kind, reason) {
+        case (.moved, _): "\(name) moved to the voice speaking when it was named."
+        case (.check, .ownVoice?): "Check \(name): it was named on a line in your own voice."
+        case (.check, .unclear?): "Check \(name): the line it was named on is too short to tell the voice."
+        case (.check, .sharedVoice?):
+            switch other {
+            case SpeakerReassignment.userName?: "Check \(name): the voice it was named at sounds like your own."
+            case let other?: "Check \(name): the voice it was named at sounds like \(other)'s."
+            case nil: "Check \(name): the voice it was named at sounds like another named speaker's."
+            }
+        case (.check, nil): "Check \(name): the voice changed after processing."
+        }
+        return noLines == true ? sentence + " No lines are left under this name." : sentence
     }
 }
 
@@ -141,6 +213,8 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
     /// Display names of the calendar event's other attendees (the user excluded), offered as speaker names. Empty
     /// unless the title came from the calendar, and for meetings saved before it existed.
     public var attendees: [String]
+    /// What the last speaker check did with names given during the meeting; empty when it changed nothing.
+    public var nameNotes: [SpeakerNameNote]
 
     public init(
         id: UUID = UUID(), title: String, client: String? = nil, project: String? = nil, tags: [String] = [],
@@ -148,7 +222,7 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         mutedRanges: [MutedRange] = [], pausedRanges: [PausedRange] = [], gaps: [TranscriptGap] = [],
         speakers: [PersonID: SpeakerInfo] = [:], mergedSpeakers: [PersonID: PersonID] = [:], locale: String? = nil,
         sections: [SectionID]? = nil, state: State = .recording, completedSteps: Set<Step> = [], summaryFailure: String? = nil,
-        titleIsAutomatic: Bool = false, attendees: [String] = []
+        titleIsAutomatic: Bool = false, attendees: [String] = [], nameNotes: [SpeakerNameNote] = []
     ) {
         self.id = id
         self.title = title
@@ -169,6 +243,7 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         self.summaryFailure = summaryFailure
         self.titleIsAutomatic = titleIsAutomatic
         self.attendees = attendees
+        self.nameNotes = nameNotes
     }
 
     /// A recording shorter than this is a slip of the finger, not a meeting.
@@ -208,5 +283,6 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         summaryFailure = try c.decodeIfPresent(String.self, forKey: .summaryFailure)
         titleIsAutomatic = try c.decodeIfPresent(Bool.self, forKey: .titleIsAutomatic) ?? false
         attendees = try c.decodeIfPresent([String].self, forKey: .attendees) ?? []
+        nameNotes = try c.decodeIfPresent([SpeakerNameNote].self, forKey: .nameNotes) ?? []
     }
 }

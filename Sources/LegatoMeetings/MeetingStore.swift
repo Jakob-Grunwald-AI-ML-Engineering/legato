@@ -213,13 +213,18 @@ public actor MeetingStore {
         public var date: Date
         /// The user's notes changed after it was written, so it does not reflect them: offer Regenerate.
         public var isStale: Bool
+        /// The speakers it was written with; nil for a summary written before they were kept (never stale for them).
+        public var speakers: SummarySpeakers?
 
-        public init(sections: [SectionID]?, backendID: String, text: String, date: Date, isStale: Bool) {
+        public init(
+            sections: [SectionID]?, backendID: String, text: String, date: Date, isStale: Bool, speakers: SummarySpeakers? = nil
+        ) {
             self.sections = sections
             self.backendID = backendID
             self.text = text
             self.date = date
             self.isStale = isStale
+            self.speakers = speakers
         }
     }
 
@@ -232,16 +237,26 @@ public actor MeetingStore {
         summariesFolder(for: id).appendingPathComponent("\(Self.fileSafe(backendID)).sections.json")
     }
 
-    /// Writes `text` as the backend's summary of the meeting, replacing its earlier one, with the sections it
-    /// was written with.
-    public func saveSummary(_ text: String, backendID: String, sections: [SectionID]? = nil, for id: UUID) throws {
+    private func speakersURL(for id: UUID, backendID: String) -> URL {
+        summariesFolder(for: id).appendingPathComponent("\(Self.fileSafe(backendID)).speakers.json")
+    }
+
+    /// Writes `text` as the backend's summary of the meeting, replacing its earlier one, with the sections and the
+    /// speakers it was written with.
+    public func saveSummary(
+        _ text: String, backendID: String, sections: [SectionID]? = nil, speakers: SummarySpeakers? = nil, for id: UUID
+    ) throws {
         try createFolder(for: id)
         try PrivateFiles.createDirectory(summariesFolder(for: id))
-        let sidecar = sectionsURL(for: id, backendID: backendID)
-        if let sections {
-            try PrivateFiles.write(try JSONEncoder().encode(sections), to: sidecar)
-        } else if FileManager.default.fileExists(atPath: sidecar.path) {
-            try FileManager.default.removeItem(at: sidecar)
+        for (url, data) in [
+            (sectionsURL(for: id, backendID: backendID), try sections.map { try JSONEncoder().encode($0) }),
+            (speakersURL(for: id, backendID: backendID), try speakers.map { try JSONEncoder().encode($0) }),
+        ] {
+            if let data {
+                try PrivateFiles.write(data, to: url)
+            } else if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
         }
         // Written last: its date is the summary's.
         try PrivateFiles.write(Data(text.utf8), to: summaryURL(for: id, backendID: backendID))
@@ -260,9 +275,11 @@ public actor MeetingStore {
             let date = (try? url.resourceValues(forKeys: keys).contentModificationDate) ?? .distantPast
             let sections = (try? Data(contentsOf: sectionsURL(for: id, backendID: backend)))
                 .flatMap { try? JSONDecoder().decode([SectionID].self, from: $0) }
+            let speakers = (try? Data(contentsOf: speakersURL(for: id, backendID: backend)))
+                .flatMap { try? JSONDecoder().decode(SummarySpeakers.self, from: $0) }
             found.append(Summary(
                 sections: sections, backendID: backend, text: String(decoding: data, as: UTF8.self), date: date,
-                isStale: notesDate.map { $0 > date } ?? false))
+                isStale: notesDate.map { $0 > date } ?? false, speakers: speakers))
         }
         return found.sorted { ($0.date, $1.backendID) > ($1.date, $0.backendID) }
     }

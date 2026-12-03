@@ -124,6 +124,7 @@ enum SpeakerReplay {
         lines.append("Merges: " + (result.merges.isEmpty ? "none" : result.merges.map { "\($0.from) → \($0.into)" }.joined(separator: ", ")))
         lines.append("New people: " + (result.newPeople.isEmpty ? "none" : result.newPeople.joined(separator: ", ")))
         lines.append("Voices → people: " + result.voicePeople.sorted { $0.key < $1.key }.map { "v\($0.key) → \($0.value)" }.joined(separator: ", "))
+        if !result.nameNotes.isEmpty { lines.append("Names: " + result.nameNotes.map(\.text).joined(separator: " ")) }
         lines.append("Splits: \(result.splitSegments) segments split into \(result.splitSegments + result.addedSegments) parts; "
                      + "\(result.movedWords) words moved to another person (merges aside)")
         let changes = changesInside(segments, result.segments, analysis)
@@ -242,7 +243,7 @@ enum SpeakerReplay {
     private static func agreement(_ segments: [MeetingSegment], _ analysis: SpeakerAnalysis) -> (decided: Int, mic: Int, disagreement: Double) {
         var sides: [PersonID: (mic: Int, system: Int)] = [:]
         var decided = 0, mic = 0
-        for unit in MeetingSpeakerCleanup.units(of: segments) {
+        for unit in MeetingSelf.units(of: segments) {
             guard let side = analysis.side(from: unit.start, to: unit.end) else { continue }
             let person = segments[unit.segment].speaker ?? "?"
             decided += 1
@@ -265,7 +266,7 @@ enum SpeakerReplay {
         func sides(_ segments: [MeetingSegment]) -> (word: [String: (PersonID?, MeetingSelf.Side?)], major: [PersonID: MeetingSelf.Side]) {
             var word: [String: (PersonID?, MeetingSelf.Side?)] = [:]
             var counts: [PersonID: (mic: Int, system: Int)] = [:]
-            for unit in MeetingSpeakerCleanup.units(of: segments) {
+            for unit in MeetingSelf.units(of: segments) {
                 let side = analysis.side(from: unit.start, to: unit.end)
                 let person = segments[unit.segment].speaker
                 word["\(unit.start)|\(unit.end)"] = (person, side)
@@ -288,7 +289,7 @@ enum SpeakerReplay {
     /// share given to the user.
     private static func userTruth(_ segments: [MeetingSegment], _ user: PersonID, _ analysis: SpeakerAnalysis) -> (Double, Double) {
         var userDecided = 0, userMic = 0, mic = 0
-        for unit in MeetingSpeakerCleanup.units(of: segments) {
+        for unit in MeetingSelf.units(of: segments) {
             guard let side = analysis.side(from: unit.start, to: unit.end) else { continue }
             let isUser = segments[unit.segment].speaker == user
             if isUser { userDecided += 1 }

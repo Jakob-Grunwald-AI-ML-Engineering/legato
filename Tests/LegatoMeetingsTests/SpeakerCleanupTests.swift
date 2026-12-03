@@ -81,10 +81,11 @@ import LegatoCore
         let untimed = segment(["hello", "there"], from: 0, speaker: "P1", timed: false)
         let other = segment(["fine", "thanks"], from: 2, speaker: "P2")
         let p1Elsewhere = segment(["and", "you"], from: 4, speaker: "P1")
-        // The untimed segment is voice 1's, like P2's words; P1's other words are voice 0's.
+        // The untimed segment is voice 1's, like P2's words; P1's other words are voice 0's. P1 is left with two words
+        // and joins P2 (smallShareMinimumWords).
         let voices = timeline(duration: 6, [(1, 0, 0.8), (1, 2, 2.8), (0, 4, 4.8)], voices: 2)
         let result = SpeakerReassignment.apply(voices, user: nil, to: [untimed, other, p1Elsewhere], directory: people(2))
-        #expect(result.segments.map(\.speaker) == ["P2", "P2", "P1"])
+        #expect(result.segments.map(\.speaker) == ["P2", "P2", "P2"])
         #expect(result.segments[0].id == untimed.id && result.splitSegments == 0)
     }
 
@@ -100,21 +101,57 @@ import LegatoCore
         ]
         let voices = timeline(duration: 9, [(0, 0, segments[0].end), (1, 5, 5.8), (0, 7, 7.8)], voices: 2)
         let result = SpeakerReassignment.apply(voices, user: nil, to: segments, directory: directory)
-        #expect(result.merges == [SpeakerDirectory.Merge(from: "P1", into: "P3")])
-        #expect(result.segments.map(\.speaker) == ["P3", "P2", "P3"])
+        // P2's two words are too few to stay someone (smallShareMinimumWords) and join their neighbour.
+        #expect(result.merges == [SpeakerDirectory.Merge(from: "P1", into: "P3"), SpeakerDirectory.Merge(from: "P2", into: "P3")])
+        #expect(result.segments.map(\.speaker) == ["P3", "P3", "P3"])
         #expect(result.directory.speakers["P3"]?.name == "Anna")
         #expect(result.directory.speakers["P1"] == nil && result.directory.merged["P1"] == "P3")
     }
 
     @Test func aShortLabelStaysSeparateEvenWhenItSharesTheOwnersCluster() {
         let owner = segment(Array(repeating: "word", count: 15), from: 0, speaker: "P1")
-        let interruption = segment(["yes", "exactly"], from: 7, speaker: "P2")
+        let interruption = segment(["yes", "exactly", "right"], from: 7, speaker: "P2")
         let voices = timeline(duration: 9, [(0, 0, owner.end), (0, 7, interruption.end)], voices: 1)
-        let result = SpeakerReassignment.apply(voices, user: 0, to: [owner, interruption], directory: people(2))
+        let result = SpeakerReassignment.apply(voices, user: nil, to: [owner, interruption], directory: people(2))
         #expect(result.merges.isEmpty)
         #expect(result.segments.map(\.speaker) == ["P1", "P2"])
-        #expect(result.user == "P1")
-        #expect(result.directory.speakers["P1"]?.name == "Me")
+    }
+
+    @Test func everyoneOnTheUsersVoiceJoinsMeWhateverTheirWords() {
+        // The same short label on the user's voice is the user: no decisive-merge minimum.
+        let owner = segment(Array(repeating: "word", count: 15), from: 0, speaker: "P1")
+        let interruption = segment(["yes", "exactly", "right"], from: 7, speaker: "P2")
+        let voices = timeline(duration: 9, [(0, 0, owner.end), (0, 7, interruption.end)], voices: 1)
+        let result = SpeakerReassignment.apply(voices, user: 0, to: [owner, interruption], directory: people(2))
+        #expect(result.merges == [SpeakerDirectory.Merge(from: "P2", into: "P1")])
+        #expect(result.segments.map(\.speaker) == ["P1", "P1"])
+        #expect(result.user == "P1" && result.directory.speakers["P1"]?.name == SpeakerReassignment.userName)
+
+        // A person only partly on the user's voice keeps their own words; those on the user's voice move to Me.
+        let remote = segment((0..<10).map { "r\($0)" }, from: 0, speaker: "P1")
+        let mine = segment((0..<15).map { "m\($0)" }, from: 5, speaker: "P2")
+        let aside = segment(["four", "words", "of", "mine"], from: 12, speaker: "P1")
+        let split = timeline(duration: 14, [(1, 0, remote.end), (0, 5, mine.end), (0, 12, aside.end)], voices: 2)
+        let partly = SpeakerReassignment.apply(split, user: 0, to: [remote, mine, aside], directory: people(2))
+        #expect(partly.segments.map(\.speaker) == ["P1", "P2", "P2"])
+        #expect(partly.user == "P2" && partly.directory.speakers["P2"]?.name == SpeakerReassignment.userName)
+        #expect(partly.directory.speakers["P1"]?.name == "Speaker 1" && partly.merges.isEmpty)
+    }
+
+    @Test func oneOrTwoWordsNeverKeepAPersonHoweverShortTheTranscript() {
+        // 16 words: 2 % is under one word, but only people with smallShareMinimumWords are kept by the share. The user's
+        // single word and three words of someone else stay.
+        let segments = [
+            segment((0..<10).map { "a\($0)" }, from: 0, speaker: "P1"),
+            segment(["Ja.", "Mhm."], from: 4.5, speaker: "P2"),
+            segment(["I", "agree", "fully"], from: 8, speaker: "P3"),
+            segment(["Okay."], from: 11, speaker: "P4"),
+        ]
+        let voices = timeline(duration: 12, [(0, 0, 4), (1, 4.5, 5.3), (2, 8, 9.2), (3, 11, 11.4)], voices: 4)
+        let result = SpeakerReassignment.apply(voices, user: 3, to: segments, directory: people(4))
+        #expect(result.segments.map(\.speaker) == ["P1", "P1", "P3", "P4"])
+        #expect(result.merges == [SpeakerDirectory.Merge(from: "P2", into: "P1")])
+        #expect(result.user == "P4" && result.directory.speakers["P4"]?.name == SpeakerReassignment.userName)
     }
 
     @Test func twoPeopleNamedDifferentlyAreNeverMerged() {
@@ -163,7 +200,9 @@ import LegatoCore
         var voices = timeline(duration: 5, [(0, 0, 0.8), (1, 2, 2.8), (0, 4, 4.4)], voices: 2)
         for frame in SpeakerTimeline.frameIndex(4)..<SpeakerTimeline.frameIndex(4.4) { voices.set(0.8, cluster: 1, frame: frame) }
         let result = SpeakerReassignment.apply(voices, user: nil, to: segments, directory: people(2))
-        #expect(result.segments.map(\.speaker) == ["P1", "P2", "P2"])
+        // P1's two words are too few to stay someone (smallShareMinimumWords) and join P2.
+        #expect(result.segments.map(\.speaker) == ["P2", "P2", "P2"])
+        #expect(result.merges == [SpeakerDirectory.Merge(from: "P1", into: "P2")])
         #expect(result.movedWords == 0)
     }
 
@@ -241,6 +280,183 @@ import LegatoCore
         #expect(two.newPeople == ["P2"] && two.segments.map(\.speaker) == ["P1", "P2"])
     }
 
+    @Test func nobodyButMeAndNamedPeopleKeepsFewerThanTheMinimumWords() {
+        // Modelled on E58504D0's "Speaker 5": a voice nobody held had enough words for a person of its own when it was
+        // made one, but most were one-word islands inside another speaker's sentences that then joined their
+        // neighbours, leaving 18 filler words ("Mhm", "Ja") on their own.
+        let minimum = SpeakerReassignment.minimumWordsForNewPerson
+        let long = segment((0..<1_000).map { "w\($0)" }, from: 0, speaker: "P1")
+        let fillers = (0..<6).map { segment(["Mhm", "ja"], from: 410 + Double($0) * 5, speaker: "P1") }
+        var spans: [(voice: Int, from: TimeInterval, to: TimeInterval)] = [(0, 0, 400)]
+        let islands = (1...minimum - 2 * fillers.count + 1).map { 400 * Double($0) / Double(minimum) }
+        for start in islands { spans.append((1, start, start + 0.4)) }
+        for filler in fillers { spans.append((1, filler.start, filler.end)) }
+        var voices = timeline(duration: 450, spans, voices: 2)
+        for start in islands {
+            for frame in SpeakerTimeline.frameIndex(start)..<SpeakerTimeline.frameIndex(start + 0.4) { voices.set(0, cluster: 0, frame: frame) }
+        }
+        let result = SpeakerReassignment.apply(voices, user: nil, to: [long] + fillers, directory: people(1))
+        #expect(result.newPeople.isEmpty, "the islands went back to their sentence, the fillers to their neighbour")
+        #expect(Set(result.segments.map(\.speaker)) == ["P1"])
+        #expect(result.directory.speakers.keys.sorted() == ["P1"])
+
+        // The user and a person the user named keep their few words.
+        var named = people(3)
+        named.rename("P3", to: "Ben")
+        let me = segment(["yes", "go", "on"], from: 420, speaker: "P2")
+        let ben = segment(["right"], from: 440, speaker: "P3")
+        let kept = SpeakerReassignment.apply(
+            timeline(duration: 450, [(0, 0, 400), (1, 420, 421.2), (2, 440, 440.4)], voices: 3), user: 1, to: [long, me, ben],
+            directory: named)
+        #expect(kept.segments.map(\.speaker) == ["P1", "P2", "P3"])
+        #expect(kept.directory.speakers["P2"]?.name == SpeakerReassignment.userName && kept.directory.speakers["P3"]?.name == "Ben")
+    }
+
+    /// The user (voice 0) talks under P1, whom the user named "Ercan" at 12–14 s, where Ercan (voice 1) spoke; P2 is
+    /// Ercan's voice under another label.
+    private func namedAtTheWrongVoice(holder: String? = nil) -> SpeakerReassignment.Result {
+        var directory = people(2)
+        directory.rename("P1", to: "Ercan", at: SpeakerNameAnchor(start: 12, end: 14))
+        if let holder { directory.rename("P2", to: holder) }
+        let segments = [
+            segment((0..<30).map { "a\($0)" }, from: 0, speaker: "P1"),
+            segment((0..<5).map { "b\($0)" }, from: 12, speaker: "P1"),
+            segment((0..<25).map { "c\($0)" }, from: 14, speaker: "P2"),
+        ]
+        let voices = timeline(duration: 25, [(0, 0, 12), (1, 12, 24)], voices: 2)
+        return SpeakerReassignment.apply(voices, user: 0, to: segments, directory: directory)
+    }
+
+    @Test func aNameFollowsTheVoiceItWasGivenTo() {
+        // Ercan is voice 1, where the name was given: P2, Ercan's voice under another label, joins Ercan, and the
+        // user's words under the named label go to a new "Me".
+        let result = namedAtTheWrongVoice()
+        #expect(result.segments.map(\.speaker) == ["P3", "P1", "P1"])
+        #expect(result.directory.speakers["P1"]?.name == "Ercan")
+        #expect(result.directory.speakers["P1"]?.nameAnchor == SpeakerNameAnchor(start: 12, end: 14))
+        #expect(result.merges == [SpeakerDirectory.Merge(from: "P2", into: "P1")])
+        #expect(result.directory.speakers["P3"]?.name == SpeakerReassignment.userName && result.user == "P3")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .moved)])
+        #expect(result.nameNotes.first?.text == "Ercan moved to the voice speaking when it was named.")
+    }
+
+    @Test func aNameStaysAndIsFlaggedWhenThatVoiceIsNamedAlready() {
+        let result = namedAtTheWrongVoice(holder: "Roman")
+        #expect(result.directory.speakers["P1"]?.name == "Ercan" && result.directory.speakers["P2"]?.name == "Roman")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice, other: "Roman")])
+        #expect(result.nameNotes.first?.text == "Check Ercan: the voice it was named at sounds like Roman's.")
+        #expect(SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice, other: SpeakerReassignment.userName).text
+                == "Check Ercan: the voice it was named at sounds like your own.")
+        #expect(SpeakerNameNote(name: "Ercan", kind: .check, reason: .sharedVoice).text
+                == "Check Ercan: the voice it was named at sounds like another named speaker's.")
+        #expect(SpeakerNameNote(name: "Ercan", kind: .check).text == "Check Ercan: the voice changed after processing.")
+    }
+
+    @Test func aNamedLabelMixingTheUserAndSomeoneElseKeepsOnlyTheVoiceItWasNamedAt() {
+        // UAT 2026-12-03 round 2, meeting 2: the live label P1 holds the user (voice 0) and Rishi (voice 1). The user
+        // named it "rishi" at Rishi's turn; most of its words are the user's. The live "Me" (P3) has one word.
+        var directory = people(3)
+        directory.rename("P1", to: "rishi", at: SpeakerNameAnchor(start: 8, end: 12))
+        directory.rename("P3", to: SpeakerReassignment.userName)
+        let segments = [
+            segment(["Ja."], from: 0, speaker: "P1"),
+            segment((0..<14).map { "k\($0)" }, from: 2, speaker: "P2"),
+            segment((0..<10).map { "r\($0)" }, from: 8, speaker: "P1"),
+            segment((0..<11).map { "m\($0)" }, from: 13, speaker: "P1"),
+            segment((0..<12).map { "k\($0)" }, from: 18, speaker: "P2"),
+            segment(["Great,"], from: 23, speaker: "P3"),
+            segment((0..<14).map { "n\($0)" }, from: 24, speaker: "P1"),
+        ]
+        let voices = timeline(duration: 30, [(0, 0, 0.4), (2, 2, 7.6), (1, 8, 12), (0, 13, 17.4), (2, 18, 22.8), (0, 23, 29.6)], voices: 3)
+        let result = SpeakerReassignment.apply(voices, user: 0, to: segments, directory: directory)
+        #expect(result.segments.map(\.speaker) == ["P3", "P2", "P1", "P3", "P2", "P3", "P3"])
+        #expect(result.user == "P3" && result.directory.speakers["P1"]?.name == "rishi")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "rishi", kind: .moved)])
+
+        // A name given without a turn (older meetings, the iPhone) stays with most of its words, as before.
+        var unanchored = directory
+        unanchored.rename("P1", to: "rishi")
+        let kept = SpeakerReassignment.apply(voices, user: 0, to: segments, directory: unanchored)
+        #expect(kept.segments[3].speaker == "P1" && kept.nameNotes.isEmpty)
+    }
+
+    /// UAT 2026-12-03 round 2, meeting 4: the live label P1 holds the user and Rishi; the user named it "rishi" at their
+    /// own 0.4 s "Ja.". Voice 0 is the user, 1 Rishi, 2 Karen; `merged` puts the user and Rishi on one voice.
+    private func namedAtTheUsersOwnLine(user: Int?, merged: Bool = false) -> SpeakerReassignment.Result {
+        var directory = people(2)
+        directory.rename("P1", to: "rishi", at: SpeakerNameAnchor(start: 0, end: 0.4))
+        let segments = [
+            segment(["Ja."], from: 0, speaker: "P1"),
+            segment((0..<12).map { "k\($0)" }, from: 1, speaker: "P2"),
+            segment((0..<9).map { "r\($0)" }, from: 6, speaker: "P1"),
+            segment((0..<8).map { "m\($0)" }, from: 10, speaker: "P1"),
+            segment((0..<6).map { "r\($0)" }, from: 14, speaker: "P1"),
+            segment(["Okay."], from: 17, speaker: "P2"),
+            segment((0..<9).map { "m\($0)" }, from: 18, speaker: "P1"),
+        ]
+        let rishi = merged ? 0 : 1, karen = merged ? 1 : 2
+        let voices = timeline(duration: 22, [(0, 0, 0.4), (karen, 1, 5.8), (rishi, 6, 9.6), (0, 10, 13.2), (rishi, 14, 16.4), (0, 17, 21.6)],
+                              voices: merged ? 2 : 3)
+        return SpeakerReassignment.apply(voices, user: user, to: segments, directory: directory)
+    }
+
+    @Test func aNameGivenAtTheUsersOwnLineStaysOnTheOtherVoiceAndIsFlagged() {
+        let result = namedAtTheUsersOwnLine(user: 0)
+        #expect(result.segments.map(\.speaker) == ["P3", "P2", "P1", "P3", "P1", "P3", "P3"])
+        #expect(result.user == "P3" && result.directory.speakers["P3"]?.name == SpeakerReassignment.userName)
+        #expect(result.directory.speakers["P1"]?.name == "rishi")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "rishi", kind: .check, reason: .ownVoice)])
+        #expect(result.nameNotes.first?.text == "Check rishi: it was named on a line in your own voice.")
+    }
+
+    @Test func aNameGivenAtATooShortLineIsFlaggedWhenNoUserIsFound() {
+        // The diarization heard the user and Rishi as one voice and no user was found: nobody is invented, the name
+        // stays, and as the line is too short to tell the voice it is flagged.
+        let result = namedAtTheUsersOwnLine(user: nil, merged: true)
+        #expect(result.user == nil && !result.segments.contains { $0.speaker == "P3" })
+        #expect(result.directory.speakers["P1"]?.name == "rishi")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "rishi", kind: .check, reason: .unclear)])
+    }
+
+    @Test func aNameLeftWithNoLinesSaysSo() {
+        // P1, named "tessa" at the user's own line, holds only the user's voice (0): every line goes to Me.
+        var directory = people(2)
+        directory.rename("P1", to: "tessa", at: SpeakerNameAnchor(start: 0, end: 1.2))
+        let segments = [
+            segment(["Ja,", "gut."], from: 0, speaker: "P1"),
+            segment((0..<20).map { "o\($0)" }, from: 2, speaker: "P2"),
+            segment(["I", "will", "email", "them."], from: 11, speaker: "P1"),
+        ]
+        let voices = timeline(duration: 13, [(0, 0, 0.8), (1, 2, 10), (0, 11, 12.6)], voices: 2)
+        let result = SpeakerReassignment.apply(voices, user: 0, to: segments, directory: directory)
+        #expect(!result.segments.contains { $0.speaker == "P1" })
+        #expect(result.nameNotes == [SpeakerNameNote(name: "tessa", kind: .check, reason: .ownVoice, noLines: true)])
+        #expect(result.nameNotes.first?.text
+                == "Check tessa: it was named on a line in your own voice. No lines are left under this name.")
+    }
+
+    @Test func withoutTheUserFoundTheLiveMeKeepsItsLines() {
+        // The live session gave P3 ("Me") a sentence the diarization put on P1's voice (1), and found no user after.
+        var directory = people(3)
+        directory.rename("P3", to: SpeakerReassignment.userName)
+        let segments = [
+            segment((0..<30).map { "s\($0)" }, from: 0, speaker: "P1"),
+            segment((0..<12).map { "m\($0)" }, from: 13, speaker: "P3"),
+            segment((0..<11).map { "c\($0)" }, from: 19, speaker: "P3"),
+            segment((0..<20).map { "r\($0)" }, from: 24, speaker: "P2"),
+        ]
+        let voices = timeline(duration: 32, [(1, 0, 12), (0, 13, 17.8), (1, 19, 23.4), (2, 24, 32)], voices: 3)
+        let result = SpeakerReassignment.apply(voices, user: nil, to: segments, directory: directory)
+        #expect(result.segments.map(\.speaker) == ["P1", "P3", "P3", "P2"])
+        #expect(result.user == nil)
+    }
+
+    @Test func aSpeakerSavedBeforeAnchorsStillLoads() throws {
+        let old = #"{"name":"Ercan","colorIndex":2}"#
+        let info = try JSONDecoder().decode(SpeakerInfo.self, from: Data(old.utf8))
+        #expect(info == SpeakerInfo(name: "Ercan", colorIndex: 2) && info.nameAnchor == nil)
+    }
+
     @Test func aSplitAddsSomeoneNewAndKeepsTheOthers() {
         var directory = people(2)
         directory.rename("P1", to: "Anna")
@@ -278,15 +494,38 @@ import LegatoCore
         #expect(!MeetingSelf.isMicDominant(Array(repeating: .mic, count: 6) + Array(repeating: .system, count: 4)))
 
         // Mac with a profile: the microphone voice that matches; a remote voice never, however similar.
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: false, 2: true], similarity: [0: 0.2, 1: 0.9, 2: 0.6]) == 2)
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: false], similarity: [0: 0.2]) == 0, "the only microphone voice, even when a profile from another mic scores low")
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .system, 2: .mic], similarity: [0: 0.2, 1: 0.9, 2: 0.6]) == 2)
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .system], similarity: [0: 0.2]) == 0, "the only microphone voice, even when a profile from another mic scores low")
         // Mac without a profile: only when one voice is the microphone's.
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: false], similarity: nil) == 0)
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: true], similarity: nil) == nil, "two people in the room")
-        #expect(MeetingSelf.user(micDominant: [0: true, 1: true], similarity: [0: 0.2, 1: 0.3]) == nil, "two in the room, neither matches")
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .system], similarity: nil) == 0)
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .mic], similarity: nil) == nil, "two people in the room")
+        #expect(MeetingSelf.user(sides: [0: .mic, 1: .mic], similarity: [0: 0.2, 1: 0.3]) == nil, "two in the room, neither matches")
         // iPhone: the profile alone; without it, nobody.
-        #expect(MeetingSelf.user(micDominant: nil, similarity: [0: 0.3, 1: 0.7]) == 1)
-        #expect(MeetingSelf.user(micDominant: nil, similarity: nil) == nil)
+        #expect(MeetingSelf.user(sides: nil, similarity: [0: 0.3, 1: 0.7]) == 1)
+        #expect(MeetingSelf.user(sides: nil, similarity: nil) == nil)
+    }
+
+    @Test func whenTheTracksCannotTellTheUsersVoiceTheProfileFindsIt() {
+        // Voice 0 is about as loud on both tracks (a call on the speakers echoing into the microphone, or the test VM's
+        // leak): the tracks place no voice on the microphone, voice 1 is remote.
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: [0: 0.6, 1: 0.2]) == 0)
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: [0: 0.3, 1: 0.2]) == nil, "no voice matches")
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: nil) == nil, "without a profile nobody can tell")
+        #expect(MeetingSelf.user(sides: [1: .system], similarity: [1: 0.9]) == nil, "a remote voice never, however similar")
+        #expect(MeetingSelf.isUser(side: nil, similarity: 0.6, alone: true) && !MeetingSelf.isUser(side: nil, similarity: nil, alone: true))
+    }
+
+    @Test func withoutTheUserAFillerOnlyPersonIsStillAbsorbed() {
+        // UAT of 2026-12-03, meeting 2: no user was found, and "Speaker 3" kept only "Ja." and "Mhm.". Fewer than 2 %
+        // of the words (smallShare) without the user still go to the voice they are on, or to their neighbour.
+        let first = segment((0..<50).map { "a\($0)" }, from: 0, speaker: "P1")
+        let ja = segment(["Ja."], from: 20.5, speaker: "P3")
+        let second = segment((0..<50).map { "b\($0)" }, from: 21, speaker: "P2")
+        let mhm = segment(["Mhm."], from: 41.5, speaker: "P3")
+        let voices = timeline(duration: 42, [(0, 0, 20), (2, 20.5, 20.9), (1, 21, 41), (2, 41.5, 41.9)], voices: 3)
+        let result = SpeakerReassignment.apply(voices, user: nil, to: [first, ja, second, mhm], directory: people(3))
+        #expect(result.segments.map(\.speaker) == ["P1", "P2", "P2", "P2"])
+        #expect(result.directory.speakers.keys.sorted() == ["P1", "P2"] && result.user == nil)
     }
 
     // MARK: Clustering

@@ -117,11 +117,14 @@ public final class MeetingServices {
     }
     #endif
 
-    /// Live matching is opt-in per app. It uses the installed model when available.
+    /// Live matching is opt-in per app. It uses the installed model when available, and the user's voice profile to
+    /// tell the user's own speech on a Mac meeting (its embeddings stay in the session's memory).
     public static var onDeviceLiveSpeakers: LiveMeetingSpeakers {
         // On 65 labeled two-second AMI excerpts the largest different-speaker score was 0.585.
         // The extra margin between candidates is a conservative estimate.
-        LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1) { samples in
+        LiveMeetingSpeakers(minimumSimilarity: 0.65, minimumLead: 0.1, userProfile: {
+            (try? await VoiceIdentityService.shared.profileSet().matchable(revision: VoiceIdentityService.modelRevision)) ?? []
+        }) { samples in
             try await VoiceIdentityService.shared.embedding(samples: samples)
         }
     }
@@ -333,7 +336,7 @@ public final class MeetingServices {
             let (run, audio, voices) = (analysis.runSeconds, analysis.audioSeconds, analysis.timeline.clusterCount)
             let (parts, merges, added, user) = (result.addedSegments, result.merges.count, result.newPeople.count, result.user != nil)
             Self.log.info(
-                "Speakers checked in \(run, format: .fixed(precision: 1)) s for \(audio, format: .fixed(precision: 0)) s of audio: \(voices) voices, \(parts) split parts, \(merges) merges, \(added) new people, user found: \(user)")
+                "Speakers checked in \(run, format: .fixed(precision: 1)) s for \(audio, format: .fixed(precision: 0)) s of audio: \(voices) voices, \(parts) split parts, \(merges) merges, \(added) new people, user found: \(user) (\(analysis.userEvidence, privacy: .public)), name notes: \(result.nameNotes.count)")
             return saved.meeting
         } catch {
             Self.log.error("Speaker check failed, the meeting keeps the live speakers: \(error.localizedDescription, privacy: .public)")
@@ -421,7 +424,8 @@ public final class MeetingServices {
                 backend: backend, sections: ticked, notes: notes, language: meeting.locale, speakers: meeting.speakers
             ).summarize(segments: segments)
             let ids = ticked.map(\.id)
-            try await store.saveSummary(text, backendID: backend.id, sections: ids, for: id)
+            try await store.saveSummary(
+                text, backendID: backend.id, sections: ids, speakers: SummarySpeakers(meeting: meeting, segments: segments), for: id)
             try await store.update(id: id) { m in
                 if m.sections == nil { m.sections = ids }
                 m.completedSteps.insert(.summary)
@@ -472,9 +476,11 @@ public final class MeetingServices {
     /// Gives a person of the meeting a name. Another person with that name merges with this one, in the segments
     /// too. The summaries written before it follow: the old name is written as the new one in their text.
     /// While the meeting records the session owns the people and does it.
-    public func renameSpeaker(meetingID id: UUID, person: PersonID, to name: String) async throws {
+    /// - Parameter anchor: the turn the rename was opened from: the name follows whoever spoke there after the meeting's
+    ///   speaker check (``SpeakerInfo/nameAnchor``).
+    public func renameSpeaker(meetingID id: UUID, person: PersonID, to name: String, at anchor: SpeakerNameAnchor? = nil) async throws {
         if id == activeMeetingID, let session {
-            await session.renameSpeaker(person, to: name)
+            await session.renameSpeaker(person, to: name, at: anchor)
             return
         }
         await lockSpeakerEdits(for: id)
@@ -482,18 +488,37 @@ public final class MeetingServices {
         guard let meeting = try await store.meeting(id: id) else { throw MeetingServicesError.unknownMeeting }
         guard let oldName = meeting.speakers[person]?.name else { return }
         var directory = SpeakerDirectory(meeting: meeting)
-        let merge = directory.rename(person, to: name)
+        let merge = directory.rename(person, to: name, at: anchor)
         let renamed = directory
-        try await store.update(id: id) { renamed.save(into: &$0) }
+        let shownName = renamed.displayName(of: merge?.into ?? person)
+        try await store.update(id: id) { m in
+            renamed.save(into: &m)
+            // A note about the name the person had is settled by the user's own choice.
+            m.nameNotes.removeAll { $0.name == oldName }
+            for index in m.nameNotes.indices where m.nameNotes[index].other == oldName { m.nameNotes[index].other = shownName }
+        }
         if let merge {
             try await store.replaceSegments(merge.apply(to: try await store.segments(for: id)), for: id)
         }
         guard let newName = renamed.displayName(of: merge?.into ?? person), newName != oldName else { return }
         for summary in try await store.summaries(for: id) {
             let text = SummaryNames.replacing(oldName, with: newName, in: summary.text)
-            guard text != summary.text else { continue }
-            try await store.saveSummary(text, backendID: summary.backendID, sections: summary.sections, for: id)
+            // The text now says the new name, so the summary's speakers do too; a merge still changes who said what.
+            var speakers = summary.speakers
+            if merge == nil, speakers?.names[person] != nil { speakers?.names[person] = newName }
+            guard text != summary.text || speakers != summary.speakers else { continue }
+            try await store.saveSummary(text, backendID: summary.backendID, sections: summary.sections, speakers: speakers, for: id)
         }
+    }
+
+    /// The newest summary was written with other speakers than the meeting has now (names, or who said what): the
+    /// meeting offers Regenerate. False without a summary, and for one written before its speakers were kept.
+    public func summarySpeakersChanged(meetingID id: UUID) async -> Bool {
+        guard let meeting = try? await store.meeting(id: id),
+              let summary = MeetingListLogic.shownSummary(in: (try? await store.summaries(for: id)) ?? []),
+              let segments = try? await store.segments(for: id)
+        else { return false }
+        return MeetingListLogic.speakersChanged(summary, now: SummarySpeakers(meeting: meeting, segments: segments))
     }
 
     /// Retitles the meeting and files it: client, project and tags (see ``MeetingMetadata``). Throws

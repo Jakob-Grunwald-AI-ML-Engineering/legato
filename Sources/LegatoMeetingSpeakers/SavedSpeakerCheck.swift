@@ -27,8 +27,10 @@ public extension SpeakerAnalysis {
         }.value
         try await store.replaceSegments(result.segments, for: id)
         let saved = result.directory
+        let notes = result.nameNotes
         guard let meeting = try await store.update(id: id, { m in
             saved.save(into: &m)
+            m.nameNotes = notes
             m.completedSteps.insert(.speakers)
         }) else { return nil }
         return SavedSpeakerCheck(meeting: meeting, segments: segments, directory: directory, result: result)

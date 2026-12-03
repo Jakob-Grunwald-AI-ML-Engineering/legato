@@ -45,6 +45,16 @@ public struct MeetingMixer: Sendable {
     public let maxLead: TimeInterval
     /// How many samples of the mix have been handed out so far.
     public private(set) var emittedSamples = 0
+    /// Keeps each source's loudness in the frames it hands out, for ``takeLevels()``. Off unless the caller asks: nobody
+    /// else drains them.
+    public var measuresLevels = false
+    /// Samples per level frame (``TrackEnergy/frame``, 20 ms: the frames the after-meeting cleanup reads the tracks in).
+    public let levelSamples: Int
+    private var pendingLevels: [Levels] = []
+
+    /// Each source's part of one mix frame: its mean power per level frame (``levelSamples``; a short last frame is
+    /// averaged over what it has), after mute and pause. A source with no audio in the frame is silence.
+    public typealias Levels = [TranscriptEvent.Stream: [Float]]
 
     /// One source's audio on the meeting's timeline: `samples[i]` belongs at sample `base + i`.
     private struct Track {
@@ -72,7 +82,15 @@ public struct MeetingMixer: Sendable {
     public init(sampleRate: Double = 16_000, maxLead: TimeInterval = 0.5) {
         self.sampleRate = sampleRate
         self.frameSamples = max(1, Int((sampleRate * Self.frameSeconds).rounded()))
+        self.levelSamples = max(1, Int((sampleRate * TrackEnergy.frame).rounded()))
         self.maxLead = maxLead
+    }
+
+    /// The sources' levels of every frame handed out since the last call, one entry per frame in order (with
+    /// ``measuresLevels``).
+    public mutating func takeLevels() -> [Levels] {
+        defer { pendingLevels = [] }
+        return pendingLevels
     }
 
     /// `source`'s first sample is at `time`, seconds on the meeting's timeline.
@@ -190,10 +208,13 @@ public struct MeetingMixer: Sendable {
 
     private mutating func mixFrame(count n: Int, lower: TimeInterval, upper: TimeInterval) -> [Float] {
         var frame = [Float](repeating: 0, count: n)
+        var levels: Levels = [:]
+        let bins = (n + levelSamples - 1) / levelSamples
         let first = emittedSamples
         let paused = pauses.contains { $0.touches(lower, upper) }
         for source in tracks.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             guard var track = tracks[source] else { continue }
+            if measuresLevels { levels[source] = [Float](repeating: 0, count: bins) }
             // Audio for frames that already went out is too late.
             if track.base < first {
                 let stale = min(first - track.base, track.samples.count)
@@ -206,11 +227,20 @@ public struct MeetingMixer: Sendable {
                 if !silenced {
                     let offset = track.base - first
                     for i in 0..<count { frame[offset + i] += track.samples[i] }
+                    if measuresLevels {
+                        for i in 0..<count { levels[source]![(offset + i) / levelSamples] += track.samples[i] * track.samples[i] }
+                    }
                 }
                 track.samples.removeFirst(count)
                 track.base += count
             }
             tracks[source] = track
+        }
+        if measuresLevels {
+            for source in levels.keys {
+                for bin in 0..<bins { levels[source]![bin] /= Float(min(levelSamples, n - bin * levelSamples)) }
+            }
+            pendingLevels.append(levels)
         }
         let peak = frame.reduce(Float(0)) { max($0, abs($1)) }
         if peak > 1 {

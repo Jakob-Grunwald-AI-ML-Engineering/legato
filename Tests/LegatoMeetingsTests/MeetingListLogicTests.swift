@@ -124,6 +124,30 @@ import LegatoCore
         #expect(MeetingListLogic.staleness(of: unknown, ticked: ["brainstorm"]) == nil, "nothing to compare with")
     }
 
+    @Test func aSummaryIsStaleWhenItsSpeakersNamesOrWordsChanged() {
+        let meeting = Meeting(title: "M", date: Date(timeIntervalSince1970: 1),
+                              speakers: ["P1": SpeakerInfo(name: "Anna", colorIndex: 0), "P2": SpeakerInfo(name: "Speaker 2", colorIndex: 1)])
+        let segments = [MeetingSegment(text: "Shall we start?", start: 1, end: 3, speaker: "P1"),
+                        MeetingSegment(text: "Yes.", start: 4, end: 5, speaker: "P2")]
+        let then = SummarySpeakers(meeting: meeting, segments: segments)
+        #expect(then == SummarySpeakers(names: ["P1": "Anna", "P2": "Speaker 2"], words: ["P1": 3, "P2": 1]))
+        var summary = written("claude", sections: ["summary"], 1)
+        summary.speakers = then
+        #expect(!MeetingListLogic.speakersChanged(summary, now: then))
+        #expect(MeetingListLogic.staleness(of: summary, ticked: ["summary"], speakers: then) == nil)
+
+        var renamed = meeting
+        renamed.speakers["P2"]?.name = "Ben"
+        #expect(MeetingListLogic.speakersChanged(summary, now: SummarySpeakers(meeting: renamed, segments: segments)))
+        var moved = segments
+        moved[1].speaker = "P1"
+        #expect(MeetingListLogic.staleness(of: summary, ticked: ["summary"], speakers: SummarySpeakers(meeting: meeting, segments: moved)) == .speakers)
+
+        let older = written("claude", sections: ["summary"], 1)
+        #expect(!MeetingListLogic.speakersChanged(older, now: SummarySpeakers(meeting: renamed, segments: moved)), "no snapshot, no nag")
+        #expect(MeetingListLogic.StaleReason.speakers.text == "Speakers changed since this summary.")
+    }
+
     @Test func theStaleTextsSayWhatChanged() {
         #expect(MeetingListLogic.StaleReason.sections.text == "Sections changed after this summary was written.")
         #expect(MeetingListLogic.StaleReason.notes.text == "Your notes changed after this summary was written.")

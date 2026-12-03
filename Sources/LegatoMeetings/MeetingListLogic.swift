@@ -122,20 +122,31 @@ public enum MeetingListLogic {
         case notes
         /// The ticked sections are not the ones it was written with.
         case sections
+        /// Its speakers' names or who said what changed after it was written (``speakersChanged(_:now:)``).
+        case speakers
 
         public var text: String {
             switch self {
             case .notes: "Your notes changed after this summary was written."
             case .sections: "Sections changed after this summary was written."
+            case .speakers: "Speakers changed since this summary."
             }
         }
     }
 
     /// Whether `summary` is stale for a meeting that ticks `ticked` now: other sections (the ticks are a set; a
-    /// summary whose sections are not known never is), else notes edited since.
-    public static func staleness(of summary: MeetingStore.Summary, ticked: [SectionID]) -> StaleReason? {
+    /// summary whose sections are not known never is), else other speakers (when `speakers` gives them now), else notes
+    /// edited since.
+    public static func staleness(of summary: MeetingStore.Summary, ticked: [SectionID], speakers: SummarySpeakers? = nil) -> StaleReason? {
         if let written = summary.sections, Set(written) != Set(ticked) { return .sections }
+        if let speakers, speakersChanged(summary, now: speakers) { return .speakers }
         return summary.isStale ? .notes : nil
+    }
+
+    /// The summary was written with other speakers than the meeting has `now`: a name or the words a person holds
+    /// differ. A summary written before its speakers were kept never is: nothing to compare with.
+    public static func speakersChanged(_ summary: MeetingStore.Summary, now: SummarySpeakers) -> Bool {
+        summary.speakers.map { $0 != now } ?? false
     }
 
     /// The card's line for a meeting: from the newest summary, the first sentence of its Summary section when
