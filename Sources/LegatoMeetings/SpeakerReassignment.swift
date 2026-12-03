@@ -20,6 +20,10 @@ import LegatoCore
 ///   words; two people the user named differently stay separate. A voice nobody holds becomes a new person
 ///   (``SpeakerDirectory/split(from:)``) once it has enough words, unless it sounds like a voice someone holds
 ///   (``duplicateSimilarity``, on the same track): then it is that voice split in two by the diarization.
+/// - **Names given at a turn** (``SpeakerInfo/nameAnchor``): such a person is the voice speaking at that turn, and their
+///   words on other voices go to those voices' people. A turn in the user's voice never names the user: the name stays
+///   on the person's other voice and is to be checked; one too short to tell (``minimumAnchorSeconds``) stays where its
+///   words are and is to be checked too (``SpeakerNameNote``). A name given without a turn stays with most of its words.
 /// - **Me.** The user's voice is named "Me" unless the user already named that person. Its words are the user's: every
 ///   person mostly on it joins the user however few their words (two people the user named differently aside), and
 ///   the words other people have on it move to the user.
@@ -53,6 +57,10 @@ public enum SpeakerReassignment {
     public static let smallShareMinimumWords = 3
     /// ReDimNet centroid similarity required to fold an otherwise unheld voice into a held one on the same track.
     public static let duplicateSimilarity: Float = 0.65
+    /// A name given at a turn shorter than this, seconds, cannot tell whose voice it named (a "Ja." of 0.2 s): it stays
+    /// where its words are and is to be checked, unless that turn is the user's voice. An estimate, the after-meeting
+    /// profile check's shortest stretch.
+    public static let minimumAnchorSeconds: TimeInterval = 1
     /// Minimum clear support before a live label is folded into another label on the same inferred voice.
     static let minimumDecisiveMergeWords = 12
     static let decisiveMergeShare = 0.75
@@ -212,6 +220,35 @@ public enum SpeakerReassignment {
         for (person, counts) in weights {
             home[person] = counts.max { ($0.value, -$0.key) < ($1.value, -$1.key) }!.key
         }
+        // A name the user gave at a turn (``SpeakerInfo/nameAnchor``) is the voice speaking there, not the voice most
+        // of the live label's words are on: a live label can mix two voices.
+        var anchorNotes: [PersonID: SpeakerNameNote] = [:]
+        var anchorVoices: [PersonID: Int] = [:]
+        for (person, info) in directory.speakers.sorted(by: { idOrder($0.key, $1.key) }) where directory.isRenamed(person) {
+            guard let anchor = info.nameAnchor, let counts = weights[person] else { continue }
+            let short = anchor.end - anchor.start < minimumAnchorSeconds
+            guard let voice = anchorVoice(anchor, units) else {
+                anchorNotes[person] = SpeakerNameNote(name: info.name, kind: .check, reason: .unclear)
+                continue
+            }
+            if voice == user {
+                // Never the user: the name stays on the other voice it has, if any; its words on the user's voice are
+                // the user's.
+                home[person] = counts.filter { $0.key != voice }.max { ($0.value, -$0.key) < ($1.value, -$1.key) }?.key
+                anchorNotes[person] = SpeakerNameNote(name: info.name, kind: .check, reason: .ownVoice)
+                continue
+            }
+            if short {
+                // Too little to move a name on: it stays where its words are, to be checked.
+                anchorNotes[person] = SpeakerNameNote(name: info.name, kind: .check, reason: .unclear)
+                continue
+            }
+            if home[person] != voice {
+                anchorNotes[person] = SpeakerNameNote(name: info.name, kind: .moved)
+            }
+            home[person] = voice
+            anchorVoices[person] = voice
+        }
         var owner: [Int: PersonID] = [:]
         var shared: [Int: [PersonID]] = [:]
         var merges: [SpeakerDirectory.Merge] = []
@@ -248,6 +285,10 @@ public enum SpeakerReassignment {
                 }
                 owner[cluster] = target
             }
+        }
+        // Two names on one voice stay apart, to be checked.
+        for (person, voice) in anchorVoices where shared[voice]?.contains(person) == true {
+            if let name = directory.speakers[person]?.name { anchorNotes[person] = SpeakerNameNote(name: name, kind: .check) }
         }
         // A voice nobody holds: a fragment of a held voice it sounds like (never the user's, never across the tracks),
         // else a new person once it has enough words (the user's voice always: the tracks or the profile found it).
@@ -351,7 +392,9 @@ public enum SpeakerReassignment {
         }
 
         // 10. Names follow the voice they were given to.
-        let nameNotes = followNames(&result, directory: &directory, user: &userPerson, merges: &merges)
+        let decided = anchorNotes.filter { directory.speakers[$0.key] != nil }
+        let nameNotes = decided.sorted { idOrder($0.key, $1.key) }.map(\.value)
+            + followNames(&result, directory: &directory, user: &userPerson, merges: &merges, skipping: Set(decided.keys))
 
         var voicePeople: [Int: PersonID] = [:]
         for (cluster, person) in owner { voicePeople[cluster] = resolve(person) }
@@ -366,16 +409,18 @@ public enum SpeakerReassignment {
     /// anchor, and the person it leaves is "Speaker N" again (or "Me", when that person is the user). It stays, and is
     /// to be checked, when that other person is the user or already has a name the user gave. Each case is noted.
     /// A person the name leaves who is the user becomes "Me", merged into whoever is "Me" already (`merges`).
+    /// `skipping`: people whose name the cleanup already placed by its anchor (``apply(_:user:to:directory:evidence:)``).
     public static func followNames(
-        _ segments: inout [MeetingSegment], directory: inout SpeakerDirectory, user: inout PersonID?, merges: inout [SpeakerDirectory.Merge]
+        _ segments: inout [MeetingSegment], directory: inout SpeakerDirectory, user: inout PersonID?, merges: inout [SpeakerDirectory.Merge],
+        skipping: Set<PersonID> = []
     ) -> [SpeakerNameNote] {
         var notes: [SpeakerNameNote] = []
         let anchored = directory.speakers.compactMap { id, info in info.nameAnchor.map { (id, info.name, $0) } }
-            .sorted { idOrder($0.0, $1.0) }
+            .filter { !skipping.contains($0.0) }.sorted { idOrder($0.0, $1.0) }
         for (person, name, anchor) in anchored {
             guard let holder = majority(in: anchor, of: segments), holder != person, directory.speakers[holder] != nil else { continue }
             if holder == user || directory.isRenamed(holder) {
-                notes.append(SpeakerNameNote(name: name, kind: .check))
+                notes.append(SpeakerNameNote(name: name, kind: .check, reason: holder == user ? .ownVoice : nil))
                 continue
             }
             directory.rename(person, to: "")
@@ -388,6 +433,20 @@ public enum SpeakerReassignment {
             }
         }
         return notes
+    }
+
+    /// The voice holding more than half of the placed words spoken within `anchor` (a word by its middle); nil when
+    /// none does or no word there is placed.
+    private static func anchorVoice(_ anchor: SpeakerNameAnchor, _ units: [Unit]) -> Int? {
+        var counts: [Int: Int] = [:]
+        for unit in units {
+            let middle = (unit.start + unit.end) / 2
+            guard middle >= anchor.start, middle <= anchor.end, let cluster = unit.cluster else { continue }
+            counts[cluster, default: 0] += unit.weight
+        }
+        let total = counts.values.reduce(0, +)
+        guard let best = counts.max(by: { ($0.value, -$0.key) < ($1.value, -$1.key) }), 2 * best.value > total else { return nil }
+        return best.key
     }
 
     /// The person holding more than half of the words spoken within `anchor` (a word by its middle, a segment without

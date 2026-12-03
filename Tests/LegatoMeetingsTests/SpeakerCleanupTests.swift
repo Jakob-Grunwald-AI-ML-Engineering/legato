@@ -328,11 +328,14 @@ import LegatoCore
     }
 
     @Test func aNameFollowsTheVoiceItWasGivenTo() {
+        // Ercan is voice 1, where the name was given: P2, Ercan's voice under another label, joins Ercan, and the
+        // user's words under the named label go to a new "Me".
         let result = namedAtTheWrongVoice()
-        #expect(result.segments.map(\.speaker) == ["P1", "P2", "P2"])
-        #expect(result.directory.speakers["P2"]?.name == "Ercan")
-        #expect(result.directory.speakers["P2"]?.nameAnchor == SpeakerNameAnchor(start: 12, end: 14))
-        #expect(result.directory.speakers["P1"]?.name == SpeakerReassignment.userName && result.user == "P1")
+        #expect(result.segments.map(\.speaker) == ["P3", "P1", "P1"])
+        #expect(result.directory.speakers["P1"]?.name == "Ercan")
+        #expect(result.directory.speakers["P1"]?.nameAnchor == SpeakerNameAnchor(start: 12, end: 14))
+        #expect(result.merges == [SpeakerDirectory.Merge(from: "P2", into: "P1")])
+        #expect(result.directory.speakers["P3"]?.name == SpeakerReassignment.userName && result.user == "P3")
         #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .moved)])
         #expect(result.nameNotes.first?.text == "Ercan moved to the voice speaking when it was named.")
     }
@@ -342,6 +345,72 @@ import LegatoCore
         #expect(result.directory.speakers["P1"]?.name == "Ercan" && result.directory.speakers["P2"]?.name == "Roman")
         #expect(result.nameNotes == [SpeakerNameNote(name: "Ercan", kind: .check)])
         #expect(result.nameNotes.first?.text == "Check Ercan: the voice changed after processing.")
+    }
+
+    @Test func aNamedLabelMixingTheUserAndSomeoneElseKeepsOnlyTheVoiceItWasNamedAt() {
+        // UAT 2026-12-03 round 2, meeting 2: the live label P1 holds the user (voice 0) and Rishi (voice 1). The user
+        // named it "rishi" at Rishi's turn; most of its words are the user's. The live "Me" (P3) has one word.
+        var directory = people(3)
+        directory.rename("P1", to: "rishi", at: SpeakerNameAnchor(start: 8, end: 12))
+        directory.rename("P3", to: SpeakerReassignment.userName)
+        let segments = [
+            segment(["Ja."], from: 0, speaker: "P1"),
+            segment((0..<14).map { "k\($0)" }, from: 2, speaker: "P2"),
+            segment((0..<10).map { "r\($0)" }, from: 8, speaker: "P1"),
+            segment((0..<11).map { "m\($0)" }, from: 13, speaker: "P1"),
+            segment((0..<12).map { "k\($0)" }, from: 18, speaker: "P2"),
+            segment(["Great,"], from: 23, speaker: "P3"),
+            segment((0..<14).map { "n\($0)" }, from: 24, speaker: "P1"),
+        ]
+        let voices = timeline(duration: 30, [(0, 0, 0.4), (2, 2, 7.6), (1, 8, 12), (0, 13, 17.4), (2, 18, 22.8), (0, 23, 29.6)], voices: 3)
+        let result = SpeakerReassignment.apply(voices, user: 0, to: segments, directory: directory)
+        #expect(result.segments.map(\.speaker) == ["P3", "P2", "P1", "P3", "P2", "P3", "P3"])
+        #expect(result.user == "P3" && result.directory.speakers["P1"]?.name == "rishi")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "rishi", kind: .moved)])
+
+        // A name given without a turn (older meetings, the iPhone) stays with most of its words, as before.
+        var unanchored = directory
+        unanchored.rename("P1", to: "rishi")
+        let kept = SpeakerReassignment.apply(voices, user: 0, to: segments, directory: unanchored)
+        #expect(kept.segments[3].speaker == "P1" && kept.nameNotes.isEmpty)
+    }
+
+    /// UAT 2026-12-03 round 2, meeting 4: the live label P1 holds the user and Rishi; the user named it "rishi" at their
+    /// own 0.4 s "Ja.". Voice 0 is the user, 1 Rishi, 2 Karen; `merged` puts the user and Rishi on one voice.
+    private func namedAtTheUsersOwnLine(user: Int?, merged: Bool = false) -> SpeakerReassignment.Result {
+        var directory = people(2)
+        directory.rename("P1", to: "rishi", at: SpeakerNameAnchor(start: 0, end: 0.4))
+        let segments = [
+            segment(["Ja."], from: 0, speaker: "P1"),
+            segment((0..<12).map { "k\($0)" }, from: 1, speaker: "P2"),
+            segment((0..<9).map { "r\($0)" }, from: 6, speaker: "P1"),
+            segment((0..<8).map { "m\($0)" }, from: 10, speaker: "P1"),
+            segment((0..<6).map { "r\($0)" }, from: 14, speaker: "P1"),
+            segment(["Okay."], from: 17, speaker: "P2"),
+            segment((0..<9).map { "m\($0)" }, from: 18, speaker: "P1"),
+        ]
+        let rishi = merged ? 0 : 1, karen = merged ? 1 : 2
+        let voices = timeline(duration: 22, [(0, 0, 0.4), (karen, 1, 5.8), (rishi, 6, 9.6), (0, 10, 13.2), (rishi, 14, 16.4), (0, 17, 21.6)],
+                              voices: merged ? 2 : 3)
+        return SpeakerReassignment.apply(voices, user: user, to: segments, directory: directory)
+    }
+
+    @Test func aNameGivenAtTheUsersOwnLineStaysOnTheOtherVoiceAndIsFlagged() {
+        let result = namedAtTheUsersOwnLine(user: 0)
+        #expect(result.segments.map(\.speaker) == ["P3", "P2", "P1", "P3", "P1", "P3", "P3"])
+        #expect(result.user == "P3" && result.directory.speakers["P3"]?.name == SpeakerReassignment.userName)
+        #expect(result.directory.speakers["P1"]?.name == "rishi")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "rishi", kind: .check, reason: .ownVoice)])
+        #expect(result.nameNotes.first?.text == "Check rishi: it was named on a line in your own voice.")
+    }
+
+    @Test func aNameGivenAtATooShortLineIsFlaggedWhenNoUserIsFound() {
+        // The diarization heard the user and Rishi as one voice and no user was found: nobody is invented, the name
+        // stays, and as the line is too short to tell the voice it is flagged.
+        let result = namedAtTheUsersOwnLine(user: nil, merged: true)
+        #expect(result.user == nil && !result.segments.contains { $0.speaker == "P3" })
+        #expect(result.directory.speakers["P1"]?.name == "rishi")
+        #expect(result.nameNotes == [SpeakerNameNote(name: "rishi", kind: .check, reason: .unclear)])
     }
 
     @Test func aSpeakerSavedBeforeAnchorsStillLoads() throws {

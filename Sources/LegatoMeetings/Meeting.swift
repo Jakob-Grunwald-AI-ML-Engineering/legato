@@ -69,19 +69,32 @@ public struct SpeakerNameNote: Sendable, Equatable, Codable {
         case check
     }
 
+    /// Why a ``Kind/check`` name is to be checked, when it is not that the voice changed.
+    public enum Reason: String, Sendable, Equatable, Codable {
+        /// The name was given where the user's own voice speaks: the name stayed on the other voice it had.
+        case ownVoice
+        /// Too little speech where the name was given to tell whose voice it is.
+        case unclear
+    }
+
     public var name: String
     public var kind: Kind
+    /// Nil: the voice there changed after processing (and notes saved before reasons existed).
+    public var reason: Reason?
 
-    public init(name: String, kind: Kind) {
+    public init(name: String, kind: Kind, reason: Reason? = nil) {
         self.name = name
         self.kind = kind
+        self.reason = reason
     }
 
     /// What the meeting shows.
     public var text: String {
-        switch kind {
-        case .moved: "\(name) moved to the voice speaking when it was named."
-        case .check: "Check \(name): the voice changed after processing."
+        switch (kind, reason) {
+        case (.moved, _): "\(name) moved to the voice speaking when it was named."
+        case (.check, .ownVoice?): "Check \(name): it was named on a line in your own voice."
+        case (.check, .unclear?): "Check \(name): the line it was named on is too short to tell the voice."
+        case (.check, nil): "Check \(name): the voice changed after processing."
         }
     }
 }
