@@ -68,4 +68,6 @@ A separate probe used the same guest output mirror and recorded each driver dire
 
 An instrumented installed-app run isolated the largest driver-level silent span. Of 5,088 frames in that span at 48 kHz, CoreAudio supplied 4,932 as zeros. The remaining 156 were read before the writer had produced them. The diagnostic also counted timestamp skips on both the write and read sides. This supports investigating the macOS output path and callback scheduling before adding a ring-buffer delay. The shipping driver build has these counters off.
 
+Removing the speaker mirror from the guest test also left an upstream loss. During direct playback to the Legato loopback device, CoreAudio supplied 8,432 of the 9,168 frames in the largest driver-level silent span as zeros. The lossless capture had a 177 ms silent interval near the end of the tone. The speaker mirror is not required for this failure to occur in the guest.
+
 The local package used unsigned Installer packaging and guest-only ad-hoc app and driver signatures. Distribution signing and notarization, audible playback on physical output devices, sample rates other than the tested 48 kHz route, and live transcription were outside this guest run.
