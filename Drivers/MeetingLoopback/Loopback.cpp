@@ -8,6 +8,11 @@
 #include <cstring>
 #include <limits>
 
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+#include <algorithm>
+#include <os/log.h>
+#endif
+
 namespace {
 
 constexpr UInt32 sampleRate = 48'000;
@@ -25,6 +30,60 @@ struct TimestampedFrame {
     int64_t sampleTime = emptyFrame;
     StereoFrame samples{};
 };
+
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+struct Silence {
+    uint64_t ahead = 0;
+    uint64_t expired = 0;
+    uint64_t unwritten = 0;
+    uint64_t sourceZero = 0;
+
+    uint64_t total() const { return ahead + expired + unwritten + sourceZero; }
+};
+
+struct LoopbackDiagnostics {
+    int64_t writeEnd = emptyFrame;
+    int64_t readEnd = emptyFrame;
+    int64_t maxLead = 0;
+    uint64_t writeSkipped = 0;
+    uint64_t readSkipped = 0;
+    uint64_t written = 0;
+    uint64_t zeroWritten = 0;
+    bool heardSignal = false;
+    Silence pending;
+    Silence largestBetweenSignal;
+
+    static bool isSilent(const StereoFrame& samples) { return samples[0] == 0 && samples[1] == 0; }
+
+    void read(int64_t sampleTime, const TimestampedFrame& frame) {
+        if (sampleTime == frame.sampleTime && !isSilent(frame.samples)) {
+            if (heardSignal && pending.total() > largestBetweenSignal.total()) {
+                largestBetweenSignal = pending;
+            }
+            heardSignal = true;
+            pending = {};
+        } else if (heardSignal) {
+            if (sampleTime == frame.sampleTime) {
+                ++pending.sourceZero;
+            } else if (sampleTime >= writeEnd) {
+                ++pending.ahead;
+                maxLead = std::max(maxLead, sampleTime - writeEnd + 1);
+            } else if (sampleTime < writeEnd - static_cast<int64_t>(historyFrames)) {
+                ++pending.expired;
+            } else {
+                ++pending.unwritten;
+            }
+        }
+    }
+
+    static void updateEnd(int64_t& end, uint64_t& skipped, int64_t start, UInt32 byteCount) {
+        if (end != emptyFrame && start > end) {
+            skipped += start - end;
+        }
+        end = std::max(end, start + static_cast<int64_t>(byteCount / sizeof(StereoFrame)));
+    }
+};
+#endif
 
 class LoopbackDevice final : public aspl::Device {
 public:
@@ -54,8 +113,22 @@ public:
         for (auto& frame : history_) {
             frame.sampleTime = emptyFrame;
         }
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+        diagnostics_ = {};
+#endif
         return kAudioHardwareNoError;
     }
+
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+    void OnStopIO() override {
+        const auto& gap = diagnostics_.largestBetweenSignal;
+        os_log(OS_LOG_DEFAULT,
+            "LegatoLoopback frames: written=%llu zeroWritten=%llu writeSkipped=%llu readSkipped=%llu "
+            "interiorSilence=%llu ahead=%llu expired=%llu unwritten=%llu sourceZero=%llu maxReadLead=%lld",
+            diagnostics_.written, diagnostics_.zeroWritten, diagnostics_.writeSkipped, diagnostics_.readSkipped,
+            gap.total(), gap.ahead, gap.expired, gap.unwritten, gap.sourceZero, diagnostics_.maxLead);
+    }
+#endif
 
     void OnReadClientInput(const std::shared_ptr<aspl::Client>&,
         const std::shared_ptr<aspl::Stream>&, Float64, Float64 timestamp,
@@ -67,11 +140,17 @@ public:
 
         auto* destination = static_cast<std::byte*>(bytes);
         auto sampleTime = std::llround(timestamp);
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+        LoopbackDiagnostics::updateEnd(diagnostics_.readEnd, diagnostics_.readSkipped, sampleTime, byteCount);
+#endif
         constexpr StereoFrame silence{};
         for (UInt32 offset = 0; offset < byteCount; offset += sizeof(StereoFrame), ++sampleTime) {
             const auto& frame = at(sampleTime);
             const auto& samples = frame.sampleTime == sampleTime ? frame.samples : silence;
             std::memcpy(destination + offset, &samples, sizeof(samples));
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+            diagnostics_.read(sampleTime, frame);
+#endif
         }
     }
 
@@ -83,10 +162,17 @@ public:
 
         const auto* source = static_cast<const std::byte*>(bytes);
         auto sampleTime = std::llround(timestamp);
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+        LoopbackDiagnostics::updateEnd(diagnostics_.writeEnd, diagnostics_.writeSkipped, sampleTime, byteCount);
+        diagnostics_.written += byteCount / sizeof(StereoFrame);
+#endif
         for (UInt32 offset = 0; offset < byteCount; offset += sizeof(StereoFrame), ++sampleTime) {
             auto& frame = at(sampleTime);
             std::memcpy(&frame.samples, source + offset, sizeof(frame.samples));
             frame.sampleTime = sampleTime;
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+            diagnostics_.zeroWritten += LoopbackDiagnostics::isSilent(frame.samples);
+#endif
         }
     }
 
@@ -105,6 +191,9 @@ private:
     // libASPL v3.1.2 serializes StartIO and DoIOOperation for each device. This
     // fixed buffer adds no locks, allocation, or file I/O to its audio callbacks.
     std::array<TimestampedFrame, historyFrames> history_{};
+#if LEGATO_LOOPBACK_DIAGNOSTICS
+    LoopbackDiagnostics diagnostics_{};
+#endif
 };
 
 std::shared_ptr<aspl::Driver> makeDriver() {

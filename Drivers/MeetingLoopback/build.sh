@@ -28,6 +28,7 @@ cmake -S "$source_dir" -B "$output_dir/build" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 \
   -DBUILD_TESTING=OFF \
+  -DLEGATO_LOOPBACK_DIAGNOSTICS="${LEGATO_LOOPBACK_DIAGNOSTICS:-OFF}" \
   -DLEGATO_DRIVER_OUTPUT="$output_dir" \
   -DLIBASPL_SOURCE_DIR="$dependency"
 cmake --build "$output_dir/build" --target LegatoMeetingLoopback

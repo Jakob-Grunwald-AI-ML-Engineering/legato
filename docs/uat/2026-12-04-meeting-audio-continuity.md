@@ -62,4 +62,10 @@ The arm64 guest package installed both Legato and its driver in one Installer ru
 
 A fresh tester opened the installed Legato app and used the ordinary Start Meeting and Stop Meeting controls with a synthetic transcription provider. The temporary route became the default output while recording and the original guest output returned on Stop. The saved system track aligned with the 55-second reference at waveform correlation 0.99957. The tester measured two brief raw dropouts of 8.8 ms and 31.5 ms, plus about 2 ms at the tail. The multi-second dropout did not recur in this run.
 
+On the quiet repeat, Stop again restored the output, but the saved track contained four internal dropouts of 214–227 ms. They were present in the lossless recording before AAC conversion. The repeat therefore failed capture continuity. macOS logged audio overloads during the run, but the source of the zero-filled spans has not been isolated.
+
+A separate probe used the same guest output mirror and recorded each driver directly, upstream of the meeting mixer. Neither the BlackHole control nor the Legato driver showed an interior silent interval of 100 ms or longer. Both had shorter drops and shortened signal spans, approximately 53.62 s and 52.14 s respectively for the 55 s reference, so this control does not establish sample continuity.
+
+An instrumented installed-app run isolated the largest driver-level silent span. Of 5,088 frames in that span at 48 kHz, CoreAudio supplied 4,932 as zeros. The remaining 156 were read before the writer had produced them. The diagnostic also counted timestamp skips on both the write and read sides. This supports investigating the macOS output path and callback scheduling before adding a ring-buffer delay. The shipping driver build has these counters off.
+
 The local package used unsigned Installer packaging and guest-only ad-hoc app and driver signatures. Distribution signing and notarization, audible playback on physical output devices, sample rates other than the tested 48 kHz route, and live transcription were outside this guest run.
