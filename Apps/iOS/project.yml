@@ -118,7 +118,7 @@ targets:
         # Only Apple's own encryption (TLS, system frameworks): exempt, so App Store Connect stops asking.
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: Legato records your voice to compose text and records meetings you start, including while the screen is locked.
-        NSLocalNetworkUsageDescription: Legato connects to your paired Mac to display the live transcript of meetings you record.
+        NSLocalNetworkUsageDescription: Legato streams the live transcript of meetings you record to your Mac nearby.
         NSBonjourServices: [_legato-meet._tcp]
         CFBundleURLTypes:
           - CFBundleURLName: de.gruenwald.legato

@@ -3,7 +3,8 @@ import CryptoKit
 import Foundation
 import LegatoCore
 
-/// One-way delivery of finalized iPhone meetings to a Mac in the same private CloudKit database.
+/// One-way delivery of finalized iPhone meetings to a Mac in the same private CloudKit database, and the Macs' live
+/// handoff keys (`MacEndpoint` records) in the same per-account zone.
 /// The local meeting store owns the original throughout. The outbox survives an app restart.
 actor MeetingCloudHandoff {
     enum Role: Sendable { case send, receive }
@@ -13,9 +14,9 @@ actor MeetingCloudHandoff {
 
         var errorDescription: String? {
             switch self {
-            case .unconfigured: "iCloud meeting sync is unavailable in this build."
-            case .signedOut: "Sign in to iCloud to sync meetings."
-            case .accountChanged: "The iCloud account changed. Turn on meeting sync for the new account."
+            case .unconfigured: "Meeting handoff is unavailable in this build."
+            case .signedOut: "Sign in to iCloud to hand off meetings."
+            case .accountChanged: "The iCloud account changed. Turn meeting handoff off and on to use the new account."
             case .invalidRecord: "An iCloud meeting could not be read."
             }
         }
@@ -30,12 +31,18 @@ actor MeetingCloudHandoff {
 
     private static let recordType = "FinalizedMeeting"
     private static let assetKey = "snapshot"
+    private static let endpointType = "MacEndpoint"
+    private static let nameKey = "name"
+    private static let secretKey = "secret"
     private let root: URL
     private let role: Role
     private var account: String?
     private var generation = UUID()
     private var syncing = false
     private var retryAfter: Date?
+    private var fetchingEndpoints = false
+    private var endpointToken: CKServerChangeToken?
+    private var endpointCache: [String: MeetingHandoffEndpoint] = [:]
 
     var isEnabled: Bool { Self.isConfigured && account != nil }
 
@@ -58,6 +65,7 @@ actor MeetingCloudHandoff {
         account = newAccount
         generation = UUID()
         retryAfter = nil
+        resetEndpoints()
     }
 
     func disable() throws {
@@ -68,6 +76,93 @@ actor MeetingCloudHandoff {
         }
         account = nil
         generation = UUID()
+        resetEndpoints()
+    }
+
+    private func resetEndpoints() {
+        endpointToken = nil
+        endpointCache = [:]
+    }
+
+    /// Mac: publishes this Mac's live handoff key. The key is an encrypted field; a newer key replaces the record.
+    func publish(_ endpoint: MeetingHandoffEndpoint) async throws {
+        guard role == .receive, isEnabled, let account else { return }
+        let currentGeneration = generation
+        let container = try makeContainer()
+        try await verifyAccount(account, generation: currentGeneration, container: container)
+        let zoneID = zoneID(for: account)
+        try await ensureZone(zoneID, account: account, generation: currentGeneration, container: container)
+        let id = CKRecord.ID(recordName: endpoint.id, zoneID: zoneID)
+        let record = CKRecord(recordType: Self.endpointType, recordID: id)
+        record[Self.nameKey] = endpoint.name
+        record.encryptedValues[Self.secretKey] = endpoint.secret
+        let result = try await container.privateCloudDatabase.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
+        guard let save = result.saveResults[id] else { throw SyncError.invalidRecord }
+        _ = try save.get()
+    }
+
+    /// Mac: removes this Mac's key so iPhones stop looking for it. A missing zone or record counts as removed.
+    func withdraw(endpointID: String) async throws {
+        guard role == .receive, isEnabled, let account else { return }
+        let currentGeneration = generation
+        let container = try makeContainer()
+        try await verifyAccount(account, generation: currentGeneration, container: container)
+        let id = CKRecord.ID(recordName: endpointID, zoneID: zoneID(for: account))
+        do {
+            let result = try await container.privateCloudDatabase.modifyRecords(saving: [], deleting: [id])
+            try result.deleteResults[id]?.get()
+        } catch let error as CKError where [.zoneNotFound, .userDeletedZone, .unknownItem].contains(error.code) {
+            return
+        }
+    }
+
+    /// iPhone: the Macs on this account with handoff on. After the first call only the zone's changes are read.
+    /// Records of other types (finished meetings) are skipped without their assets.
+    func endpoints() async throws -> [MeetingHandoffEndpoint] {
+        guard role == .send, isEnabled, let account, !fetchingEndpoints else { return sortedEndpoints() }
+        fetchingEndpoints = true
+        defer { fetchingEndpoints = false }
+        let currentGeneration = generation
+        let container = try makeContainer()
+        let zoneID = zoneID(for: account)
+        var token = endpointToken
+        var cache = endpointCache
+        while true {
+            try ensureCurrent(currentGeneration)
+            do {
+                let page = try await container.privateCloudDatabase.recordZoneChanges(
+                    inZoneWith: zoneID, since: token, desiredKeys: [Self.nameKey, Self.secretKey], resultsLimit: nil)
+                try await verifyAccount(account, generation: currentGeneration, container: container)
+                for (id, result) in page.modificationResultsByID {
+                    guard let record = try? result.get().record, record.recordType == Self.endpointType else { continue }
+                    if let name = record[Self.nameKey] as? String,
+                       let secret = record.encryptedValues[Self.secretKey] as? Data, secret.count == 32 {
+                        cache[id.recordName] = MeetingHandoffEndpoint(id: id.recordName, name: name, secret: secret)
+                    } else {
+                        cache[id.recordName] = nil
+                    }
+                }
+                for deletion in page.deletions { cache[deletion.recordID.recordName] = nil }
+                token = page.changeToken
+                if !page.moreComing { break }
+            } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
+                // No Mac or meeting has created the zone yet.
+                cache = [:]
+                token = nil
+                break
+            } catch let error as CKError where error.code == .changeTokenExpired && token != nil {
+                token = nil
+                cache = [:]
+            }
+        }
+        try ensureCurrent(currentGeneration)
+        endpointToken = token
+        endpointCache = cache
+        return sortedEndpoints()
+    }
+
+    private func sortedEndpoints() -> [MeetingHandoffEndpoint] {
+        endpointCache.values.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
     }
 
     func enqueue(id: UUID, payload: Data) throws {
@@ -117,12 +212,7 @@ actor MeetingCloudHandoff {
         try PrivateFiles.createDirectory(receipts)
         let database = container.privateCloudDatabase
         let zoneID = zoneID(for: account)
-        do {
-            _ = try await database.recordZone(for: zoneID)
-        } catch let error as CKError where error.code == .zoneNotFound {
-            try await verifyAccount(account, generation: generation, container: container)
-            _ = try await database.save(CKRecordZone(zoneID: zoneID))
-        }
+        try await ensureZone(zoneID, account: account, generation: generation, container: container)
         for file in files {
             guard let meetingID = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { continue }
             try await verifyAccount(account, generation: generation, container: container)
@@ -165,6 +255,7 @@ actor MeetingCloudHandoff {
                 for result in page.modificationResultsByID.values {
                     try ensureCurrent(generation)
                     let record = try result.get().record
+                    // The zone also holds the Macs' `MacEndpoint` records.
                     guard record.recordType == Self.recordType else { continue }
                     guard let id = UUID(uuidString: record.recordID.recordName),
                           let url = (record[Self.assetKey] as? CKAsset)?.fileURL else { throw SyncError.invalidRecord }
@@ -183,6 +274,16 @@ actor MeetingCloudHandoff {
             } catch let error as CKError where error.code == .changeTokenExpired && token != nil {
                 token = nil
             }
+        }
+    }
+
+    private func ensureZone(_ zoneID: CKRecordZone.ID, account: String, generation: UUID, container: CKContainer) async throws {
+        let database = container.privateCloudDatabase
+        do {
+            _ = try await database.recordZone(for: zoneID)
+        } catch let error as CKError where error.code == .zoneNotFound {
+            try await verifyAccount(account, generation: generation, container: container)
+            _ = try await database.save(CKRecordZone(zoneID: zoneID))
         }
     }
 

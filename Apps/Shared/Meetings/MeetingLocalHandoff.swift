@@ -1,13 +1,31 @@
 import CryptoKit
 import Foundation
-import LegatoClaude
 import LegatoMeetings
 import Network
 import Observation
-import Security
 
-/// One explicitly paired Mac. Bonjour only advertises an identifier; the transcript is sent over TLS
-/// with a high-entropy key copied from that Mac and stored in each app's private Keychain.
+/// One Mac's listening key. The Mac publishes it through the account's private CloudKit zone; Bonjour advertises only
+/// a hash of it (`identity`), and the link is TLS with the key as pre-shared secret.
+struct MeetingHandoffEndpoint: Equatable, Sendable {
+    let id: String
+    let name: String
+    let secret: Data
+
+    var identity: String { MeetingLocalHandoff.identity(secret) }
+
+    #if LEGATO_INTERNAL
+    /// `-LegatoHandoffFixtureKey <base64 of 32 bytes>` and optionally `-LegatoHandoffFixtureName <name>`: one endpoint
+    /// both apps use instead of iCloud, so a simulator and a VM stream live without an account.
+    static func fixture(_ defaults: UserDefaults = .standard) -> Self? {
+        guard let text = defaults.string(forKey: "LegatoHandoffFixtureKey"), let secret = Data(base64Encoded: text),
+              secret.count == 32 else { return nil }
+        return Self(id: "fixture", name: defaults.string(forKey: "LegatoHandoffFixtureName") ?? "Fixture Mac", secret: secret)
+    }
+    #endif
+}
+
+/// Live meeting streaming over the local network. The Mac (`host`) listens with its own endpoint; the iPhone (`phone`)
+/// browses once and keeps one link per known endpoint it discovers, so every nearby Mac with handoff on receives.
 @MainActor @Observable
 final class MeetingLocalHandoff {
     enum Role { case host, phone }
@@ -19,218 +37,214 @@ final class MeetingLocalHandoff {
     private static let unreceivedKey = "meetings.pairedMacUnreceived"
     private static let queue = DispatchQueue(label: "de.gruenwald.legato.meeting-handoff")
 
-    private(set) var code: String?
-    private(set) var status = "Not paired"
-    private(set) var connected = false
+    /// The endpoints with an open, verified link: the Macs (phone) or this Mac's own (host, while the iPhone is linked).
+    private(set) var connectedNames: [String] = []
+    var connected: Bool { !connectedNames.isEmpty }
+    /// Why the listener or browser is not working; nil while it works.
+    private(set) var problem: String?
 
     @ObservationIgnored var onReceive: ((MeetingHandoff.Message) async -> Bool)?
+    /// The last open link closed.
     @ObservationIgnored var onDisconnect: (() -> Void)?
 
-    @ObservationIgnored private let keychain: KeychainKeyStore?
-    @ObservationIgnored private let defaults: UserDefaults?
     private let role: Role
+    @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored private var active = false
+    @ObservationIgnored private var endpoints: [String: MeetingHandoffEndpoint] = [:]
+    @ObservationIgnored private var links: [String: Link] = [:]
+    @ObservationIgnored private var discovered: [String: NWEndpoint] = [:]
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var listener: NWListener?
-    @ObservationIgnored private var endpoint: NWEndpoint?
-    @ObservationIgnored private var connection: NWConnection?
     @ObservationIgnored private var handshakes: [ObjectIdentifier: NWConnection] = [:]
     @ObservationIgnored private var retry: Task<Void, Never>?
-    @ObservationIgnored private var receiving: Task<Void, Never>?
-    @ObservationIgnored private var sending: Task<Void, Never>?
-    @ObservationIgnored private var lastSnapshot: MeetingSnapshot?
-    @ObservationIgnored private var sentSnapshot: MeetingSnapshot?
-    @ObservationIgnored private var pending: [MeetingHandoff.Message] = []
-    @ObservationIgnored private var finished: [UUID: MeetingHandoff.Finalized] = [:]
-    @ObservationIgnored private var sentFinal: Set<UUID> = []
-    @ObservationIgnored private(set) var unreceived: Set<UUID> = []
+    @ObservationIgnored private var outbox: MeetingHandoff.Outbox
 
-    init(role: Role, fixture: Bool, defaults: UserDefaults = .standard) {
+    var unreceived: Set<UUID> { outbox.unreceived }
+
+    /// - Parameter defaults: where the phone keeps unreceived meeting IDs; nil keeps them in memory (fixtures).
+    init(role: Role, defaults: UserDefaults?) {
         self.role = role
-        // Isolated UI fixtures can pair without a production Keychain identity.
-        keychain = fixture ? nil : KeychainKeyStore(service: "de.gruenwald.legato.meeting-handoff", account: "pairing")
-        self.defaults = fixture ? nil : defaults
-        code = try? keychain?.apiKey()
-        if code != nil, role == .phone, !fixture {
-            unreceived = Set((defaults.stringArray(forKey: Self.unreceivedKey) ?? []).compactMap(UUID.init(uuidString:)))
-        }
+        self.defaults = role == .phone ? defaults : nil
+        let saved = self.defaults?.stringArray(forKey: Self.unreceivedKey) ?? []
+        outbox = MeetingHandoff.Outbox(unreceived: Set(saved.compactMap(UUID.init(uuidString:))))
     }
 
-    func startHosting() throws {
-        if let code {
-            try start(code)
-        } else {
-            var bytes = Data(count: 32)
-            let result = bytes.withUnsafeMutableBytes { pointer in
-                SecRandomCopyBytes(kSecRandomDefault, pointer.count, pointer.baseAddress!)
-            }
-            guard result == errSecSuccess else { throw Failure.unavailable }
-            try pair(Self.code(for: bytes))
+    // MARK: Lifecycle
+
+    /// Turns streaming on with these endpoints: the host listens with its own (at most one), the phone links to each one
+    /// it discovers. The phone browses even without endpoints, so Local Network access is asked when the switch turns on.
+    func update(_ list: [MeetingHandoffEndpoint]) {
+        active = true
+        let next = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for id in endpoints.keys where next[id] == nil { outbox.forget(id) }
+        let changed = next != endpoints
+        endpoints = next
+        switch role {
+        case .host:
+            if changed { stopListening() }
+            if let endpoint = endpoints.values.first, listener == nil { listen(endpoint) }
+        case .phone:
+            reconcile()
         }
+        publishLinks()
     }
 
+    /// Restarts a listener or browser that failed.
     func resume() {
-        guard let code, listener == nil, browser == nil else { return }
-        do { try start(code) }
-        catch { status = error.localizedDescription }
-    }
-
-    func pair(_ text: String) throws {
-        guard let secret = Self.secret(from: text) else { throw Failure.invalidCode }
-        let canonical = Self.code(for: secret)
-        if canonical != code {
-            try keychain?.save(apiKey: canonical)
-            reset()
-            lastSnapshot = nil
-            pending = []
-            clearQueue()
-            code = canonical
+        guard active else { return }
+        switch role {
+        case .host: if let endpoint = endpoints.values.first, listener == nil { listen(endpoint) }
+        case .phone: reconcile()
         }
-        try start(canonical)
     }
 
-    func disconnect() throws {
-        try keychain?.deleteKey()
-        reset()
-        code = nil
-        lastSnapshot = nil
-        pending = []
-        clearQueue()
-        status = "Not paired"
+    /// Turns streaming off and forgets unreceived meetings.
+    func stop() {
+        active = false
+        retry?.cancel(); retry = nil
+        browser?.cancel(); browser = nil
+        stopListening()
+        for link in links.values { link.close() }
+        links.removeAll()
+        endpoints.removeAll()
+        discovered.removeAll()
+        outbox = MeetingHandoff.Outbox()
+        saveQueue()
+        problem = nil
+        publishLinks()
     }
+
+    // MARK: Phone queue
 
     func publish(_ snapshot: MeetingSnapshot) {
-        guard code != nil else { return }
+        guard role == .phone, active else { return }
         track(snapshot.meeting.id)
-        lastSnapshot = snapshot
-        drain()
+        outbox.publish(snapshot)
+        drainAll()
     }
 
     func stop(_ id: UUID) {
-        if lastSnapshot?.meeting.id == id { lastSnapshot = nil }
-        publish(.stopped(id))
+        guard role == .phone else { return }
+        outbox.stop(id)
+        drainAll()
     }
 
     func publish(_ handoff: MeetingHandoff.Finalized) {
-        guard unreceived.contains(handoff.meeting.id) else { return }
-        finished[handoff.meeting.id] = handoff
-        drain()
+        guard role == .phone, outbox.publish(handoff) else { return }
+        drainAll()
     }
 
     func track(_ id: UUID) {
-        guard role == .phone, code != nil, unreceived.insert(id).inserted else { return }
+        guard role == .phone, active, outbox.track(id) else { return }
         saveQueue()
     }
 
     private func acknowledge(_ id: UUID) {
-        guard unreceived.remove(id) != nil else { return }
-        finished[id] = nil
-        sentFinal.remove(id)
-        saveQueue()
-    }
-
-    private func clearQueue() {
-        unreceived.removeAll()
-        finished.removeAll()
+        guard outbox.acknowledge(id) else { return }
         saveQueue()
     }
 
     private func saveQueue() {
-        defaults?.set(unreceived.map(\.uuidString), forKey: Self.unreceivedKey)
+        defaults?.set(outbox.unreceived.map(\.uuidString), forKey: Self.unreceivedKey)
     }
 
-    private func publish(_ message: MeetingHandoff.Message) {
-        guard code != nil else { return }
-        pending.append(message)
-        drain()
-    }
+    // MARK: Listening and browsing
 
-    private func start(_ code: String) throws {
-        guard let secret = Self.secret(from: code) else { throw Failure.invalidCode }
-        guard listener == nil, browser == nil else { return }
-        status = "Waiting for \(role == .host ? "iPhone" : "Mac")"
-        switch role {
-        case .host:
-            let listener = try NWListener(using: Self.parameters(secret))
-            listener.service = .init(name: Self.identity(secret), type: Self.serviceType)
+    private func listen(_ endpoint: MeetingHandoffEndpoint) {
+        do {
+            let listener = try NWListener(using: Self.parameters(endpoint.secret))
+            listener.service = .init(name: endpoint.identity, type: Self.serviceType)
             listener.newConnectionHandler = { [weak self, weak listener] connection in
                 Task { @MainActor in
                     guard let self, let listener, self.listener === listener else { connection.cancel(); return }
-                    self.accept(connection)
+                    self.handshakes[ObjectIdentifier(connection)] = connection
+                    self.monitor(connection, for: endpoint)
                 }
             }
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 Task { @MainActor in
                     guard let self, let listener, self.listener === listener else { return }
                     switch state {
-                    case .failed(let error): self.listener = nil; self.status = error.localizedDescription
-                    case .waiting(let error): self.status = error.localizedDescription
-                    case .ready where !self.connected: self.status = "Waiting for iPhone"
+                    case .failed(let error): self.listener = nil; self.problem = self.describe(error)
+                    case .waiting(let error): self.problem = self.describe(error)
+                    case .ready: self.problem = nil
                     default: break
                     }
                 }
             }
             self.listener = listener
             listener.start(queue: Self.queue)
-        case .phone:
-            let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: .tcp)
-            browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
-                let match = results.first {
-                    if case .service(let name, _, _, _) = $0.endpoint { return name == Self.identity(secret) }
-                    return false
-                }?.endpoint
-                Task { @MainActor in
-                    guard let self, let browser, self.browser === browser else { return }
-                    self.endpoint = match
-                    self.connect()
-                }
-            }
-            browser.stateUpdateHandler = { [weak self, weak browser] state in
-                Task { @MainActor in
-                    guard let self, let browser, self.browser === browser, !self.connected else { return }
-                    switch state {
-                    case .failed(let error): self.browser = nil; self.status = error.localizedDescription
-                    case .waiting(let error): self.status = error.localizedDescription
-                    case .ready: self.status = "Waiting for Mac"
-                    default: break
-                    }
-                }
-            }
-            self.browser = browser
-            browser.start(queue: Self.queue)
+        } catch {
+            problem = error.localizedDescription
         }
     }
 
-    private func connect() {
-        guard connection == nil, let endpoint, let code, let secret = Self.secret(from: code) else { return }
-        let connection = NWConnection(to: endpoint, using: Self.parameters(secret))
-        self.connection = connection
-        monitor(connection, pairing: code)
+    private func stopListening() {
+        listener?.cancel(); listener = nil
+        for candidate in handshakes.values { candidate.cancel() }
+        handshakes.removeAll()
+        if role == .host {
+            for link in links.values { link.close() }
+            links.removeAll()
+        }
     }
 
-    private func accept(_ connection: NWConnection) {
-        guard let code else { connection.cancel(); return }
-        handshakes[ObjectIdentifier(connection)] = connection
-        monitor(connection, pairing: code)
+    private func browse() {
+        let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: .tcp)
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+            var found: [String: NWEndpoint] = [:]
+            for result in results {
+                if case .service(let name, _, _, _) = result.endpoint { found[name] = result.endpoint }
+            }
+            Task { @MainActor in
+                guard let self, let browser, self.browser === browser else { return }
+                self.discovered = found
+                self.reconcile()
+            }
+        }
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            Task { @MainActor in
+                guard let self, let browser, self.browser === browser else { return }
+                switch state {
+                case .failed(let error): self.browser = nil; self.problem = self.describe(error)
+                case .waiting(let error): self.problem = self.describe(error)
+                case .ready: self.problem = nil
+                default: break
+                }
+            }
+        }
+        self.browser = browser
+        browser.start(queue: Self.queue)
     }
 
-    private func monitor(_ candidate: NWConnection, pairing: String) {
+    /// Phone: one link per known endpoint that is advertised nearby. Links to removed or rotated keys close.
+    private func reconcile() {
+        guard role == .phone, active else { return }
+        if browser == nil { browse() }
+        for (id, link) in links where endpoints[id] != link.endpoint {
+            link.close()
+            links[id] = nil
+        }
+        for endpoint in endpoints.values where links[endpoint.id] == nil {
+            guard let target = discovered[endpoint.identity] else { continue }
+            let connection = NWConnection(to: target, using: Self.parameters(endpoint.secret))
+            let link = Link(endpoint)
+            link.connection = connection
+            links[endpoint.id] = link
+            monitor(connection, for: endpoint)
+        }
+        publishLinks()
+    }
+
+    // MARK: Links
+
+    private func monitor(_ candidate: NWConnection, for endpoint: MeetingHandoffEndpoint) {
         candidate.stateUpdateHandler = { [weak self, weak candidate] state in
             Task { @MainActor in
-                guard let self, let candidate, self.code == pairing else { return }
+                guard let self, let candidate else { return }
                 switch state {
-                case .ready:
-                    guard let metadata = candidate.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
-                          sec_protocol_metadata_get_negotiated_tls_ciphersuite(metadata.securityProtocolMetadata) == Self.pairedCipher
-                    else { self.lost(candidate); return }
-                    self.handshakes[ObjectIdentifier(candidate)] = nil
-                    if self.connection !== candidate { self.closeConnection() }
-                    self.connection = candidate
-                    self.connected = true
-                    self.status = self.role == .host ? "iPhone connected" : "Mac connected"
-                    self.receiving = Task { [weak self] in await self?.receive(from: candidate) }
-                    self.drain()
-                case .failed, .cancelled, .waiting:
-                    self.lost(candidate)
+                case .ready: self.ready(candidate, endpoint)
+                case .failed, .cancelled, .waiting: self.lost(candidate)
                 default: break
                 }
             }
@@ -238,79 +252,84 @@ final class MeetingLocalHandoff {
         candidate.start(queue: Self.queue)
     }
 
+    private func ready(_ candidate: NWConnection, _ endpoint: MeetingHandoffEndpoint) {
+        handshakes[ObjectIdentifier(candidate)] = nil
+        guard endpoints[endpoint.id] == endpoint,
+              let metadata = candidate.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
+              sec_protocol_metadata_get_negotiated_tls_ciphersuite(metadata.securityProtocolMetadata) == Self.pairedCipher
+        else { lost(candidate); return }
+        let link: Link
+        switch role {
+        case .host:
+            // One iPhone at a time: a new link replaces the previous one.
+            links[endpoint.id]?.close()
+            link = Link(endpoint)
+            link.connection = candidate
+            links[endpoint.id] = link
+        case .phone:
+            guard let existing = links[endpoint.id], existing.connection === candidate else { candidate.cancel(); return }
+            link = existing
+            outbox.connect(endpoint.id)
+        }
+        link.ready = true
+        link.receiving = Task { [weak self] in await self?.receive(from: candidate, on: link) }
+        publishLinks()
+        drain(link)
+    }
+
     private func lost(_ candidate: NWConnection) {
         handshakes[ObjectIdentifier(candidate)] = nil
-        guard connection === candidate else { candidate.cancel(); return }
-        closeConnection()
-        status = "Waiting for \(role == .host ? "iPhone" : "Mac")"
+        candidate.cancel()
+        guard let (id, link) = links.first(where: { $0.value.connection === candidate }) else { return }
+        link.close()
+        links[id] = nil
+        publishLinks()
         guard role == .phone else { return }
         retry?.cancel()
         retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
-            self?.connect()
+            self?.reconcile()
         }
     }
 
-    private func closeConnection() {
-        let current = connection
-        connection = nil
-        current?.cancel()
-        receiving?.cancel(); receiving = nil
-        sending?.cancel(); sending = nil
-        sentSnapshot = nil
-        sentFinal.removeAll()
-        if connected { onDisconnect?() }
-        connected = false
+    private func publishLinks() {
+        let names = links.values.filter(\.ready).map(\.endpoint.name).sorted()
+        let wasConnected = connected
+        if names != connectedNames { connectedNames = names }
+        if wasConnected, names.isEmpty { onDisconnect?() }
     }
 
-    private func reset() {
-        retry?.cancel(); retry = nil
-        browser?.cancel(); browser = nil
-        listener?.cancel(); listener = nil
-        for candidate in handshakes.values { candidate.cancel() }
-        handshakes.removeAll()
-        endpoint = nil
-        closeConnection()
+    private func drainAll() {
+        for link in links.values { drain(link) }
     }
 
-    private func drain() {
-        guard role == .phone, connected, let connection, sending == nil else { return }
-        sending = Task { [weak self] in
-            await self?.send(to: connection)
-        }
+    private func drain(_ link: Link) {
+        guard role == .phone, link.ready, let connection = link.connection, link.sending == nil else { return }
+        link.sending = Task { [weak self] in await self?.send(on: connection, link: link) }
     }
 
-    private func send(to candidate: NWConnection) async {
-        defer { if connection === candidate { sending = nil } }
+    private func send(on candidate: NWConnection, link: Link) async {
+        defer { if link.connection === candidate { link.sending = nil } }
+        let id = link.endpoint.id
         do {
-            while !Task.isCancelled && connection === candidate {
-                if let message = pending.first {
-                    try await Self.write(message, to: candidate)
-                    guard connection === candidate else { return }
-                    pending.removeFirst()
-                } else if let id = finished.keys.first(where: { !sentFinal.contains($0) }), let handoff = finished[id] {
-                    sentFinal.insert(id)
-                    try await Self.write(.finalized(handoff), to: candidate)
-                } else if let snapshot = lastSnapshot, snapshot != sentSnapshot {
-                    let includeSegments = sentSnapshot?.meeting.id != snapshot.meeting.id || sentSnapshot?.segments != snapshot.segments
-                    try await Self.write(.live(.init(snapshot, includeSegments: includeSegments)), to: candidate)
-                    guard connection === candidate else { return }
-                    sentSnapshot = snapshot
-                } else { return }
+            while !Task.isCancelled, link.connection === candidate, let item = outbox.next(for: id) {
+                try await Self.write(item.message, to: candidate)
+                guard link.connection === candidate else { return }
+                outbox.sent(item, on: id)
             }
         } catch { lost(candidate) }
     }
 
-    private func receive(from candidate: NWConnection) async {
+    private func receive(from candidate: NWConnection, on link: Link) async {
         do {
-            while !Task.isCancelled && connection === candidate {
+            while !Task.isCancelled && link.connection === candidate {
                 let header = try await Self.read(4, from: candidate)
                 let length = header.reduce(0) { ($0 << 8) | Int($1) }
                 guard length > 0, length <= Self.maximumFrame else { throw Failure.invalidFrame }
                 let data = try await Self.read(length, from: candidate)
                 let message = try JSONDecoder().decode(MeetingHandoff.Message.self, from: data)
-                guard !Task.isCancelled, connection === candidate else { return }
+                guard !Task.isCancelled, link.connection === candidate else { return }
                 switch (role, message) {
                 case (.phone, .received(let id)):
                     acknowledge(id)
@@ -324,6 +343,8 @@ final class MeetingLocalHandoff {
             }
         } catch { lost(candidate) }
     }
+
+    // MARK: Wire
 
     private nonisolated static func write(_ message: MeetingHandoff.Message, to connection: NWConnection) async throws {
         let payload = try JSONEncoder().encode(message)
@@ -348,20 +369,9 @@ final class MeetingLocalHandoff {
         }
     }
 
-    private nonisolated static func identity(_ secret: Data) -> String {
+    /// The Bonjour service name and TLS PSK identity of a key. Reveals nothing about the key.
+    nonisolated static func identity(_ secret: Data) -> String {
         SHA256.hash(data: secret).prefix(16).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func code(for secret: Data) -> String {
-        "legato1-" + secret.base64EncodedString()
-    }
-
-    private static func secret(from code: String) -> Data? {
-        let clean = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = "legato1-"
-        guard clean.hasPrefix(prefix), let bytes = Data(base64Encoded: String(clean.dropFirst(prefix.count))),
-              bytes.count == 32 else { return nil }
-        return bytes
     }
 
     private static func parameters(_ secret: Data) -> NWParameters {
@@ -376,14 +386,42 @@ final class MeetingLocalHandoff {
         return NWParameters(tls: tls)
     }
 
+    private func describe(_ error: NWError) -> String {
+        if case .dns(let code) = error, code == DNSServiceErrorType(kDNSServiceErr_PolicyDenied) {
+            return role == .phone
+                ? "Allow Local Network for Legato in Settings to stream meetings live."
+                : "Allow Legato under System Settings, Privacy & Security, Local Network to receive meetings live."
+        }
+        return error.localizedDescription
+    }
+
+    /// One verified (or verifying) connection to an endpoint.
+    @MainActor private final class Link {
+        let endpoint: MeetingHandoffEndpoint
+        var connection: NWConnection?
+        var ready = false
+        var receiving: Task<Void, Never>?
+        var sending: Task<Void, Never>?
+
+        init(_ endpoint: MeetingHandoffEndpoint) { self.endpoint = endpoint }
+
+        func close() {
+            let current = connection
+            connection = nil
+            ready = false
+            current?.cancel()
+            receiving?.cancel(); receiving = nil
+            sending?.cancel(); sending = nil
+        }
+    }
+
     private enum Failure: LocalizedError {
-        case invalidCode, invalidFrame, unavailable
+        case invalidFrame, unavailable
 
         var errorDescription: String? {
             switch self {
-            case .invalidCode: "Paste the complete pairing code from Legato on the Mac."
             case .invalidFrame: "The meeting connection closed."
-            case .unavailable: "Could not create a pairing code."
+            case .unavailable: "The Mac could not save the meeting."
             }
         }
     }
