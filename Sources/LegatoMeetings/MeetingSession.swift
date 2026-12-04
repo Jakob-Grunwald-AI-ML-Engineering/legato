@@ -147,6 +147,7 @@ public actor MeetingSession {
     private var saveError: String?
     /// Seconds of the meeting timeline each stream's recording covers (offset, audio and silence).
     private var covered: [TranscriptEvent.Stream: TimeInterval] = [:]
+    private var sourceFrameEnds: [TranscriptEvent.Stream: Double] = [:]
     private var sourceTasks: [Task<Void, Never>] = []
     private var resumeTasks: [Task<Void, Never>] = []
     /// Saves run one after another, in the order they were queued.
@@ -422,10 +423,15 @@ public actor MeetingSession {
         // The mixer places the chunk (and silences what was muted or paused when it was heard, by its timestamp);
         // the track follows that place.
         let have = covered[stream, default: 0]
+        let arrival = elapsed
+        let gap = sourceGap(before: chunk, stream: stream, seconds: seconds)
+        // A sample-clock jump can also mean the device re-anchored. Only advance through elapsed time.
+        let measuredGap = min(gap, max(0, arrival - have - seconds))
+        mixer.skip(stream, seconds: measuredGap)
         var lead: TimeInterval = 0
-        if let placed = mixer.append(chunk.samples, from: stream, at: elapsed) {
+        if let placed = mixer.append(chunk.samples, from: stream, at: arrival) {
             let shift = placed - have
-            if shift > Self.alignmentTolerance {
+            if shift > Self.alignmentTolerance || (measuredGap > 0 && shift > 0) {
                 lead = shift
             } else if shift < -Self.alignmentTolerance {
                 let early = String(format: "%.3f", -shift), at = String(format: "%.3f", have)
@@ -444,6 +450,18 @@ public actor MeetingSession {
             audioError = "\(error)"
             publish()
         }
+    }
+
+    private func sourceGap(before chunk: AudioChunk, stream: TranscriptEvent.Stream, seconds: TimeInterval) -> TimeInterval {
+        guard let position = chunk.sourceFramePosition, position.isFinite, seconds > 0 else {
+            sourceFrameEnds.removeValue(forKey: stream)
+            return 0
+        }
+        let end = position + seconds * chunk.format.sampleRate
+        guard let previousEnd = sourceFrameEnds.updateValue(end, forKey: stream) else { return 0 }
+        let skipped = position - previousEnd
+        // Resampling can round a callback's duration by a fraction of a frame.
+        return skipped > 1 ? skipped / chunk.format.sampleRate : 0
     }
 
     private func writeSilence(_ seconds: TimeInterval, stream: TranscriptEvent.Stream) async {

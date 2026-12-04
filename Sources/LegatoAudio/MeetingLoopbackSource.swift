@@ -50,7 +50,7 @@ public actor MeetingLoopbackSource: AudioSource {
         try Task.checkCancellation()
 
         let device = try Self.device()
-        let input = MeetingHALMicSource(device: device)
+        let input = MeetingHALMicSource(device: device, reportsFramePosition: true)
         let stream = try await input.start(format: format)
         guard revision == request, !Task.isCancelled else {
             await input.stop()

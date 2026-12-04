@@ -18,7 +18,7 @@ The first zero-filled stretches were visible before format conversion, meeting m
 
 An audio-only ScreenCaptureKit stream also delivered zero-filled buffers during the 55-second tone. In a simultaneous run with speech routed to BlackHole, ScreenCaptureKit and the original tap both went silent within the same one-second interval. The independent BlackHole input continued to record the speech. The guest required the broader Screen & System Audio Recording permission even though the probe subscribed only to audio. These results rule out switching to ScreenCaptureKit as a fix for this reproduction.
 
-Direct loopback bypasses the failing capture paths. Supporting it in Legato would add an optional remote-audio input, with the call sent to both that loopback and the user’s listening device. The guest witness validated the loopback input. The combined listening and recording route was not tested. [Apple Audio MIDI Setup guide](https://support.apple.com/en-mk/guide/audio-midi-setup/ams7c093f372/mac)
+Direct loopback bypasses the failing capture paths. The early guest witness validated direct capture from the loopback input. The installed package below combines that input and the user’s listening device automatically during a meeting. [Apple Audio MIDI Setup guide](https://support.apple.com/en-mk/guide/audio-midi-setup/ams7c093f372/mac)
 
 ## CoreAudio configuration comparisons
 
@@ -71,3 +71,21 @@ An instrumented installed-app run isolated the largest driver-level silent span.
 Removing the speaker mirror from the guest test also left an upstream loss. During direct playback to the Legato loopback device, CoreAudio supplied 8,432 of the 9,168 frames in the largest driver-level silent span as zeros. The lossless capture had a 177 ms silent interval near the end of the tone. The speaker mirror is not required for this failure to occur in the guest.
 
 The local package used unsigned Installer packaging and guest-only ad-hoc app and driver signatures. Distribution signing and notarization, audible playback on physical output devices, sample rates other than the tested 48 kHz route, and live transcription were outside this guest run.
+
+## Sample-clock follow-up
+
+A 55-second sweep with a changing pitch made it possible to measure gaps without relying on the phase of a repeating tone. With the normal mirrored output, increasing its I/O quantum from 512 to 2,048 frames changed the largest gap from 31.6 ms to 29.0 ms in the file-player trials and from 32 ms to 32 ms with all samples preloaded in memory. The preloaded player still skipped 33,560–39,868 device frames. The original I/O quantum remains in the candidate.
+
+Paired 48 kHz raw CoreAudio and 16 kHz converted captures had the same gaps. The largest was 42.8 ms raw and about 42 ms converted on the mirror, and about 32 ms in both tracks when playing directly to loopback. The raw client counted 74,696 skipped device frames on the mirror and 65,520 on direct loopback. The standalone client loses callback windows before conversion.
+
+The installed app on `6fb32c4d` recorded the same sweep with seven gaps of 208–229 ms inside the sweep. The session counted chunks as contiguous until its mixer overtook the captured sample count. Each catch-up advanced to wall-clock time, creating a larger pause in the saved track and the transcription mix. The timing candidate passes CoreAudio’s sample positions to the session, which places small gaps as they occur and bounds clock jumps by elapsed meeting time.
+
+A fresh guest tester installed the timing candidate, started the meeting through Legato’s menu, granted the ordinary macOS microphone permission, and recorded the sweep followed by a synthetic remote turn. Stopping saved the system and mixed tracks and restored the original output. The tester used the menu to Stop after the desktop indicator collapsed to a timer.
+
+| 55-second sweep at −70 dBFS, gaps of 5 ms or more | Interior gaps | Gaps of 100 ms or more | Longest gap | Total silence |
+| --- | ---: | ---: | ---: | ---: |
+| Playback reference | 0 | 0 | 0 ms | 0 ms |
+| Installed app before timing fix | 65 | 7 | 229.2 ms | 2,449.9 ms |
+| Installed app with timing fix | 29 | 0 | 23.4 ms | 396.2 ms |
+
+Grouping gaps separated by less than 1 ms gave a longest interruption of about 40 ms on the candidate. Strict sample continuity therefore still failed in the guest. The captured speech occupied 45.416 seconds of a 45.430-second reference. Offline Whisper large-v3 produced the same 139 words from the source, baseline recording, and candidate recording after normalizing punctuation, case, and the spelling of one number. The live meeting provider and audible physical output still require the real-call check. The guest probe and paired recordings are in `.claude/tmp/meeting-tap-389/` and the guest artifact share.

@@ -110,6 +110,36 @@ import LegatoCore
         _ = await rig.session.stop()
     }
 
+    @Test func aSkippedHardwareBufferAddsItsOwnShortSilenceToTheTrackAndMix() async throws {
+        let rig = Rig()
+        defer { rig.cleanup() }
+        try await rig.session.start()
+        var first = tone(1_600)
+        first.sourceFramePosition = 48_000
+        rig.clock.now = 0.1
+        rig.systemSource.push(first)
+        #expect(await eventually { rig.calls(.system).count == 1 })
+
+        var next = tone(1_600, 0.25)
+        next.sourceFramePosition = 49_760  // 160 frames (10 ms) between callbacks.
+        rig.clock.now = 0.21
+        rig.systemSource.push(next)
+        #expect(await eventually { rig.calls(.system).count == 3 })
+        let calls = rig.calls(.system)
+        if case .silence(.system, let gap) = calls.dropFirst().first {
+            #expect(abs(gap - 0.01) < 1e-9)
+        } else {
+            Issue.record("Expected to record the skipped frames as silence.")
+        }
+
+        _ = await rig.session.stop()
+        let mix = rig.calls(.mixed).flatMap { call -> [Float] in
+            if case .write(.mixed, let samples) = call { return samples }
+            return []
+        }
+        #expect(mix == first.samples + Array(repeating: 0, count: 160) + next.samples)
+    }
+
     @Test func theEngineIsPreparedForTheMeetingsLocale() async throws {
         let rig = Rig(locale: Locale(identifier: "de-DE"))
         defer { rig.cleanup() }

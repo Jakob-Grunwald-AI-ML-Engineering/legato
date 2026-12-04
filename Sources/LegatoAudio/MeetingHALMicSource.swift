@@ -19,10 +19,12 @@ public actor MeetingHALMicSource: AudioSource {
     private var router = TapRouter()
     private var lease: (any MeetingHALInputLease)?
 
-    public init(device: UInt32, onDiagnostic: (@Sendable (MicSource.Diagnostic) -> Void)? = nil) {
+    public init(device: UInt32, reportsFramePosition: Bool = false,
+                onDiagnostic: (@Sendable (MicSource.Diagnostic) -> Void)? = nil) {
         self.device = device
         self.factory = { device, format, router in
-            try HALInputLease(device: device, format: format, router: router, diagnostic: onDiagnostic)
+            try HALInputLease(device: device, format: format, router: router,
+                              reportsFramePosition: reportsFramePosition, diagnostic: onDiagnostic)
         }
     }
 
@@ -74,9 +76,11 @@ private final class HALRenderContext: @unchecked Sendable {
     let converter: BufferConverter
     let router: TapRouter
     let probe: FirstBufferProbe?
+    let framePositionScale: Double?
     init(unit: AudioUnit, buffer: AVAudioPCMBuffer, converter: BufferConverter, router: TapRouter,
-         probe: FirstBufferProbe?) {
+         probe: FirstBufferProbe?, framePositionScale: Double?) {
         self.unit = unit; self.buffer = buffer; self.converter = converter; self.router = router; self.probe = probe
+        self.framePositionScale = framePositionScale
     }
 }
 
@@ -93,7 +97,12 @@ private let halInputCallback: AURenderCallback = { reference, flags, time, _, fr
         return status
     }
     context.probe?.observe(context.buffer)
-    if let chunk = context.converter.convert(context.buffer) { context.router.handle(chunk) }
+    if var chunk = context.converter.convert(context.buffer) {
+        if let scale = context.framePositionScale, time.pointee.mFlags.contains(.sampleTimeValid) {
+            chunk.sourceFramePosition = time.pointee.mSampleTime * scale
+        }
+        context.router.handle(chunk)
+    }
     return noErr
 }
 
@@ -106,7 +115,7 @@ private final class HALInputLease: MeetingHALInputLease, @unchecked Sendable {
     private let listenerQueue = DispatchQueue(label: "de.gruenwald.legato.meeting-input-device")
     private var listeners: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
-    init(device: UInt32, format: AudioFormatSpec, router: TapRouter,
+    init(device: UInt32, format: AudioFormatSpec, router: TapRouter, reportsFramePosition: Bool,
          diagnostic: (@Sendable (MicSource.Diagnostic) -> Void)?) throws {
         self.device = device; self.diagnostic = diagnostic
         var description = AudioComponentDescription(componentType: kAudioUnitType_Output,
@@ -144,7 +153,8 @@ private final class HALInputLease: MeetingHALInputLease, @unchecked Sendable {
                     "frames": String(buffer.frames), "rate": String(buffer.sampleRate), "capture": "input-only-hal",
                 ]))
             } }
-            let context = HALRenderContext(unit: unit, buffer: buffer, converter: converter, router: router, probe: probe)
+            let context = HALRenderContext(unit: unit, buffer: buffer, converter: converter, router: router,
+                probe: probe, framePositionScale: reportsFramePosition ? format.sampleRate / native.mSampleRate : nil)
             self.context = context
             var callback = AURenderCallbackStruct(inputProc: halInputCallback,
                 inputProcRefCon: Unmanaged.passUnretained(context).toOpaque())
