@@ -80,7 +80,7 @@ Paired 48 kHz raw CoreAudio and 16 kHz converted captures had the same gaps. The
 
 The installed app on `6fb32c4d` recorded the same sweep with seven gaps of 208–229 ms inside the sweep. The session counted chunks as contiguous until its mixer overtook the captured sample count. Each catch-up advanced to wall-clock time, creating a larger pause in the saved track and the transcription mix. The timing candidate passes CoreAudio’s sample positions to the session, which places small gaps as they occur and bounds clock jumps by elapsed meeting time.
 
-A fresh guest tester installed the timing candidate, started the meeting through Legato’s menu, granted the ordinary macOS microphone permission, and recorded the sweep followed by a synthetic remote turn. Stopping saved the system and mixed tracks and restored the original output. The tester used the menu to Stop after the desktop indicator collapsed to a timer.
+After the timing candidate was installed and the guest restarted, a fresh tester started a meeting through Legato’s menu, granted the ordinary macOS microphone permission, and recorded the sweep followed by a synthetic remote turn. Stopping saved the system and mixed tracks and restored the original output. The tester used the menu to Stop after the desktop indicator collapsed to a timer.
 
 | 55-second sweep at −70 dBFS, gaps of 5 ms or more | Interior gaps | Gaps of 100 ms or more | Longest gap | Total silence |
 | --- | ---: | ---: | ---: | ---: |
