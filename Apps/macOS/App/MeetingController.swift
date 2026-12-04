@@ -11,7 +11,7 @@ import Observation
 /// What the Meetings window and the recording island show: the saved meetings, the live one, and the actions on them.
 /// The engine (`MeetingServices`) records, summarizes and saves; this class only holds what the views read.
 ///
-/// - **Recording.** `start` opens the microphone, then the system-audio tap, through `MeetingServices`; the live
+/// - **Recording.** `start` opens the microphone, then the system-audio loopback, through `MeetingServices`; the live
 ///   transcript is the session's snapshots. The hotkeys for dictation and the composer ask `refusal` first.
 /// - **After stop.** The services run the chain (m4a, speakers, summary), after a stop or at launch; each step they save
 ///   refreshes the list (`MeetingServices.onMeetingChanged`) so an open window shows it.
@@ -67,7 +67,6 @@ final class MeetingController {
     var editingDetails = false
     /// Seconds since the meeting began, ticking while it records.
     private(set) var elapsed: TimeInterval = 0
-    private(set) var tapStatus: SystemAudioStatus?
     /// What the last start, stop or action could not do, in words for the user.
     private(set) var notice: String?
     /// The notice stays until it is read (a start that failed).
@@ -89,7 +88,6 @@ final class MeetingController {
 
     @ObservationIgnored private var snapshotTask: Task<Void, Never>?
     @ObservationIgnored private var clockTask: Task<Void, Never>?
-    @ObservationIgnored private var tapTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -194,16 +192,17 @@ final class MeetingController {
         notice = nil
         startTask = Task {
             var mic: any AudioSource = AutomaticInputSource()
-            var system: SystemAudioSource? = SystemAudioSource()
+            let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/LegatoMeetingRoute")
+            var system: MeetingLoopbackSource? = MeetingLoopbackSource(helper: helper)
             #if LEGATO_INTERNAL
             if let speakerFixture {
                 mic = speakerFixture.microphone()
-                system = nil
+                if !CommandLine.arguments.contains("--meetings-loopback-fixture") { system = nil }
             }
             #endif
             do {
                 let session = try await services.startMeeting(mic: mic, system: system, dictationActive: dictationActive)
-                observe(session, system: system)
+                observe(session)
                 phase = .recording
                 startedAutomatically = automatically
                 titleFromCalendar(session.meetingID)
@@ -260,7 +259,7 @@ final class MeetingController {
         }
     }
 
-    private func observe(_ session: MeetingSession, system: SystemAudioSource?) {
+    private func observe(_ session: MeetingSession) {
         live = nil
         elapsed = 0
         snapshotTask = Task { for await snapshot in session.snapshots { live = Live(snapshot) } }
@@ -270,25 +269,17 @@ final class MeetingController {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        if let system { tapTask = Task { for await status in system.statuses { tapStatus = status } } }
     }
 
     private func stopObserving() {
-        snapshotTask?.cancel(); clockTask?.cancel(); tapTask?.cancel()
-        snapshotTask = nil; clockTask = nil; tapTask = nil
-        tapStatus = nil
+        snapshotTask?.cancel(); clockTask?.cancel()
+        snapshotTask = nil; clockTask = nil
     }
 
-    /// What the island and the live view warn about while recording: the system-audio permission, a transcript
-    /// connection that is down (the audio still records).
+    /// What the island and the live view warn about while recording.
     var liveWarning: String? {
-        switch tapStatus {
-        case .systemAudioSilent: return "The other side is silent. Allow Legato under System Settings, Privacy & Security, System Audio Recording."
-        case .failed(let reason): return "System audio stopped: \(reason)"
-        default: break
-        }
-        if live?.engineError != nil { return "Transcription is offline. The audio keeps recording." }
         if let audio = live?.audioError { return "Recording problem: \(audio)" }
+        if live?.engineError != nil { return "Transcription is offline. The audio keeps recording." }
         return nil
     }
 
@@ -319,9 +310,6 @@ final class MeetingController {
     private static func describe(_ error: any Error) -> String {
         if let error = error as? SonioxError, error == .missingKey {
             return "Add your Soniox key in Settings, API Keys, to record meetings. Nothing was recorded."
-        }
-        if let error = error as? SystemAudioSourceError {
-            if case .coreAudio = error { return "System audio could not start. Allow Legato under System Settings, Privacy & Security, System Audio Recording." }
         }
         return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
