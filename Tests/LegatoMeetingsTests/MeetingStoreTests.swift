@@ -28,6 +28,35 @@ import LegatoCore
         #expect(try await MeetingStore(root: root).meeting(id: UUID()) == nil)
     }
 
+    @Test func finalPhoneMeetingReplacesLiveCopyAndPreservesEditsAcrossDuplicateDelivery() async throws {
+        let phoneRoot = tempRoot(), macRoot = tempRoot()
+        defer {
+            try? FileManager.default.removeItem(at: phoneRoot)
+            try? FileManager.default.removeItem(at: macRoot)
+        }
+        let phone = MeetingStore(root: phoneRoot), mac = MeetingStore(root: macRoot)
+        var m = meeting("Phone meeting", at: 1)
+        m.state = .recording
+        let live = MeetingHandoff.Live(MeetingSnapshot(meeting: m, segments: [seg("draft", 0)],
+            volatile: [.mixed: "interim"], mutedStreams: [], engineErrors: [:], isPaused: false), includeSegments: true)
+        #expect(try await mac.importLiveHandoff(live))
+        #expect(try await mac.segments(for: m.id).map(\.text) == ["draft"])
+
+        m.state = .finished
+        try await phone.create(m)
+        try await phone.appendSegment(seg("final", 0), to: m.id)
+        try await phone.saveSummary("Phone summary", backendID: "test", for: m.id)
+        let final = try #require(try await phone.finalizedHandoff(for: m.id))
+        #expect(try await mac.importFinalizedHandoff(final))
+        _ = try await mac.updateMetadata(id: m.id, MeetingMetadata(title: "Renamed on Mac"))
+
+        #expect(try await mac.importFinalizedHandoff(final) == false)
+        #expect(try await mac.importLiveHandoff(live) == false)
+        #expect(try await mac.meetings().map(\.title) == ["Renamed on Mac"])
+        #expect(try await mac.segments(for: m.id).map(\.text) == ["final"])
+        #expect(try await mac.summaries(for: m.id).map(\.text) == ["Phone summary"])
+    }
+
     @Test func meetingsListNewestFirst() async throws {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }

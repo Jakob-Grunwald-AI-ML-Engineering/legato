@@ -56,6 +56,9 @@ final class MeetingController {
     enum DetailTab: String, CaseIterable { case summary = "Summary", transcript = "Transcript" }
 
     let services: MeetingServices
+    let localHandoff: MeetingLocalHandoff
+    let cloudHandoff: MeetingHandoffCloudController
+    private(set) var phoneLive: Live?
     private(set) var phase = Phase.idle
     /// Newest first, the recording one included.
     private(set) var meetings: [Meeting] = []
@@ -106,7 +109,12 @@ final class MeetingController {
         configuredServices = nil
         #endif
         services = configuredServices ?? Self.makeServices(root: root, vocabularyURL: vocabularyURL, defaults: defaults)
+        localHandoff = MeetingLocalHandoff(role: .host, fixture: configuredServices != nil)
+        cloudHandoff = MeetingHandoffCloudController(store: services.store, role: .receive, defaults: defaults, fixture: configuredServices != nil)
         services.onMeetingChanged = { [weak self] _ in Task { await self?.refresh() } }
+        localHandoff.onReceive = { [weak self] message in await self?.receivePhoneMeeting(message) ?? false }
+        localHandoff.onDisconnect = { [weak self] in self?.phoneLive = nil }
+        cloudHandoff.onImport = { [weak self] in await self?.refresh() }
     }
 
     private static func makeServices(root: URL, vocabularyURL: URL?, defaults: UserDefaults) -> MeetingServices {
@@ -137,7 +145,44 @@ final class MeetingController {
         Task {
             await services.recover()
             await refresh()
+            localHandoff.resume()
+            cloudHandoff.start()
         }
+    }
+
+    private func receivePhoneMeeting(_ message: MeetingHandoff.Message) async -> Bool {
+        do {
+            switch message {
+            case .live(let update):
+                let meeting = update.meeting
+                guard try await services.store.importLiveHandoff(update) else { return false }
+                let isNew = !meetings.contains { $0.id == meeting.id }
+                let segments = update.segments ?? (phoneLive?.meetingID == meeting.id ? phoneLive?.segments : nil) ?? []
+                guard localHandoff.connected else { return false }
+                phoneLive = Live(meetingID: meeting.id, segments: segments, volatile: update.interim,
+                                 speakers: meeting.speakers, gaps: meeting.gaps)
+                if isNew || update.segments != nil { await refresh() }
+                if isNew, selection == nil, shown.contains(where: { $0.id == meeting.id }) {
+                    selection = meeting.id
+                    detailTab = .transcript
+                }
+            case .stopped(let id):
+                if phoneLive?.meetingID == id { phoneLive = nil }
+                _ = try await services.store.update(id: id) { meeting in
+                    if meeting.phoneHandoff == .live { meeting.state = .processing }
+                }
+                await refresh()
+            case .finalized(let handoff):
+                if phoneLive?.meetingID == handoff.meeting.id { phoneLive = nil }
+                if try await services.store.importFinalizedHandoff(handoff) {
+                    await refresh()
+                    return true
+                }
+                return try await services.store.meeting(id: handoff.meeting.id)?.phoneHandoff == .finished
+            case .received: return false
+            }
+        } catch { flash("Could not save an iPhone meeting: \(error.localizedDescription)") }
+        return false
     }
 
     // MARK: Recording
@@ -296,6 +341,9 @@ final class MeetingController {
             if !(await services.store.hasSegments(for: meeting.id)) { empty.insert(meeting.id) }
         }
         meetings = read
+        if let id = phoneLive?.meetingID, read.contains(where: { $0.id == id && $0.phoneHandoff == .finished }) {
+            phoneLive = nil
+        }
         emptyTranscripts = empty
         revision += 1
         if let selection, !meetings.contains(where: { $0.id == selection }) { self.selection = nil }

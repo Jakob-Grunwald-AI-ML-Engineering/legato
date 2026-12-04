@@ -1,0 +1,3 @@
+// Common app-target settings for Debug and Release.
+#include "../../Shared/Config/MeetingCloudDefaults.xcconfig"
+#include? "LocalCloudKit.xcconfig"

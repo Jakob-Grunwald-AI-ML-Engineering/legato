@@ -25,6 +25,7 @@ struct LegatoApp: App {
             }.onOpenURL { url in Task { await controller.handle(url) } }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background { Task { await controller.prepareForBackground() } }
+                    if phase == .active { controller.meetings.resumeHandoff() }
                 }
         }
     }

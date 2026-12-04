@@ -1,0 +1,2 @@
+// The standard app signature is used unless the builder supplies a CloudKit-enabled profile.
+LEGATO_APP_ENTITLEMENTS = Config/App.entitlements

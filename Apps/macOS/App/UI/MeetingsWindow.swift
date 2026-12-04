@@ -51,7 +51,11 @@ struct MeetingsWindow: View {
         .environment(controller)
         .tint(.purple)
         .frame(minWidth: 1000, idealWidth: 1180, minHeight: 600, idealHeight: 740)
-        .task { await controller.refresh() }
+        .task {
+            await controller.refresh()
+            controller.localHandoff.resume()
+            await controller.cloudHandoff.sync()
+        }
         // A meeting the sidebar or the search filtered out is not shown on the right either.
         .onChange(of: controller.shown.map(\.id)) { _, ids in
             if let selection = controller.selection, !ids.contains(selection) { controller.selection = nil }
