@@ -100,7 +100,7 @@ targets:
         NSMicrophoneUsageDescription: Legato records your voice to compose text and, for meeting notes, to save your side of the meeting on this device.
         NSCalendarsFullAccessUsageDescription: Legato reads your calendar to title a meeting after the event happening now and to suggest its attendees as speaker names. It only reads, and only when you turn this on.
         NSAudioCaptureUsageDescription: Legato records the audio your Mac plays, to transcribe the other side of a meeting.
-        NSLocalNetworkUsageDescription: Legato receives live meeting transcripts from your paired iPhone.
+        NSLocalNetworkUsageDescription: Legato receives live meeting transcripts from your iPhone nearby.
         NSBonjourServices: [_legato-meet._tcp]
   # `legato meetings …` and `legato mcp`: read-only access to the meetings for agents and scripts. The same main.swift as the
   # package's `legato` product, built here so it is signed with the app's team and hardened runtime. Target and module are not

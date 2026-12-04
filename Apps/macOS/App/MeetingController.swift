@@ -56,8 +56,7 @@ final class MeetingController {
     enum DetailTab: String, CaseIterable { case summary = "Summary", transcript = "Transcript" }
 
     let services: MeetingServices
-    let localHandoff: MeetingLocalHandoff
-    let cloudHandoff: MeetingHandoffCloudController
+    let handoff: MeetingHandoffController
     private(set) var phoneLive: Live?
     private(set) var phase = Phase.idle
     /// Newest first, the recording one included.
@@ -109,12 +108,11 @@ final class MeetingController {
         configuredServices = nil
         #endif
         services = configuredServices ?? Self.makeServices(root: root, vocabularyURL: vocabularyURL, defaults: defaults)
-        localHandoff = MeetingLocalHandoff(role: .host, fixture: configuredServices != nil)
-        cloudHandoff = MeetingHandoffCloudController(store: services.store, role: .receive, defaults: defaults, fixture: configuredServices != nil)
+        handoff = MeetingHandoffController(store: services.store, role: .receive, defaults: defaults, fixture: configuredServices != nil)
         services.onMeetingChanged = { [weak self] _ in Task { await self?.refresh() } }
-        localHandoff.onReceive = { [weak self] message in await self?.receivePhoneMeeting(message) ?? false }
-        localHandoff.onDisconnect = { [weak self] in self?.phoneLive = nil }
-        cloudHandoff.onImport = { [weak self] in await self?.refresh() }
+        handoff.local.onReceive = { [weak self] message in await self?.receivePhoneMeeting(message) ?? false }
+        handoff.local.onDisconnect = { [weak self] in self?.phoneLive = nil }
+        handoff.onImport = { [weak self] in await self?.refresh() }
     }
 
     private static func makeServices(root: URL, vocabularyURL: URL?, defaults: UserDefaults) -> MeetingServices {
@@ -145,8 +143,7 @@ final class MeetingController {
         Task {
             await services.recover()
             await refresh()
-            localHandoff.resume()
-            cloudHandoff.start()
+            handoff.start()
         }
     }
 
@@ -158,7 +155,7 @@ final class MeetingController {
                 guard try await services.store.importLiveHandoff(update) else { return false }
                 let isNew = !meetings.contains { $0.id == meeting.id }
                 let segments = update.segments ?? (phoneLive?.meetingID == meeting.id ? phoneLive?.segments : nil) ?? []
-                guard localHandoff.connected else { return false }
+                guard handoff.local.connected else { return false }
                 phoneLive = Live(meetingID: meeting.id, segments: segments, volatile: update.interim,
                                  speakers: meeting.speakers, gaps: meeting.gaps)
                 if isNew || update.segments != nil { await refresh() }
