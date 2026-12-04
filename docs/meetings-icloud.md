@@ -11,28 +11,12 @@ Finished meetings also go to the private CloudKit database as transcripts, summa
 
 The settings show one status line: on the iPhone, which Mac it streams to, or that finished meetings go through iCloud; on the Mac, whether a meeting is arriving. If the iCloud account changes, turn the switch off and on to use the new account.
 
-## Builds without CloudKit
+## Builds and signing
 
-The default build has no CloudKit container, so the switch is disabled with "Meeting handoff is unavailable in this build." Live streaming is unavailable too, because the key travels through CloudKit. In Debug builds, `-LegatoHandoffFixtureKey <base64 of 32 bytes>` and optionally `-LegatoHandoffFixtureName <name>` give both apps one shared key instead, without iCloud or the Keychain. Pass the same key to the Mac app and the iOS app, then turn on the iPhone's switch.
+Both apps use the private CloudKit container `iCloud.de.gruenwald.legato` (team XWSGN23W75), set in `Apps/Shared/Config/MeetingCloudDefaults.xcconfig` and each app's `Config/App.entitlements`. A signed build with automatic provisioning (`-allowProvisioningUpdates`) gets a profile that includes it. Unsigned CI builds skip entitlements, so iCloud is unavailable there and the switch is disabled with "Meeting handoff is unavailable in this build." Live streaming is then unavailable too, because the key travels through CloudKit.
 
-## Provision a signed build
+In Debug builds, `-LegatoHandoffFixtureKey <base64 of 32 bytes>` and optionally `-LegatoHandoffFixtureName <name>` give both apps one shared key instead, without iCloud or the Keychain. Pass the same key to the Mac app and the iOS app, then turn on the iPhone's switch.
 
-To enable handoff in a development or distribution build, associate the two app identifiers with one CloudKit container and create matching provisioning profiles. The keyboard, widgets and CLI keep their existing capabilities. For local acceptance, use development profiles on both devices and a dedicated test Apple Account. [Apple configuration guide](https://developer.apple.com/documentation/xcode/configuring-icloud-services)
+To point a build at another container, create a gitignored `Config/LocalCloudKit.xcconfig` in the app project that sets `LEGATO_MEETING_CLOUD_CONTAINER` and `LEGATO_APP_ENTITLEMENTS` (pointing at a copy of `App.entitlements` that names that container).
 
-In the iOS and macOS app project directories, copy `Config/App.entitlements` to `Config/LocalCloudKit.entitlements` and add these entries using your shared container identifier.
-
-```xml
-<key>com.apple.developer.icloud-services</key>
-<array><string>CloudKit</string></array>
-<key>com.apple.developer.icloud-container-identifiers</key>
-<array><string>iCloud.example.legato</string></array>
-```
-
-In each app project, create `Config/LocalCloudKit.xcconfig`.
-
-```xcconfig
-LEGATO_APP_ENTITLEMENTS = Config/LocalCloudKit.entitlements
-LEGATO_MEETING_CLOUD_CONTAINER = iCloud.example.legato
-```
-
-Regenerate both Xcode projects and use the registered app bundle identifiers for signing. Confirm the built apps contain the same container identifier in their signed entitlements and `LegatoMeetingCloudContainer` Info.plist value. Use the same CloudKit environment on both platforms. In development, the Mac's first turn-on creates the `MacEndpoint` record type (`name`, encrypted `secret`) and the first iPhone upload creates `FinalizedMeeting` (`snapshot` asset), both in the account's private handoff zone. Deploy the schema through CloudKit Console before using production-signed builds. For Developer ID distribution, use a Developer ID provisioning profile that includes the container. [Apple CloudKit deployment guide](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema) · [Apple Developer ID signing](https://developer.apple.com/developer-id/)
+**CloudKit environments.** Development-signed builds use the container's development environment. TestFlight, App Store and Developer ID builds use production. The iPhone and the Mac only see each other in the same environment. Before shipping a production-signed build, deploy the schema in CloudKit Console: `MacEndpoint` (`name`, `routes`, encrypted `secret`) and `FinalizedMeeting` (`snapshot` asset), both in each account's private handoff zone. Developer ID distribution also needs a Developer ID provisioning profile that includes the container. [Apple CloudKit deployment guide](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema) · [Apple Developer ID signing](https://developer.apple.com/developer-id/)
