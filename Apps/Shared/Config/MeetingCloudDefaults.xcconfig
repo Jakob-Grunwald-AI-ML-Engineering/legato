@@ -1,2 +1,4 @@
-// The standard app signature is used unless the builder supplies a CloudKit-enabled profile.
+// Meeting handoff's private CloudKit container. Signed builds carry it; unsigned CI builds skip entitlements.
+// A gitignored LocalCloudKit.xcconfig can still point a build elsewhere (docs/meetings-icloud.md).
 LEGATO_APP_ENTITLEMENTS = Config/App.entitlements
+LEGATO_MEETING_CLOUD_CONTAINER = iCloud.de.gruenwald.legato
