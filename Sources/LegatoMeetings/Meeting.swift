@@ -215,6 +215,10 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
     public var attendees: [String]
     /// What the last speaker check did with names given during the meeting; empty when it changed nothing.
     public var nameNotes: [SpeakerNameNote]
+    /// State of a read-only copy received from the iPhone. The phone owns capture and processing.
+    public var phoneHandoff: PhoneHandoff?
+
+    public enum PhoneHandoff: String, Sendable, Codable { case live, finished }
 
     public init(
         id: UUID = UUID(), title: String, client: String? = nil, project: String? = nil, tags: [String] = [],
@@ -244,6 +248,7 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         self.titleIsAutomatic = titleIsAutomatic
         self.attendees = attendees
         self.nameNotes = nameNotes
+        self.phoneHandoff = nil
     }
 
     /// A recording shorter than this is a slip of the finger, not a meeting.
@@ -284,5 +289,6 @@ public struct Meeting: Sendable, Equatable, Codable, Identifiable {
         titleIsAutomatic = try c.decodeIfPresent(Bool.self, forKey: .titleIsAutomatic) ?? false
         attendees = try c.decodeIfPresent([String].self, forKey: .attendees) ?? []
         nameNotes = try c.decodeIfPresent([SpeakerNameNote].self, forKey: .nameNotes) ?? []
+        phoneHandoff = try c.decodeIfPresent(PhoneHandoff.self, forKey: .phoneHandoff)
     }
 }

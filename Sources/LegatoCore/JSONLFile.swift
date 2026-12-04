@@ -93,17 +93,26 @@ public actor JSONLFile<Element: Codable & Sendable> {
 
     /// Atomically replaces the file's contents with `elements` (corrupt lines are dropped).
     public func replaceAll(_ elements: [Element]) throws {
+        try Self.writeSnapshot(elements, to: fileURL, ownerOnly: ownerOnly)
+    }
+
+    /// Atomically writes a complete snapshot when the caller serializes all writes to this file.
+    public static func writeSnapshot(_ elements: [Element], to fileURL: URL, ownerOnly: Bool) throws {
         let encoder = Self.makeEncoder()
-        try write(lines: try elements.map { try encoder.encode($0) })
+        try write(lines: try elements.map { try encoder.encode($0) }, to: fileURL, ownerOnly: ownerOnly)
     }
 
     private func write(lines: [Data]) throws {
+        try Self.write(lines: lines, to: fileURL, ownerOnly: ownerOnly)
+    }
+
+    private static func write(lines: [Data], to fileURL: URL, ownerOnly: Bool) throws {
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         var out = Data()
         for line in lines {
             out.append(line)
-            out.append(Self.newline)
+            out.append(newline)
         }
         try out.write(to: fileURL, options: .atomic)
         if ownerOnly { PrivateFiles.protect(fileAt: fileURL) }

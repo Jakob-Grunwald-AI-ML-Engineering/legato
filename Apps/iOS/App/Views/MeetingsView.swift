@@ -59,7 +59,9 @@ struct MeetingsView: View {
         .searchable(text: $controller.query, prompt: "Title, tags, summary or transcript")
         .onChange(of: controller.query) { controller.search() }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Meeting settings", systemImage: "slider.horizontal.3") { settings = true } } }
-        .sheet(isPresented: $settings) { MeetingSettingsSheet(settings: controller.services.settings) }
+        .sheet(isPresented: $settings) {
+            MeetingSettingsSheet(settings: controller.services.settings, local: controller.localHandoff, cloud: controller.cloudHandoff)
+        }
         .navigationDestination(item: $controller.selectedID) { id in IOSMeetingDetail(controller: controller, id: id) }
         .refreshable { await controller.refresh() }
     }
@@ -306,11 +308,17 @@ private struct MeetingEditor: View {
 
 private struct MeetingSettingsSheet: View {
     let settings: MeetingSettings
+    let local: MeetingLocalHandoff
+    let cloud: MeetingHandoffCloudController
     @Environment(\.dismiss) private var dismiss
     @State private var automatic: Bool
     @State private var sections: Set<SectionID>
-    init(settings: MeetingSettings) {
+    @State private var pairingCode = ""
+    @State private var pairingError: String?
+    init(settings: MeetingSettings, local: MeetingLocalHandoff, cloud: MeetingHandoffCloudController) {
         self.settings = settings
+        self.local = local
+        self.cloud = cloud
         _automatic = State(initialValue: settings.summarizeAutomatically)
         _sections = State(initialValue: Set(settings.defaultSectionIDs))
     }
@@ -328,9 +336,33 @@ private struct MeetingSettingsSheet: View {
                         }))
                     }
                 }
+                Section("Meeting handoff") {
+                    if local.code == nil {
+                        SecureField("Mac pairing code", text: $pairingCode)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Pair with Mac") {
+                            changePairing {
+                                try local.pair(pairingCode)
+                                pairingCode = ""
+                            }
+                        }.disabled(pairingCode.isEmpty)
+                        Text("Open Legato Settings → Meetings on the Mac and copy its pairing code.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Label(local.status, systemImage: local.connected ? "checkmark.circle" : "wifi")
+                        Button("Forget Mac", role: .destructive) { changePairing { try local.disconnect() } }
+                    }
+                    if let pairingError { Text(pairingError).font(.caption).foregroundStyle(.orange) }
+                    MeetingCloudToggle(controller: cloud, description: "Send the transcript and summary of new meetings after recording, even when your Mac is elsewhere.")
+                }
             }.navigationTitle("Meeting settings").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+    }
+
+    private func changePairing(_ change: () throws -> Void) {
+        do { try change(); pairingError = nil }
+        catch { pairingError = error.localizedDescription }
     }
 }
 

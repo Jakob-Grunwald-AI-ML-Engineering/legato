@@ -3,3 +3,4 @@
 // "Local (pilot)" cleanup engine (copy LocalLlama.example.xcconfig; scripts/dev/local-llama.md). Without it the build is
 // unchanged.
 #include? "LocalLlama.xcconfig"
+#include "App-CloudKit.xcconfig"

@@ -1,3 +1,4 @@
+import AppKit
 import LegatoAppServices
 import LegatoMeetings
 import SwiftUI
@@ -15,6 +16,7 @@ struct SettingsCard<Content: View>: View {
 
 /// The Meetings page of Settings: whether the summary writes itself, and the summary sections.
 struct SettingsMeetingsPage: View {
+    @Environment(MacAppController.self) private var app
     private let settings = MeetingSettings(defaults: .standard)
     @State private var automatic = true
     @State private var sections: [SummarySection] = []
@@ -33,6 +35,7 @@ struct SettingsMeetingsPage: View {
         VStack(alignment: .leading, spacing: 20) {
             summaryCard
             sectionsCard
+            MeetingHandoffSettings(controller: app.meetings)
             additionalSections
         }
         .task { reload() }
@@ -140,6 +143,48 @@ struct SettingsMeetingsPage: View {
         automatic = settings.summarizeAutomatically
         sections = settings.allSections
         ticked = Set(settings.defaultSectionIDs)
+    }
+}
+
+private struct MeetingHandoffSettings: View {
+    let controller: MeetingController
+    @State private var error: String?
+    @State private var copied = false
+
+    var body: some View {
+        let local = controller.localHandoff
+        SettingsCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Meeting handoff", systemImage: "iphone.and.arrow.forward").font(.headline)
+                if let code = local.code {
+                    Text(local.status).foregroundStyle(.secondary)
+                    HStack {
+                        Button(copied ? "Copied" : "Copy pairing code") {
+                            NSPasteboard.general.clearContents()
+                            copied = NSPasteboard.general.setString(code, forType: .string)
+                        }
+                        Button("Turn off local pairing", role: .destructive) {
+                            changePairing { try local.disconnect() }
+                        }
+                    }
+                    DisclosureGroup("Show pairing code") {
+                        Text(code).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                } else {
+                    Button("Pair an iPhone") { changePairing { try local.startHosting() } }
+                }
+                Text("A paired iPhone can stream a meeting transcript to this Mac while they are on the same network.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                Divider()
+                MeetingCloudToggle(controller: controller.cloudHandoff, description: "Import finished iPhone transcripts and summaries from your private iCloud account.")
+            }
+        }
+    }
+
+    private func changePairing(_ change: () throws -> Void) {
+        do { try change(); error = nil; copied = false }
+        catch { self.error = error.localizedDescription }
     }
 }
 

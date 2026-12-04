@@ -20,8 +20,13 @@ struct MeetingDetailView: View {
 
     private struct LoadKey: Hashable { var id: UUID; var revision: Int; var summarizing: Bool }
 
-    private var live: MeetingController.Live? { controller.live?.meetingID == meeting.id ? controller.live : nil }
-    private var isLive: Bool { live != nil }
+    private var live: MeetingController.Live? {
+        if controller.live?.meetingID == meeting.id { return controller.live }
+        if controller.phoneLive?.meetingID == meeting.id { return controller.phoneLive }
+        return nil
+    }
+    private var phoneCopyInProgress: Bool { meeting.phoneHandoff == .live }
+    private var isLive: Bool { live != nil || (phoneCopyInProgress && meeting.state == .recording) }
     private var summarizing: Bool { controller.services.summarizing.contains(meeting.id) }
     private var processing: Bool { controller.services.processing.contains(meeting.id) || meeting.state == .processing }
 
@@ -31,7 +36,7 @@ struct MeetingDetailView: View {
         var shown = meeting
         shown.speakers = live.speakers
         shown.gaps = live.gaps
-        shown.duration = controller.elapsed
+        if !phoneCopyInProgress { shown.duration = controller.elapsed }
         return shown
     }
 
@@ -64,7 +69,7 @@ struct MeetingDetailView: View {
                         MeetingTranscriptView(
                             meeting: shown, segments: live?.segments ?? segments, volatile: live?.volatile ?? "",
                             live: isLive, seek: player.map { player in { player.seek(to: $0); player.play() } },
-                            rename: { controller.renameSpeaker(meeting.id, person: $0, to: $1, at: $2) })
+                            rename: phoneCopyInProgress ? nil : { controller.renameSpeaker(meeting.id, person: $0, to: $1, at: $2) })
                     }
                 }
                 if let player, !isLive {
@@ -95,6 +100,7 @@ struct MeetingDetailView: View {
                     Text(shown.title).font(.title2.weight(.semibold)).lineLimit(2).textSelection(.enabled)
                     Button("Edit Details") { controller.editingDetails = true }
                         .buttonStyle(.link).controlSize(.small)
+                        .disabled(phoneCopyInProgress)
                         .accessibilityIdentifier("meeting.details.edit")
                         .popover(isPresented: $bindable.editingDetails, arrowEdge: .bottom) {
                             MeetingMetadataEditor(meeting: shown, known: controller.meetings,
@@ -110,7 +116,11 @@ struct MeetingDetailView: View {
                     }
                 }
             }
-            if isLive, let warning = controller.liveWarning {
+            if phoneCopyInProgress, live == nil {
+                Banner(text: meeting.state == .recording ? "Waiting for iPhone to reconnect." : "Waiting for iPhone to finish processing.",
+                       symbol: "iphone", tint: .blue)
+            }
+            if isLive, !phoneCopyInProgress, let warning = controller.liveWarning {
                 Banner(text: warning, symbol: "exclamationmark.triangle.fill", tint: .orange)
             }
             if meeting.state == .interrupted {
@@ -129,7 +139,8 @@ struct MeetingDetailView: View {
 
     /// "Acme › Website relaunch · Wed 9:10 · 42 min"; a recording says so instead of the length.
     private var facts: String {
-        let length = isLive ? "Recording \(MeetingListLogic.clock(controller.elapsed))" : MeetingFormat.length(shown.duration)
+        let length = isLive ? (phoneCopyInProgress ? "Recording on iPhone" : "Recording \(MeetingListLogic.clock(controller.elapsed))")
+            : MeetingFormat.length(shown.duration)
         return [MeetingFormat.folder(client: shown.client, project: shown.project), MeetingFormat.when(shown.date), length]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -160,7 +171,9 @@ struct MeetingDetailView: View {
                     }
                 }
             }
-            if isLive {
+            if phoneCopyInProgress {
+                placeholder("The iPhone sends the summary after processing.", symbol: "text.badge.checkmark")
+            } else if isLive {
                 placeholder("The summary is written when you stop the meeting.", symbol: "text.badge.checkmark")
             } else if summarizing {
                 HStack(spacing: 10) { ProgressView().controlSize(.small); Text(MeetingListLogic.finishingStatus(.summary)).foregroundStyle(.secondary) }
@@ -219,7 +232,7 @@ struct MeetingDetailView: View {
                     Task { NSWorkspace.shared.activateFileViewerSelecting([await controller.services.store.folder(for: meeting.id)]) }
                 }
                 Divider()
-                Button("Delete…", role: .destructive) { confirmDelete = true }.disabled(isLive)
+                Button("Delete…", role: .destructive) { confirmDelete = true }.disabled(isLive || phoneCopyInProgress)
             } label: { Label("More", systemImage: "ellipsis.circle") }
             .accessibilityIdentifier("meeting.more")
         }

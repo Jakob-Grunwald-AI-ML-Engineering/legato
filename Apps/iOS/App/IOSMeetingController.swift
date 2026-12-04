@@ -16,6 +16,8 @@ final class IOSMeetingController {
     enum Phase { case idle, starting, recording, stopping }
     let services: MeetingServices
     let fixtureMode: Bool
+    let localHandoff: MeetingLocalHandoff
+    let cloudHandoff: MeetingHandoffCloudController
     private(set) var phase = Phase.idle
     private(set) var meetings: [Meeting] = []
     private(set) var live: MeetingSnapshot?
@@ -62,6 +64,8 @@ final class IOSMeetingController {
         fixtureMode = false
         services = Self.production(root: root, vocabularyURL: vocabularyURL)
         #endif
+        localHandoff = MeetingLocalHandoff(role: .phone, fixture: fixtureMode, defaults: AppGroup.defaults)
+        cloudHandoff = MeetingHandoffCloudController(store: services.store, role: .send, defaults: AppGroup.defaults, fixture: fixtureMode)
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -75,16 +79,31 @@ final class IOSMeetingController {
         }
         // Each step the after-stop chain saves, after a stop or at launch, reaches an open meeting.
         services.onMeetingChanged = { [weak self] _ in Task { await self?.refresh() } }
+        services.onMeetingSettled = { [weak self] id in
+            guard let self, let handoff = try? await self.services.store.finalizedHandoff(for: id) else { return }
+            self.localHandoff.publish(handoff)
+            await self.cloudHandoff.enqueue(handoff)
+        }
         preparation = Task {
             // Dismiss stale activities from a process that died. Their Stop intent cannot restart capture.
             for stale in Activity<MeetingAttributes>.activities { await stale.end(nil, dismissalPolicy: .immediate) }
             await services.recover()
             await refresh()
+            for id in localHandoff.unreceived {
+                if let handoff = try? await services.store.finalizedHandoff(for: id) { localHandoff.publish(handoff) }
+            }
+            localHandoff.resume()
+            cloudHandoff.start()
             ready = true
         }
     }
 
     func prepare() async { await preparation?.value }
+
+    func resumeHandoff() {
+        localHandoff.resume()
+        Task { await cloudHandoff.sync() }
+    }
 
     private static func production(root: URL, vocabularyURL: URL?) -> MeetingServices {
         MeetingServices(store: MeetingStore(root: root), settings: MeetingSettings(defaults: AppGroup.defaults),
@@ -188,6 +207,7 @@ final class IOSMeetingController {
             input = mic as? AutomaticInputSource
             lastInputDiagnostics = nil
             let session = try await services.startMeeting(mic: mic)
+            localHandoff.track(session.meetingID)
             selectedID = session.meetingID
             if stopRequested || Task.isCancelled {
                 phase = .recording
@@ -199,6 +219,7 @@ final class IOSMeetingController {
             snapshots = Task {
                 for await snapshot in session.snapshots {
                     live = snapshot
+                    localHandoff.publish(snapshot)
                     await updateActivity(.recording)
                     if snapshot.audioError != nil { await stop(interrupted: true); break }
                 }
@@ -250,6 +271,7 @@ final class IOSMeetingController {
         await updateActivity(interrupted ? .interrupted : .stopping)
         lastInputDiagnostics = input?.diagnostics
         let meeting = await services.stopMeeting()
+        if let meeting { localHandoff.stop(meeting.id) }
         if interrupted, let id = meeting?.id {
             _ = try? await services.store.update(id: id) { $0.state = .interrupted }
             notice = "Meeting interrupted. Recording has stopped; the audio and transcript captured so far are saved. Start a new meeting when ready."
@@ -257,8 +279,15 @@ final class IOSMeetingController {
         await finishCapture(interrupted: interrupted)
         await refresh()
         // The chain reports its steps through `onMeetingChanged`; the background time lasts until it ends.
-        if let id = meeting?.id { await services.waitForProcessing(id) }
-        endBackgroundTime(backgroundID)
+        if let id = meeting?.id {
+            await services.waitForProcessing(id)
+            Task {
+                await cloudHandoff.sync()
+                endBackgroundTime(backgroundID)
+            }
+        } else {
+            endBackgroundTime(backgroundID)
+        }
     }
 
     private func finishCapture(interrupted: Bool) async {

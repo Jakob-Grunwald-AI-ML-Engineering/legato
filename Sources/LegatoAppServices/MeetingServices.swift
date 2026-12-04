@@ -69,6 +69,8 @@ public final class MeetingServices {
     /// Called whenever the after-stop chain saved something of a meeting (a step done, the meeting finished), whoever
     /// started the chain: a stop, or ``recover()`` at launch. The apps reload what an open window shows of it.
     @ObservationIgnored public var onMeetingChanged: (@MainActor (UUID) -> Void)?
+    /// Once the after-stop chain has finished saving audio, speakers and any summary.
+    @ObservationIgnored public var onMeetingSettled: (@MainActor (UUID) async -> Void)?
 
     @ObservationIgnored private let sonioxKey: @Sendable () -> String
     @ObservationIgnored private let makeClaude: @Sendable () -> any LLMBackend
@@ -371,7 +373,7 @@ public final class MeetingServices {
         let saved = (try? await store.meetings()) ?? []
         // Transcript timestamps stop during silence or disconnection. The recorded files, including
         // m4a from an earlier recovery, carry the rest of the meeting's timeline.
-        for meeting in saved where meeting.state == .interrupted && !live.contains(meeting.id) {
+        for meeting in saved where meeting.state == .interrupted && meeting.phoneHandoff == nil && !live.contains(meeting.id) {
             let reader = MeetingAudioWriter(folder: await store.folder(for: meeting.id))
             var duration = meeting.duration
             for stream: TranscriptEvent.Stream in [.mic, .system, .mixed] {
@@ -387,7 +389,7 @@ public final class MeetingServices {
                 _ = try? await store.update(id: meeting.id) { $0.duration = max($0.duration, recoveredDuration) }
             }
         }
-        let unfinished = saved.filter { $0.state == .processing && !live.contains($0.id) }.map(\.id)
+        let unfinished = saved.filter { $0.state == .processing && $0.phoneHandoff == nil && !live.contains($0.id) }.map(\.id)
         for id in Set(interrupted + unfinished) { beginChain(id) }
     }
 
@@ -396,6 +398,7 @@ public final class MeetingServices {
         processing.insert(id)
         chains[id] = Task { [self] in
             await process(id)
+            await onMeetingSettled?(id)
             chains[id] = nil
             processing.remove(id)
         }

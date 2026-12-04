@@ -88,7 +88,7 @@ struct MeetingTranscriptView: View {
     let volatile: String
     let live: Bool
     let seek: ((TimeInterval) -> Void)?
-    let rename: (PersonID, String, SpeakerNameAnchor) -> Void
+    let rename: ((PersonID, String, SpeakerNameAnchor) -> Void)?
 
     private enum Item: Identifiable {
         case turn(MeetingTurn)
@@ -148,8 +148,12 @@ struct MeetingTranscriptView: View {
             HStack(spacing: 6) {
                 if let person = turn.speaker, let info = meeting.speakers[person] {
                     Circle().fill(SpeakerPalette.color(info)).frame(width: 6, height: 6)
-                    SpeakerName(person: person, info: info, anchor: SpeakerNameAnchor(start: turn.start, end: turn.end), rename: rename,
-                                suggestions: suggestions)
+                    if let rename {
+                        SpeakerName(person: person, info: info, anchor: SpeakerNameAnchor(start: turn.start, end: turn.end), rename: rename,
+                                    suggestions: suggestions)
+                    } else {
+                        Text(info.name).font(.subheadline.weight(.semibold))
+                    }
                 }
                 Button { seek?(turn.start) } label: {
                     Text(MeetingListLogic.clock(turn.start)).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)

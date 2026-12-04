@@ -15,7 +15,7 @@ import LegatoCore
 ///
 /// The root is `Application Support/Legato/Meetings`. Share one instance per root: segment files are ``JSONLFile``s, which allow one writer each.
 public actor MeetingStore {
-    public let root: URL
+    public nonisolated let root: URL
     private var segmentFiles: [URL: JSONLFile<MeetingSegment>] = [:]
     private var rootIsPrivate = false
 
@@ -70,6 +70,53 @@ public actor MeetingStore {
         return folders.compactMap { UUID(uuidString: $0.lastPathComponent) }
             .compactMap { try? meeting(id: $0) }
             .sorted { $0.date > $1.date }
+    }
+
+    public func finalizedHandoff(for id: UUID) async throws -> MeetingHandoff.Finalized? {
+        guard let meeting = try meeting(id: id), meeting.phoneHandoff == nil,
+              meeting.state == .finished || (meeting.state == .interrupted && meeting.completedSteps.contains(.audio))
+        else { return nil }
+        return try await MeetingHandoff.Finalized(meeting: meeting, segments: segments(for: id), summaries: summaries(for: id))
+    }
+
+    /// Commits the phone-owned files before publishing the meeting state. A final copy supersedes
+    /// both live deliveries, and repeated imports preserve edits made to an already finalized copy.
+    @discardableResult
+    public func importFinalizedHandoff(_ handoff: MeetingHandoff.Finalized) throws -> Bool {
+        var incoming = handoff.meeting
+        guard incoming.phoneHandoff == nil, incoming.state == .finished || incoming.state == .interrupted,
+              try canImportHandoff(incoming.id)
+        else { return false }
+        try writeHandoffSegments(handoff.segments, for: incoming.id)
+        for summary in handoff.summaries {
+            try saveSummary(summary.text, backendID: summary.backendID, sections: summary.sections,
+                            speakers: summary.speakers, for: incoming.id)
+        }
+        incoming.phoneHandoff = .finished
+        try write(incoming)
+        return true
+    }
+
+    @discardableResult
+    public func importLiveHandoff(_ handoff: MeetingHandoff.Live) throws -> Bool {
+        var incoming = handoff.meeting
+        guard incoming.phoneHandoff == nil, incoming.state == .recording,
+              try canImportHandoff(incoming.id)
+        else { return false }
+        if let segments = handoff.segments { try writeHandoffSegments(segments, for: incoming.id) }
+        incoming.phoneHandoff = .live
+        if try meeting(id: incoming.id) != incoming { try write(incoming) }
+        return true
+    }
+
+    private func canImportHandoff(_ id: UUID) throws -> Bool {
+        guard let saved = try meeting(id: id) else { return true }
+        return saved.phoneHandoff == .live
+    }
+
+    private func writeHandoffSegments(_ segments: [MeetingSegment], for id: UUID) throws {
+        try createFolder(for: id)
+        try JSONLFile<MeetingSegment>.writeSnapshot(segments, to: segmentsURL(for: id), ownerOnly: true)
     }
 
     /// Removes the meeting's folder and everything in it (a discarded meeting). A meeting that is gone is fine.
@@ -204,7 +251,7 @@ public actor MeetingStore {
     // MARK: Summaries
 
     /// A summary some backend wrote for a meeting. A backend has one: the file it wrote last.
-    public struct Summary: Sendable, Equatable {
+    public struct Summary: Sendable, Equatable, Codable {
         /// The sections it was written with; nil when that is not known.
         public var sections: [SectionID]?
         /// The backend that wrote it (as made safe for a file name).

@@ -11,7 +11,7 @@ public enum MeetingRecovery {
     ///   and are not touched.
     public static func run(store: MeetingStore, excluding live: Set<UUID> = []) async throws -> [UUID] {
         var queued: [UUID] = []
-        for meeting in try await store.meetings() where meeting.state == .recording && !live.contains(meeting.id) {
+        for meeting in try await store.meetings() where meeting.state == .recording && meeting.phoneHandoff == nil && !live.contains(meeting.id) {
             let lastEnd = try await store.segments(for: meeting.id).map(\.end).max() ?? 0
             try await store.update(id: meeting.id) { m in
                 m.duration = max(m.duration, lastEnd)

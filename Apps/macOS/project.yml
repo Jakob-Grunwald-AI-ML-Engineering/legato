@@ -65,6 +65,7 @@ targets:
     # pilot's code compiles out (`DEBUG && canImport(llama)`).
     configFiles:
       Debug: Config/App-Debug.xcconfig
+      Release: Config/App-CloudKit.xcconfig
     postBuildScripts:
       - name: Embed llama (Debug, opt-in)
         basedOnDependencyAnalysis: false
@@ -81,23 +82,16 @@ targets:
       base:
         PRODUCT_NAME: Legato
         PRODUCT_BUNDLE_IDENTIFIER: de.gruenwald.legato.mac
+        CODE_SIGN_ENTITLEMENTS: $(LEGATO_APP_ENTITLEMENTS)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         Debug:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LEGATO_INTERNAL"
-    entitlements:
-      path: Gen/App.entitlements
-      properties:
-        com.apple.security.app-sandbox: false
-        com.apple.security.device.audio-input: true
-        com.apple.security.personal-information.calendars: true
-        # Required by the Data Protection Keychain used for provider credentials.
-        com.apple.application-identifier: "$(DEVELOPMENT_TEAM).$(PRODUCT_BUNDLE_IDENTIFIER)"
-        com.apple.developer.team-identifier: "$(DEVELOPMENT_TEAM)"
     info:
       path: Gen/App-Info.plist
       properties:
         CFBundleDisplayName: Legato
+        LegatoMeetingCloudContainer: $(LEGATO_MEETING_CLOUD_CONTAINER)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSMinimumSystemVersion: "26.0"
@@ -106,6 +100,8 @@ targets:
         NSMicrophoneUsageDescription: Legato records your voice to compose text and, for meeting notes, to save your side of the meeting on this device.
         NSCalendarsFullAccessUsageDescription: Legato reads your calendar to title a meeting after the event happening now and to suggest its attendees as speaker names. It only reads, and only when you turn this on.
         NSAudioCaptureUsageDescription: Legato records the audio your Mac plays, to transcribe the other side of a meeting.
+        NSLocalNetworkUsageDescription: Legato receives live meeting transcripts from your paired iPhone.
+        NSBonjourServices: [_legato-meet._tcp]
   # `legato meetings …` and `legato mcp`: read-only access to the meetings for agents and scripts. The same main.swift as the
   # package's `legato` product, built here so it is signed with the app's team and hardened runtime. Target and module are not
   # named `legato`: that is `Legato` (the app) to a case-insensitive disk, in the build folders too.
