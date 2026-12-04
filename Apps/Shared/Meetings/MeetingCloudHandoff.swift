@@ -34,6 +34,7 @@ actor MeetingCloudHandoff {
     private static let endpointType = "MacEndpoint"
     private static let nameKey = "name"
     private static let secretKey = "secret"
+    private static let routesKey = "routes"
     private let root: URL
     private let role: Role
     private var account: String?
@@ -96,6 +97,7 @@ actor MeetingCloudHandoff {
         let record = CKRecord(recordType: Self.endpointType, recordID: id)
         record[Self.nameKey] = endpoint.name
         record.encryptedValues[Self.secretKey] = endpoint.secret
+        record[Self.routesKey] = endpoint.routes
         let result = try await container.privateCloudDatabase.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
         guard let save = result.saveResults[id] else { throw SyncError.invalidRecord }
         _ = try save.get()
@@ -131,13 +133,14 @@ actor MeetingCloudHandoff {
             try ensureCurrent(currentGeneration)
             do {
                 let page = try await container.privateCloudDatabase.recordZoneChanges(
-                    inZoneWith: zoneID, since: token, desiredKeys: [Self.nameKey, Self.secretKey], resultsLimit: nil)
+                    inZoneWith: zoneID, since: token, desiredKeys: [Self.nameKey, Self.secretKey, Self.routesKey], resultsLimit: nil)
                 try await verifyAccount(account, generation: currentGeneration, container: container)
                 for (id, result) in page.modificationResultsByID {
                     guard let record = try? result.get().record, record.recordType == Self.endpointType else { continue }
                     if let name = record[Self.nameKey] as? String,
                        let secret = record.encryptedValues[Self.secretKey] as? Data, secret.count == 32 {
-                        cache[id.recordName] = MeetingHandoffEndpoint(id: id.recordName, name: name, secret: secret)
+                        cache[id.recordName] = MeetingHandoffEndpoint(id: id.recordName, name: name, secret: secret,
+                                                                       routes: record[Self.routesKey] as? [String] ?? [])
                     } else {
                         cache[id.recordName] = nil
                     }

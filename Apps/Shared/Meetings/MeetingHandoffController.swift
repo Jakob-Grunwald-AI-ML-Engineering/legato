@@ -25,6 +25,9 @@ final class MeetingHandoffController {
     @ObservationIgnored private let fixtureEndpoint: MeetingHandoffEndpoint?
     @ObservationIgnored private var endpoint: MeetingHandoffEndpoint?
     @ObservationIgnored private var endpointPublished = false
+    @ObservationIgnored private var publishedRoutes: [String] = []
+    @ObservationIgnored private var syncing = false
+    @ObservationIgnored private var resyncRequested = false
     @ObservationIgnored private var lastRefresh: Date?
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored var onImport: (() async -> Void)?
@@ -53,6 +56,9 @@ final class MeetingHandoffController {
         local = MeetingLocalHandoff(role: role == .send ? .phone : .host, defaults: isolated ? nil : defaults)
         if role == .send {
             local.onDisconnect = { [weak self] in Task { await self?.refreshSoon() } }
+        } else {
+            // The listener's port is known once it is ready; the iPhone needs it where Bonjour does not reach.
+            local.onListening = { [weak self] in Task { await self?.sync() } }
         }
     }
 
@@ -91,7 +97,10 @@ final class MeetingHandoffController {
         guard enabled else { return }
         switch role {
         case .send:
-            local.update([])
+            // The Macs known from the last look, so streaming starts before iCloud answers (or offline).
+            let known = knownMacs
+            if !known.isEmpty { macs = known.map(\.name) }
+            local.update(known)
             await recoverPendingUploads()
         case .receive:
             do { try listen(newKey: false) } catch { self.error = error.localizedDescription }
@@ -150,6 +159,7 @@ final class MeetingHandoffController {
                 enabled = false
                 macs = nil
                 local.stop()
+                if role == .send { knownMacs = [] }
                 if role == .receive {
                     // Offline, the stale record stays until the next turn-on replaces it; nothing listens with its key.
                     try? await cloud.withdraw(endpointID: macID)
@@ -214,9 +224,28 @@ final class MeetingHandoffController {
         guard let cloud, role == .send, enabled else { return }
         lastRefresh = Date()
         let found = try await cloud.endpoints()
+        MeetingLocalHandoff.log.info("macs found=\(found.count) routes=\(found.map(\.routes.count))")
         guard enabled else { return }
         macs = found.map(\.name)
         local.update(found)
+        if found != knownMacs || found.map(\.routes) != knownMacs.map(\.routes) { knownMacs = found }
+    }
+
+    /// iPhone: the last Mac list, kept device-only in the Keychain because it holds the Macs' keys.
+    private var knownMacs: [MeetingHandoffEndpoint] {
+        get {
+            guard let text = try? macsKeychain.apiKey(), let data = Data(base64Encoded: text) else { return [] }
+            return (try? JSONDecoder().decode([MeetingHandoffEndpoint].self, from: data)) ?? []
+        }
+        set {
+            if newValue.isEmpty { try? macsKeychain.deleteKey(); return }
+            guard let data = try? JSONEncoder().encode(newValue) else { return }
+            try? macsKeychain.save(apiKey: data.base64EncodedString())
+        }
+    }
+
+    private var macsKeychain: KeychainKeyStore {
+        KeychainKeyStore(service: Self.keychainService, account: "known-macs")
     }
 
     // MARK: Mac
@@ -272,15 +301,29 @@ final class MeetingHandoffController {
 
     func sync() async {
         guard let cloud, enabled else { return }
+        // One at a time: two overlapping Mac publishes could leave the older routes as the saved record.
+        guard !syncing else { resyncRequested = true; return }
+        syncing = true
+        defer {
+            syncing = false
+            if resyncRequested { resyncRequested = false; Task { await sync() } }
+        }
         do {
             switch role {
             case .send:
                 try await cloud.sync()
                 try await refreshMacs()
             case .receive:
-                if let endpoint, !endpointPublished {
-                    try await cloud.publish(endpoint)
-                    endpointPublished = endpoint == self.endpoint
+                if var endpoint {
+                    endpoint.routes = local.routes()
+                    if !endpointPublished || endpoint.routes != publishedRoutes {
+                        try await cloud.publish(endpoint)
+                        MeetingLocalHandoff.log.info("published endpoint routes=\(endpoint.routes.count)")
+                        if endpoint == self.endpoint {
+                            endpointPublished = true
+                            publishedRoutes = endpoint.routes
+                        }
+                    }
                 }
                 try await cloud.sync { [weak self, store] id, data in
                     let handoff = try JSONDecoder().decode(MeetingHandoff.Finalized.self, from: data)
