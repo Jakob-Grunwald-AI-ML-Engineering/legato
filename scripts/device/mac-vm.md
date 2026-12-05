@@ -101,3 +101,5 @@ After testing, end guest takes/probes, release input, and close only test-owned 
 ```
 
 Record what remains running. The nightly sweep handles idle VM storage at the default path.
+
+To verify the bundled Mac meeting driver without contacting a provider, install the guest build and driver together using the [Mac installer build](../ci/mac-installer.md). Restart the guest and confirm **Legato Meeting Audio** appears while the prior microphone is still the default. Launch an internal build with both `--meetings-speaker-fixture <guest-directory>` and `--meetings-loopback-fixture`. The fixture supplies the mic and transcript while the normal meeting route records separate audio played from another guest process. The saved system track and the guest’s default output before, during, and after the meeting show capture continuity and route restoration.

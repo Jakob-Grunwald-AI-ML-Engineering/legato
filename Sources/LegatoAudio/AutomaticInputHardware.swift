@@ -101,6 +101,8 @@ extension AutomaticInputHardware {
         var devices = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &listAddress, 0, nil, &size, &devices) == noErr else { return [] }
         return devices.compactMap { device in
+            let uid = string(device, kAudioDevicePropertyDeviceUID)
+            guard uid != MeetingLoopbackSource.deviceUID else { return nil }
             let inputs = channelCount(device)
             guard inputs > 0 else { return nil }
             let transport: UInt32 = scalar(device, kAudioDevicePropertyTransportType) ?? 0
@@ -121,7 +123,7 @@ extension AutomaticInputHardware {
             let alive: UInt32 = scalar(device, kAudioDevicePropertyDeviceIsAlive) ?? 0
             let rate: Double = scalar(device, kAudioDevicePropertyNominalSampleRate) ?? 0
             return .init(id: String(device), name: name(device) ?? "Microphone", kind: kind,
-                available: alive != 0, channels: inputs, sampleRate: rate, uid: string(device, kAudioDevicePropertyDeviceUID))
+                available: alive != 0, channels: inputs, sampleRate: rate, uid: uid)
         }
         #endif
     }
