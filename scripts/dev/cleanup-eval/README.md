@@ -8,7 +8,7 @@ Fixtures: `Fixtures/dev` and `Fixtures/heldout` (48 cases with must-contain and 
 
 - Swift toolchain; `swift build -c release` in this folder (the binary is `.build/release/cleanup-eval`).
 - `uv`, for `serve-local.sh` and `bedrock-bridge.py`.
-- For `haiku` and `sonnet`: `ANTHROPIC_API_KEY` in the environment, or an env file with a line `ANTHROPIC_API_KEY=...` passed as `--env-file`. These are live calls (a few cents per full run).
+- For `haiku` and `sonnet`: `ANTHROPIC_API_KEY` in the environment (the repo's `.envrc` loads it from dev-secrets), or an env file with a line `ANTHROPIC_API_KEY=...` passed as `--env-file`. These are live calls (a few cents per full run).
 
 ## First run (cheap)
 
@@ -16,7 +16,7 @@ Haiku only, four fixtures per split, output in a scratch folder outside the repo
 
 ```
 swift build -c release
-.build/release/cleanup-eval run --engines haiku --limit 4 --env-file path/to/.env --out /tmp/cleanup-eval-scratch
+.build/release/cleanup-eval run --engines haiku --limit 4 --out /tmp/cleanup-eval-scratch
 ```
 
 Two warnings:
