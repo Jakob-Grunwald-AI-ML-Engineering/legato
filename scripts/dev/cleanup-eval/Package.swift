@@ -16,7 +16,7 @@
 // `--fixtures-dir` reads private splits (`<split>.jsonl`) such as the fine-tuning pilot's eval sets
 // (scripts/dev/cleanup-train); `prompts` exports the chat arm's exact messages as training prompts.
 //
-// Claude engines read ANTHROPIC_API_KEY (environment or --env-file; live calls on that key, a few cents per run).
+// Claude engines read LEGATO_ANTHROPIC_API_KEY, else ANTHROPIC_API_KEY (environment or --env-file; live calls on that key, a few cents per run).
 // `dev` and `heldout` are the 48 fixtures with must/must-not terms and a reference; `send` is #316's 30 synthetic
 // samples (`samples.json`) through the staged-send prompt. Writes results.json, report.md and guard-check.json (read by
 // `cleanupEvalOutputsPassTheGuard` with LEGATO_CLEANUP_EVAL_RESULTS). Results and method: docs/research/local-cleanup.md.

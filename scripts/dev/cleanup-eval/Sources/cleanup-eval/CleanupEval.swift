@@ -115,17 +115,26 @@ struct CleanupEval {
 
     // MARK: Engines
 
-    /// `ANTHROPIC_API_KEY` from the environment or the env file (the key is never printed).
+    /// The Anthropic key, from the environment or the env file (never printed). `LEGATO_ANTHROPIC_API_KEY` is the
+    /// dev-secrets name: an exported `ANTHROPIC_API_KEY` would switch any `claude` started in the checkout to API
+    /// billing (jakob-claude #444). The plain name still works for an explicit run.
+    static let anthropicKeyNames = ["LEGATO_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"]
+
     static func anthropicKey(_ options: Options) throws -> String {
-        if let key = ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"], !key.isEmpty { return key }
-        guard let path = options.envFile else { throw EvalError("set ANTHROPIC_API_KEY or pass --env-file") }
+        let env = ProcessInfo.processInfo.environment
+        for name in anthropicKeyNames { if let key = env[name], !key.isEmpty { return key } }
+        guard let path = options.envFile else { throw EvalError("set LEGATO_ANTHROPIC_API_KEY or pass --env-file") }
+        var found: [String: String] = [:]
         for line in try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n") {
             let parts = line.split(separator: "=", maxSplits: 1)
-            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "ANTHROPIC_API_KEY" {
-                return parts[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            guard parts.count == 2 else { continue }
+            let name = parts[0].trimmingCharacters(in: .whitespaces)
+            if anthropicKeyNames.contains(name) {
+                found[name] = parts[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
             }
         }
-        throw EvalError("no ANTHROPIC_API_KEY in \(path)")
+        for name in anthropicKeyNames { if let key = found[name], !key.isEmpty { return key } }
+        throw EvalError("no LEGATO_ANTHROPIC_API_KEY in \(path)")
     }
 
     /// The engine's name in results and reports: the arm, with the prompt variant when it is not the shipped one.
