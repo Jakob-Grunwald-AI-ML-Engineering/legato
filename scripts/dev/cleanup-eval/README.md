@@ -8,7 +8,7 @@ Fixtures: `Fixtures/dev` and `Fixtures/heldout` (48 cases with must-contain and 
 
 - Swift toolchain; `swift build -c release` in this folder (the binary is `.build/release/cleanup-eval`).
 - `uv`, for `serve-local.sh` and `bedrock-bridge.py`.
-- For `haiku` and `sonnet`: `ANTHROPIC_API_KEY` in the environment (the repo's `.envrc` loads it from dev-secrets), or an env file with a line `ANTHROPIC_API_KEY=...` passed as `--env-file`. These are live calls (a few cents per full run).
+- For `haiku` and `sonnet`: `LEGATO_ANTHROPIC_API_KEY` in the environment (the repo's `.envrc` loads it from dev-secrets; not `ANTHROPIC_API_KEY`, which would switch a `claude` started in the checkout to API billing), or an env file with that line passed as `--env-file` (a plain `ANTHROPIC_API_KEY` still works for an explicit run). These are live calls (a few cents per full run).
 
 ## First run (cheap)
 
