@@ -15,12 +15,9 @@ public struct AudioFormatSpec: Sendable, Equatable, Hashable {
 public struct AudioChunk: Sendable, Equatable {
     public var samples: [Float]
     public var format: AudioFormatSpec
-    /// Optional position of the first frame on this source's sample clock, in the chunk's sample rate.
-    public var sourceFramePosition: Double?
 
-    public init(samples: [Float], format: AudioFormatSpec, sourceFramePosition: Double? = nil) {
+    public init(samples: [Float], format: AudioFormatSpec) {
         self.samples = samples
         self.format = format
-        self.sourceFramePosition = sourceFramePosition
     }
 }
